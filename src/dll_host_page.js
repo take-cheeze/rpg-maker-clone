@@ -14,9 +14,9 @@ const dllHostFiles = (dir, wanted) => {
   walk(dir);
   return found.sort();
 };
-// RGSS itself, Ruby, and the DLLs the engine has its own version of (docs/rgss-dll.md): theirs need parts of Windows
-// that the emulator lacks.
-const builtInDll = /(^|\/)(rgss\d.*|msvcrt-ruby.*|trgssx|tcap|tktk_bitmap|rubyscreen|screenshot)\.dll$/i;
+// RGSS itself, Ruby, and the DLLs the engine has its own version of (docs/rgss-dll.md, docs/nscr-dll.md): theirs need
+// parts of Windows that the emulator lacks. nslua.dll works only inside NScripter.
+const builtInDll = /(^|\/)(rgss\d.*|msvcrt-ruby.*|trgssx|tcap|tktk_bitmap|rubyscreen|screenshot|nspng|nsogg2?|nbzplgin|nslua)\.dll$/i;
 Module['loadDllHost'] = async () => {
   if (Module['dllHosts']) return;
   const dynrpg = FS.analyzePath('/game/RPG_RT.ldb').exists;

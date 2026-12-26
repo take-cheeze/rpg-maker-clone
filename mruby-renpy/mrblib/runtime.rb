@@ -419,6 +419,7 @@ class RenpyVN
       end
       tick_movies unless @movies.nil? || @movies.empty?
       tick_shaders
+      tick_nests
       tick_cutscene unless @cutscene.nil?
       tick_hiding unless @hiding.nil? || @hiding.empty?
       tick_widgets unless @widgets.nil? || @widgets.empty?
@@ -427,6 +428,7 @@ class RenpyVN
       sync_ctc
       tick_audio
       tick_screens unless @screens_shown.empty?
+      tick_screen_transforms
       probe_drive if @probe
       if @trans
         update_transition
@@ -1734,7 +1736,7 @@ class RenpyVN
         refresh_choices
       elsif RGSS::Input.trigger?(RGSS::Input::C) || pointer_choice
         target = @choice_rows[@choice_index][1]
-        @choices_win.dispose
+        @choice_view.nil? ? @choices_win.dispose : retire_view(@choice_view)
         @choices_win = nil
         hide_caption
         if @py_task.nil?
@@ -1885,7 +1887,13 @@ class RenpyVN
           if s.kind == :scene
             clear_shown
             scene_clears_layer
-            set_background(s.text)
+            if s.who.nil? && Renpy.show_at(s.text.to_s).empty?
+              set_background(s.text)
+            else
+              # Placed by a transform: the first image of the emptied layer.
+              blank_background
+              show_sprite(s.text, s.who)
+            end
           elsif s.kind == :show
             show_sprite(s.text, s.who)
           else
@@ -2460,6 +2468,7 @@ class RenpyVN
       $stderr.puts "[RENPY] scene: #{desc}"
       @widgets.delete(:bg) unless @widgets.nil?
       if name.empty?
+        blank_background
         $stderr.puts "[RENPY] scene: cleared layer, no image"
         return
       end
@@ -2480,6 +2489,13 @@ class RenpyVN
       rescue StandardError => e
         $stderr.puts "[RENPY] scene: #{rel.inspect} failed to load: #{e.class}"
       end
+    end
+
+    def blank_background
+      return if @bg_rel.nil?
+      @widgets.delete(:bg) unless @widgets.nil?
+      @bg.bitmap = RGSS::Bitmap.new(RGSS::Graphics.width, RGSS::Graphics.height)
+      @bg_rel = nil
     end
 
     # Layer displayables, one sprite per image tag: showing the same tag again
@@ -2517,7 +2533,7 @@ class RenpyVN
         # A built-in position named beside an ATL transform, or over a show
         # block, is where that ATL starts.
         at = Renpy.show_at(desc.to_s)
-        base = at.select { |n| Renpy::TRANSFORMS.key?(n) }.last
+        base = at.take_while { |n| Renpy::TRANSFORMS.key?(n) }.last
         @shown_at[tag] = pick_transform(desc.to_s, prev, atl_key)
         base ||= prev if Renpy::TRANSFORMS.key?(prev)
         base ||= @shown_from[tag] if at.empty?
@@ -2554,22 +2570,19 @@ class RenpyVN
       $stderr.puts "[RENPY-SHOW] behind #{rest[0...stop].join(' ')}"
     end
 
-    # The transform a show leaves its tag under: its ATL block, else the
-    # last ATL name in its `at` clause, else the last built-in one; with no
-    # `at`, the tag's previous one, else default.
+    # What a show leaves its tag under: the transforms of its `at` clause and
+    # its ATL block, listed innermost first, else the last built-in one; with
+    # neither, the tag's previous one, else default.
     def pick_transform(desc, prev, atl_key = nil)
-      return atl_key if @project.transforms.key?(atl_key)
       names = Renpy.show_at(desc)
-      return prev || "default" if names.empty?
-      known = nil
-      names.each do |n|
-        if transform_known?(n)
-          known = n unless Renpy::TRANSFORMS.key?(n) && !known.nil? && !Renpy::TRANSFORMS.key?(known)
-        else
-          $stderr.puts "[RENPY] at: unknown transform #{n.inspect}; not applied"
-        end
-      end
-      known || "default"
+      block = @project.transforms.key?(atl_key)
+      return prev || "default" if names.empty? && !block
+      known, unknown = names.partition { |n| transform_known?(n) }
+      unknown.each { |n| $stderr.puts "[RENPY] at: unknown transform #{n.inspect}; not applied" }
+      # The caller starts the first ATL one from a built-in one's place.
+      moving = known.drop_while { |n| Renpy::TRANSFORMS.key?(n) }
+      moving.push(atl_key) if block
+      moving.empty? ? known.last || "default" : moving.join(", ")
     end
 
     # Moves the tag's sprite to where its (known) transform puts its bitmap,
@@ -2582,9 +2595,18 @@ class RenpyVN
       @atl.delete(tag)
       drop_kids(spr)
       unless Renpy::TRANSFORMS.key?(t)
-        instrs = transform_instrs(t)
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
         from = Renpy::TRANSFORMS.key?(prev) ? prev : "default"
+        names = @project.transforms.key?(t) ? [t] : Renpy.transform_names(t)
+        if names.size > 1
+          player = nest_player(tag, names, w, h, b, from, event)
+          player.base_rotate(@turned[tag][0], @turned[tag][1]) unless (@turned || {})[tag].nil?
+          @atl[tag] = player
+          apply_atl(spr, player.advance(0.0))
+          $stderr.puts "[RENPY-AT] #{tag} #{t} #{spr.x},#{spr.y}"
+          return
+        end
+        instrs = transform_instrs(t)
         player = Renpy::ATL.new(instrs, label, w, h, b.width, b.height, from, event)
         player.base_rotate(@turned[tag][0], @turned[tag][1]) unless (@turned || {})[tag].nil?
         @atl[tag] = player
@@ -2603,12 +2625,14 @@ class RenpyVN
     end
 
     def apply_atl(spr, player)
+      return apply_nest(spr, player) if player.is_a?(Renpy::Nest)
       x, y, opacity, _, turned = player.sprite
       # The backend scales a sprite about its centre (RGSS._ignore_sprite_origin),
       # and player.sprite gives an unturned image's zoomed box.
       if turned.nil? && !spr.bitmap.nil?
-        x += ((player.zoom_x - 1.0) * spr.bitmap.width / 2).round
-        y += ((player.zoom_y - 1.0) * spr.bitmap.height / 2).round
+        w, h = player.picture
+        x += ((player.zoom_x - 1.0) * w / 2).round
+        y += ((player.zoom_y - 1.0) * h / 2).round
       end
       spr.x = x
       spr.y = y
@@ -2616,6 +2640,7 @@ class RenpyVN
       spr.zoom_x = player.zoom_x
       spr.zoom_y = player.zoom_y
       spr.mirror = player.mirror?
+      blend_sprite(spr, player)
       apply_atl_extra(spr, player)
     end
 

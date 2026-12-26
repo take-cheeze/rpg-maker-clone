@@ -39,7 +39,16 @@ struct Display;
 // The scale a sprite is drawn at when not zoomed (1.0).
 constexpr uint32_t kScaleOne = 256;
 
-enum class Blend : uint8_t { kNormal, kAdd, kSubtract, kMultiply, kOverlay };
+enum class Blend : uint8_t {
+  kNormal,
+  kAdd,
+  kSubtract,
+  kMultiply,
+  kOverlay,
+  kShare,  // between kNormal and kAdd, by a share of 255
+  kMin,    // of the pixel below and the alpha-weighted picture
+  kMax,
+};
 
 // A sprite picture whose rows the engine expands while the backend draws it
 // (DRAW_TIME_SPRITE in lib.cxx) instead of a pixel buffer. The engine derives
@@ -129,7 +138,9 @@ void sprite_set_scale_y(Node* n, uint32_t scale);
 void sprite_set_rotation(Node* n, int32_t tenths);
 void sprite_set_pivot(Node* n, int32_t x, int32_t y);
 bool sprite_transformed(Node* n);
-void sprite_set_blend(Node* n, Blend b);
+void sprite_set_blend(Node* n, Blend b, uint8_t share = 0);
+// Whether a zoomed or turned picture shows its nearest pixels, not mixed ones.
+void sprite_set_nearest(Node* n, bool on);
 
 // Whether views can be drawn at all; the first call sets them up.
 bool views_ready();

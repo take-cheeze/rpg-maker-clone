@@ -15,9 +15,13 @@ module LCF
   def self.cp932_to_utf8(s)
     s.dup.force_encoding('Windows-31J').encode('UTF-8')
   end
+
+  def self.utf8_to_cp932(s)
+    s.dup.force_encoding('UTF-8').encode('Windows-31J').b
+  end
 end
 
-%w[nscr archive save interpreter].each { |f| load File.join(root, 'mruby-nscr/mrblib', "#{f}.rb") }
+%w[nscr archive save plugin interpreter].each { |f| load File.join(root, 'mruby-nscr/mrblib', "#{f}.rb") }
 
 $failures = []
 $asserts = 0
@@ -51,6 +55,14 @@ end
 $stderr = File.open(File::NULL, 'w')
 load File.join(root, 'mruby-nscr/test/nscr_test.rb')
 $stderr = STDERR
+
+# The runtime shell does not run here; what it calls must at least be public.
+shell = %w[runtime menu].map { |f| File.read(File.join(root, 'mruby-nscr/mrblib', "#{f}.rb"), encoding: 'UTF-8') }.join
+$current = 'the runtime calls public methods only'
+{ 'interp' => NScr::Interpreter, 'plugins' => NScr::Plugins, 'script' => NScr::Script }.each do |ivar, klass|
+  calls = shell.scan(/@#{ivar}\.(\w+[?!]?)( = )?/).map { |name, set| set ? "#{name}=" : name }.uniq
+  calls.each { |name| assert_equal [klass, name, true], [klass, name, klass.public_method_defined?(name)] }
+end
 
 if $failures.empty?
   puts "ok: #{$asserts} assertions"

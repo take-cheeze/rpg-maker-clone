@@ -671,10 +671,10 @@ class RenpyVN
     # Ren'Py turns clockwise about the image centre; RGSS's angle is
     # counter-clockwise about (ox, oy), which this backend uses as the pivot
     # only, not as a position offset.
-    def turn(spr, deg)
-      b = spr.bitmap
-      spr.ox = b.width / 2
-      spr.oy = b.height / 2
+    def turn(spr, deg, size = nil)
+      size ||= [spr.bitmap.width, spr.bitmap.height]
+      spr.ox = (size[0] / 2).to_i
+      spr.oy = (size[1] / 2).to_i
       spr.angle = -deg
     end
 
@@ -814,11 +814,12 @@ class RenpyVN
     # ---- ATL images and transform extras ------------------------------------
 
     # A replacement can still be leaving when its successor is hidden.
-    # Only a normal hide is cancelled by showing the same tag again.
+    # Only a normal hide is cancelled by showing the same tag again, unless
+    # show_cancels_hide is off.
     def hold_outgoing(tag, spr, player, event)
       return false if player.nil? || !player.event(event)
       @hiding ||= {}
-      key = event == "hide" ? tag : player
+      key = event == "hide" && player.cancels_hide? ? tag : player
       @hiding[key] = [spr, player, tag, event]
       apply_atl(spr, player)
       true
@@ -871,22 +872,164 @@ class RenpyVN
       end
     end
 
+    # The player of an image under several transforms (pick_transform's list).
+    def nest_player(tag, names, w, h, b, from, event)
+      $stderr.puts "[RENPY-ATL] #{tag}: #{names.size} transforms, one in another"
+      Renpy::Nest.new(names.each_with_index.map do |n, i|
+        label = n.include?(":") ? "#{tag} (show block)" : "#{tag} #{n}"
+        Renpy::ATL.new(layer_instrs(n), label, w, h, b.width, b.height, i == 0 ? from : "default", event)
+      end)
+    end
+
+    # The sprite as a Nest has it: its last pass as the sprite's own zoom,
+    # angle, cut and colours, or left plain for the stage to draw where they
+    # cannot do it; the passes before drawn to pictures.
+    def apply_nest(spr, nest)
+      src = nest.take_child
+      swap_child(spr, src, "transform", nest.children) unless src.nil?
+      base = nest_base(spr)
+      return if base.nil?
+      passes = nest.passes(base.width, base.height)
+      last = passes.last
+      pic = nest_picture(spr, base, passes[0...-1])
+      tint = (@tinted || []).find { |r| r[0].equal?(spr) }
+      spr.bitmap = pic unless spr.bitmap.equal?(pic) || (!tint.nil? && spr.bitmap.equal?(tint[3]) && tint[1].equal?(pic))
+      w = last[:w]
+      h = last[:h]
+      map = Renpy::Stage.plane(last[:m], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+      flat = (map[0] * map[4] - map[1] * map[3]).abs < 1e-9
+      up = nest.deep? || flat ? nil : Renpy::Stage.upright(map, w, h)
+      nest.skewed = up.nil? && !flat
+      cx, cy = up.nil? ? [w / 2.0, h / 2.0] : Renpy::Stage.point(map, w / 2.0, h / 2.0)
+      spr.x = (cx - w / 2.0).round
+      spr.y = (cy - h / 2.0).round
+      spr.opacity = w < 1 || h < 1 || (flat && !nest.deep?) ? 0 : (nest.alpha * 255).round
+      spr.zoom_x = up.nil? ? 1.0 : up[0]
+      spr.zoom_y = up.nil? ? 1.0 : up[1]
+      spr.mirror = up.nil? ? false : up[3]
+      blend_sprite(spr, nest)
+      deg = up.nil? ? 0.0 : up[2]
+      turn(spr, deg, [w, h]) unless deg == 0 && (spr.angle || 0) == 0
+      tint_sprite(spr, *last[:fx])
+      crop_sprite(spr, last[:cut])
+      take_contains(spr, nest)
+    end
+
+    # The image itself under the pictures a Nest and tint_sprite made of it.
+    def nest_base(spr)
+      b = spr.bitmap
+      t = (@tinted || []).find { |r| r[0].equal?(spr) }
+      b = t[1] if !t.nil? && b.equal?(t[3])
+      r = (@nested || []).find { |q| q[0].equal?(spr) }
+      !r.nil? && r[2].any? { |p| p[1].equal?(b) } ? r[1] : b
+    end
+
+    # The image through the passes, each on a picture kept until something
+    # changes. A record is [sprite, image, [[key, picture, spare], ...]];
+    # drawing goes to the spare, so what shows the picture sees a new one.
+    def nest_picture(spr, base, passes)
+      return base if passes.empty?
+      @nested ||= []
+      @nested.reject! { |r| r[0].disposed? }
+      rec = @nested.find { |r| r[0].equal?(spr) }
+      if rec.nil?
+        rec = [spr, base, []]
+        @nested.push(rec)
+      end
+      fresh = !rec[1].equal?(base) || moving_picture?(base)
+      rec[1] = base
+      src = base
+      passes.each_with_index do |ps, i|
+        pic = rec[2][i] ||= [nil, nil, nil]
+        key = [ps[:fx], ps[:cut], ps[:w], ps[:h], ps[:m], ps[:bw], ps[:bh]]
+        sh = ps[:fx][2]
+        if fresh || pic[0] != key || (!sh.nil? && sh[3])
+          fresh = true
+          out = pic[2]
+          out = RGSS::Bitmap.new(ps[:bw], ps[:bh]) if out.nil? || out.width != ps[:bw] || out.height != ps[:bh]
+          rec[2][i] = [key, out, pic[1]]
+          draw_pass(out, src, ps)
+        end
+        src = rec[2][i][1]
+      end
+      src
+    end
+
+    def draw_pass(out, src, ps)
+      from = src
+      unless ps[:fx].all? { |v| v.nil? || v == 0 }
+        from = ps[:fx][3].nil? ? RGSS::Bitmap.new(src.width, src.height) : RGSS::Bitmap.new(ps[:fx][3][0], ps[:fx][3][1])
+        recolour(from, src, ps[:fx])
+      end
+      x, y = ps[:cut] || [0, 0]
+      inv = Renpy::Stage.inverse(Renpy::Stage.plane(ps[:m], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]))
+      if inv.nil? || ps[:w] < 1 || ps[:h] < 1
+        out.clear
+      else
+        out._warp_blt(from, x, y, ps[:w].to_i, ps[:h].to_i, *inv, 0.5, 2.0)
+      end
+      from.dispose unless from.equal?(src)
+    end
+
+    def moving_picture?(b)
+      !@movies.nil? && @movies.any? { |r| b.equal?(r[:bitmap]) }
+    end
+
+    # Every frame: a Nest at rest whose pictures are not (a movie, a shader
+    # that reads the clock) is drawn again; update plays the others.
+    def tick_nests
+      return if @nested.nil? || @nested.empty?
+      @atl.each do |tag, pl|
+        next unless pl.is_a?(Renpy::Nest) && pl.done?
+        r = @nested.find { |q| q[0].equal?(@shown[tag]) }
+        next if r.nil? || r[2].empty?
+        apply_nest(r[0], pl) if moving_picture?(r[1]) || r[2].any? { |p| !p[0][0][2].nil? && p[0][0][2][3] }
+      end
+    end
+
+    # An additive picture (note_added) is as a transform inside the player's.
+    def blend_sprite(spr, player)
+      in_it = added(spr)
+      blend = player.blend_type
+      blend = Renpy::ATL.blend_type(in_it[1] || player.blend_mode, 1.0 - (1.0 - in_it[2]) * (1.0 - player.additive)) unless in_it.nil?
+      spr.blend_type = blend unless (spr.blend_type || 0) == blend
+      near = player.nearest
+      near = Renpy::Expr.truthy?(@store["config.nearest_neighbor"]) if near.nil?
+      spr._nearest = near
+    end
+
     # rotate, crop and displayable steps of a transform's ATL player.
     def apply_atl_extra(spr, player)
       _, _, _, _, rot, crop = player.sprite
-      turn(spr, rot) unless rot.nil?
-      tint_sprite(spr, player.matrix, player.blur, Renpy::Shader.effect(player.shader, player.uniforms))
-      spr.src_rect = RGSS::Rect.new(crop[0], crop[1], crop[2], crop[3]) unless crop.nil?
+      turn(spr, rot, player.picture) unless rot.nil?
+      tint_sprite(spr, player.matrix, player.blur, Renpy::Shader.effect(player.shader, player.uniforms), player.layout)
+      crop_sprite(spr, crop)
       src = player.take_child
       swap_child(spr, src, "transform", player.children) unless src.nil?
       take_contains(spr, player)
     end
 
-    # matrixcolor, blur and shader: the sprite shows a copy of its picture,
-    # blurred, drawn through the shader and then put through the matrix. A
-    # record is [sprite, picture, [matrix, blur, shader], copy].
-    def tint_sprite(spr, matrix, blur, shader = nil)
-      m = matrix.nil? && blur <= 0 && shader.nil? ? nil : [matrix, blur, shader]
+    # crop [x, y, w, h] of the sprite's picture, or all of it once more.
+    def crop_sprite(spr, crop)
+      @cropped ||= []
+      if !crop.nil?
+        spr.src_rect = RGSS::Rect.new(crop[0], crop[1], crop[2], crop[3])
+        unless @cropped.any? { |c| c.equal?(spr) }
+          @cropped.reject! { |c| c.disposed? }
+          @cropped.push(spr)
+        end
+      elsif !@cropped.empty? && @cropped.any? { |c| c.equal?(spr) }
+        spr.src_rect = RGSS::Rect.new(0, 0, spr.bitmap.width, spr.bitmap.height)
+        @cropped.reject! { |c| c.equal?(spr) }
+      end
+    end
+
+    # matrixcolor, blur, shader and layout (ATL#layout): the sprite shows a
+    # copy of its picture, laid out, blurred, drawn through the shader and
+    # then put through the matrix. A record is [sprite, picture, [matrix,
+    # blur, shader, layout], copy].
+    def tint_sprite(spr, matrix, blur, shader = nil, layout = nil)
+      m = matrix.nil? && blur <= 0 && shader.nil? && layout.nil? ? nil : [matrix, blur, shader, layout]
       @tinted ||= []
       return if m.nil? && @tinted.empty?
       @tinted.reject! do |r|
@@ -906,29 +1049,47 @@ class RenpyVN
       end
       return if !rec.nil? && rec[1].equal?(src) && rec[2] == m
       copy = rec.nil? ? nil : rec[3]
-      if copy.nil? || copy.width != src.width || copy.height != src.height
+      cw, ch = layout.nil? ? [src.width, src.height] : layout
+      if copy.nil? || copy.width != cw || copy.height != ch
         copy.dispose unless copy.nil?
-        copy = RGSS::Bitmap.new(src.width, src.height)
+        copy = RGSS::Bitmap.new(cw, ch)
       end
       recolour(copy, src, m)
       # A movie's frames change under the copy: tick_movies redoes it.
       movie[:tint] = [copy, m] unless movie.nil?
       if rec.nil?
-        what = !shader.nil? ? "shader: a picture drawn through its shader" : (matrix.nil? ? "blur: a picture drawn blurred" : "matrixcolor: a picture drawn through its matrix")
+        what = !layout.nil? ? "tile and pan: a picture drawn #{cw}x#{ch}" : !shader.nil? ? "shader: a picture drawn through its shader" : (matrix.nil? ? "blur: a picture drawn blurred" : "matrixcolor: a picture drawn through its matrix")
         $stderr.puts "[RENPY-ATL] #{what}"
       end
       @tinted.delete(rec) unless rec.nil?
       @tinted.push([spr, src, m, copy])
-      # Assigning a bitmap resets the sprite's source rectangle.
+      # Assigning a bitmap resets the sprite's source rectangle, which a
+      # laid out picture does not share.
+      unless layout.nil?
+        spr.bitmap = copy
+        return
+      end
       box = spr.src_rect
       keep = [box.x, box.y, box.width, box.height]
       spr.bitmap = copy
       spr.src_rect = RGSS::Rect.new(keep[0], keep[1], keep[2], keep[3])
     end
 
-    # src into copy: blurred by m[1], through the shader m[2] (Shader.effect)
+    # src into copy: laid out by m[3], blurred by m[1], through the shader m[2] (Shader.effect)
     # and then through the matrix m[0]. A shader that cannot run is left out.
     def recolour(copy, src, m)
+      unless m[3].nil?
+        plain = m[0].nil? && m[1] <= 0 && m[2].nil?
+        laid = plain ? copy : RGSS::Bitmap.new(copy.width, copy.height)
+        laid.clear
+        all = RGSS::Rect.new(0, 0, src.width, src.height)
+        m[3][2].each { |x, y| laid.blt(x, y, src, all) }
+        unless plain
+          recolour(copy, laid, m[0, 3])
+          laid.dispose
+        end
+        return
+      end
       from = src
       if m[1] > 0
         copy._blur_blt(src, m[1])
@@ -1259,6 +1420,7 @@ class RenpyVN
     # bitmaps; the first pass through it is logged.
     def swap_child(spr, src, label, n)
       @child_bmps ||= {}
+      @child_specs ||= {}
       bmp = @child_bmps[src]
       if bmp.nil?
         spec = Renpy.displayable_spec(@project, src, 0)
@@ -1269,22 +1431,45 @@ class RenpyVN
         end
         bmp = build_image(spec, RGSS::Graphics.width, RGSS::Graphics.height)
         @child_bmps[src] = bmp
+        @child_specs[src] = spec
         $stderr.puts "[RENPY-ANIM] #{label} frame #{n}: #{src}"
       end
       spr.bitmap = bmp
+      note_model(spr, @child_specs[src])
     rescue StandardError => e
       $stderr.puts "[RENPY] ATL #{label}: #{src.inspect} failed to load: #{e.message}"
     end
 
-    # A built-in, an ATL name, or a call of a parameterised one.
+    # A built-in, an ATL name, a call of a parameterised one, a Transform
+    # object, or several of them (pick_transform's list).
     def transform_known?(t)
-      Renpy::TRANSFORMS.key?(t) || @project.transforms.key?(Renpy.transform_call(t)[0])
+      return true if Renpy::TRANSFORMS.key?(t) || @project.transforms.key?(Renpy.transform_call(t)[0])
+      names = Renpy.transform_names(t)
+      return names.all? { |n| transform_known?(n) } if names.size > 1
+      !transform_object(t).nil?
+    end
+
+    # The properties of the Transform the expression t makes or names, nil
+    # when it is none. As in Ren'Py, the image shown replaces its child.
+    def transform_object(t)
+      src = t.start_with?("Position(") ? "Transform#{t[8..]}" : t
+      name = Renpy.transform_call(src)[0]
+      return nil unless name == "Transform" || @store.key?(name)
+      v = Renpy::Expr.value(src, @store)
+      return nil unless v.is_a?(Renpy::PyNative) && v.kind == :disp && v.data[:type] == "Transform"
+      v.data[:props]
+    rescue Renpy::ExprError => e
+      $stderr.puts "[RENPY] at #{t}: #{e.message}"
+      nil
     end
 
     # The bound, expanded instructions for an `at` entry: `t(0.2, a=1)`'s
     # arguments evaluate in the store.
     def transform_instrs(t)
       name, args = Renpy.transform_call(t)
+      unless @project.transforms.key?(name)
+        return Renpy::ATL.object_instrs(transform_object(t) || {}, t)
+      end
       pos = []
       kw = {}
       Renpy.split_args(args.to_s).each do |a|
@@ -1389,6 +1574,11 @@ class RenpyVN
         return
       end
       tf[kind] = [players, text, atl_key]
+      lens = players.map { |pl| pl.lens(@store) }.compact.first
+      unless lens.nil?
+        $stderr.puts "[RENPY-LAYER] #{layer} #{what}: perspective #{lens.map { |v| milli(v) }.join(' ')}"
+        return
+      end
       a, b, tx, ty, alpha = layer_map(layer)
       deg = Math.atan2(b, a) * 180.0 / Math::PI
       $stderr.puts "[RENPY-LAYER] #{layer} #{what}: origin #{tx.round},#{ty.round} zoom #{milli(Math.sqrt(a * a + b * b))} " \
@@ -1490,11 +1680,13 @@ class RenpyVN
       if layer == "master"
         sprites = [@bg] + @shown.values
         @hiding.each_value { |entry| sprites.push(entry[0]) } unless @hiding.nil?
+        # A `contains` child drawn for a transition has its pictures ([3]).
+        (@atl_kids || []).each { |rec| rec[2].each { |k, _| sprites.push(k) } if rec[3].nil? }
         return sprites
       end
       out = []
-      ([@screen_call, @choice_view] + @screens_shown.values + (@overlays || [])).each do |v|
-        out.push(v.sprite) if v.is_a?(ScreenView) && !v.sprite.nil?
+      ([@screen_call, @choice_view] + @screens_shown.values + (@overlays || []) + (@screens_leaving || [])).uniq.each do |v|
+        out.concat(v.sprites) if v.is_a?(ScreenView)
       end
       out
     end
@@ -1503,47 +1695,87 @@ class RenpyVN
     # (undone by unplace_layers at the next frame's start, so every other
     # part of the scene keeps working in layer coordinates).
     def place_layers
-      return if @layer_tf.nil? || @layer_tf.empty?
-      @layer_tf.each_value do |tf|
-        tf.each_value { |e| e[0].each { |pl| pl.advance(Renpy::ATL::FRAME) unless pl.done? } }
+      unless @layer_tf.nil?
+        @layer_tf.each_value do |tf|
+          tf.each_value { |e| e[0].each { |pl| pl.advance(Renpy::ATL::FRAME) unless pl.done? } }
+        end
       end
       put_layers
     end
 
     def put_layers
-      return if @layer_tf.nil? || @layer_tf.empty? || !@layer_saved.nil?
-      @layer_saved = []
-      @layer_tf.each do |layer, tf|
-        next if tf.empty?
-        m = layer_map(layer)
-        layer_sprites(layer).each { |spr| put_on_layer(spr, m) } unless m == LAYER_IDENTITY
+      return unless @layer_saved.nil?
+      staged = []
+      LAYERS_DRAWN.each do |layer|
+        sp = layer_space(layer)
+        next if sp.nil? && ((@layer_tf || {})[layer] || {}).empty?
+        @layer_saved ||= []
+        sprites = layer_sprites(layer)
+        if sp.nil?
+          m = layer_map(layer)
+          sprites.each { |spr| put_on_layer(spr, m) } unless m == LAYER_IDENTITY
+        else
+          sprites.each { |spr| stage_sprite(spr, sp, layer == "screens") }
+          sort_depth(sp[:solids])
+          staged.concat(sprites)
+        end
       end
+      drop_warped(staged)
     end
 
-    # The sprite turns and scales about its pivot (ox, oy) at (x + ox,
-    # y + oy), so the pivot point is mapped and the rest follows it.
+    # The point of its picture a sprite turns and scales about: the one
+    # `turn` set, else the middle.
+    def sprite_pivot(spr)
+      ox = sprite_num(spr.ox, 0)
+      oy = sprite_num(spr.oy, 0)
+      return [ox, oy] if ox != 0 || oy != 0 || spr.bitmap.nil?
+      box = spr.src_rect
+      [sprite_num(box.width, 0) / 2, sprite_num(box.height, 0) / 2]
+    end
+
+    # Assigning angle also pins the native pivot to (ox, oy).
+    def pin_sprite(spr, ox, oy, angle)
+      spr.ox = ox
+      spr.oy = oy
+      spr.angle = angle
+    end
+
+    # Everything drawing a sprite on its layer may change (unplace_layers
+    # puts it back).
+    def save_sprite(spr, px, py)
+      b = spr.bitmap
+      box = b.nil? ? nil : spr.src_rect
+      @layer_saved.push([spr, { x: spr.x, y: spr.y, z: spr.z, zoom_x: sprite_num(spr.zoom_x, 1.0), zoom_y: sprite_num(spr.zoom_y, 1.0),
+                                ox: sprite_num(spr.ox, 0), oy: sprite_num(spr.oy, 0), px: px, py: py,
+                                angle: sprite_num(spr.angle, 0), opacity: sprite_num(spr.opacity, 255),
+                                mirror: spr.mirror ? true : false, visible: spr.visible ? true : false,
+                                bitmap: b, box: box.nil? ? nil : [box.x, box.y, box.width, box.height] }])
+    end
+
+    def fade_sprite(spr, alpha)
+      return if alpha == 1.0
+      op = (sprite_num(spr.opacity, 255) * alpha).round
+      spr.opacity = op < 0 ? 0 : (op > 255 ? 255 : op)
+    end
+
+    # The sprite turns and scales about its pivot, so that point is mapped
+    # and the rest follows it.
     def put_on_layer(spr, m)
       a, b, tx, ty, alpha = m
       z = Math.sqrt(a * a + b * b)
       deg = Math.atan2(b, a) * 180.0 / Math::PI
-      turns = z != 1.0 || deg != 0.0
-      @layer_saved.push([spr, spr.x, spr.y, turns ? [spr.zoom_x, spr.zoom_y, spr.angle] : nil,
-                         alpha != 1.0 ? spr.opacity : nil])
-      ox = sprite_num(spr.ox, 0)
-      oy = sprite_num(spr.oy, 0)
+      ox, oy = sprite_pivot(spr)
+      save_sprite(spr, ox, oy)
       px = sprite_num(spr.x, 0) + ox
       py = sprite_num(spr.y, 0) + oy
       spr.x = (a * px - b * py + tx - ox).round
       spr.y = (b * px + a * py + ty - oy).round
-      if turns
+      if z != 1.0 || deg != 0.0
         spr.zoom_x = sprite_num(spr.zoom_x, 1.0) * z
         spr.zoom_y = sprite_num(spr.zoom_y, 1.0) * z
-        # Assigning angle also pins the native pivot to (ox, oy).
-        spr.angle = sprite_num(spr.angle, 0) - deg
+        pin_sprite(spr, ox, oy, sprite_num(spr.angle, 0) - deg)
       end
-      return if alpha == 1.0
-      op = (sprite_num(spr.opacity, 255) * alpha).round
-      spr.opacity = op < 0 ? 0 : (op > 255 ? 255 : op)
+      fade_sprite(spr, alpha)
     end
 
     # A screen redrawn meanwhile has a new sprite; the old one is gone.
@@ -1552,16 +1784,26 @@ class RenpyVN
       return if saved.nil?
       @layer_saved = nil
       live = layer_sprites("master") + layer_sprites("screens")
-      saved.each do |spr, x, y, zoomed, op|
+      saved.each do |spr, was|
         next unless live.any? { |s| s.equal?(spr) }
-        spr.x = x
-        spr.y = y
-        unless zoomed.nil?
-          spr.zoom_x = zoomed[0]
-          spr.zoom_y = zoomed[1]
-          spr.angle = zoomed[2]
+        unless was[:bitmap].equal?(spr.bitmap)
+          spr.bitmap = was[:bitmap]
+          x, y, w, h = was[:box]
+          spr.src_rect = RGSS::Rect.new(x, y, w, h)
         end
-        spr.opacity = op unless op.nil?
+        spr.mirror = was[:mirror] unless (spr.mirror ? true : false) == was[:mirror]
+        spr.x = was[:x]
+        spr.y = was[:y]
+        spr.z = was[:z] unless spr.z == was[:z]
+        unless spr.zoom_x == was[:zoom_x] && spr.zoom_y == was[:zoom_y] && spr.angle == was[:angle] && spr.ox == was[:ox] && spr.oy == was[:oy]
+          spr.zoom_x = was[:zoom_x]
+          spr.zoom_y = was[:zoom_y]
+          pin_sprite(spr, was[:px], was[:py], was[:angle])
+          spr.ox = was[:ox]
+          spr.oy = was[:oy]
+        end
+        spr.opacity = was[:opacity]
+        spr.visible = was[:visible]
       end
     end
 

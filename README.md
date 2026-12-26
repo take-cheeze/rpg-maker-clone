@@ -870,12 +870,12 @@
 
 ### NScripter
 
-- An **NScripter** visual novel (a folder with `0.txt` .. `99.txt`,
+- An **NScripter** visual novel (a folder with `0.txt` .. `9999.txt`,
   `nscr_sec.dat`, `nscript.dat`, or `nscript.___` beside its EXE) plays its script (`mruby-nscr`): text with click waits and
   page breaks, `bg` / `ld` / `cl` / `print`, `select` / `selgosub` / `selnum`,
   the script's own choices (`csel`),
   variables, arrays and aliases, `if` / `for` / `goto` / `gosub` / `defsub`,
-  picture and text sprites (`lsp` / `csp` / `msp` / `vsp` / `cell`), buttons
+  picture and text sprites (`lsp` / `csp` / `msp` / `vsp` / `cell`), scaled and turned ones (`lsp2` ..), buttons
   (`spbtn` / `btn` / `btnwait`, `bsp` / `bexec`), the script's own click
   waits (`textgosub`), `trap`, music and sound, and files from `arc.sar` /
   `arc.nsa` (stored, LZSS, SPB and NBZ) and `00.ns2` .. . Confirm or a click
@@ -890,9 +890,9 @@
   `getcursor`, ..) and its time limit (`btntime`) answer too; at a click wait
   the wheel turned up opens the pages already read.
 - Auto mode (`automode`) starts from the game's menu; any input ends it.
-- Plugin DLLs are not run. `exec_dll` / `getret` answer from a `dll.txt` in the
-  game folder, in ONScripter's format (`[name.dll]`, `ret = 1`,
-  `str = "text"`), else 0; a DLL effect cross-fades. A command the engine does
+- Plugin DLLs (`exec_dll`, `setlayer`, DLL effects) run in an external host that
+  you turn on, or are answered from a `dll.txt` ([docs/nscr-dll.md](docs/nscr-dll.md)).
+  Without either, `getret` gives 0 and a DLL effect cross-fades. A command the engine does
   not know is logged once as `[NSCR] line N: ...` and skipped.
 
 ### Ren'Py
@@ -1050,8 +1050,8 @@
   draw their value (`AnimatedValue` moves to it over its delay; a `VariableValue`/`FieldValue`/`Preference` bar moves with left/right
   and the mouse, also in a `show screen` HUD over running dialogue), `button:`
   blocks, `imagemap` (`hotspot`s pick like buttons, `hotbar`s like bars, cut
-  from the state images or `auto`), `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
-  drawn at its end) work, and screen text wraps to its container. `input` and
+  from the state images or `auto`), `on "show"`/`"hide"` and `at` (ATL plays) work,
+  and screen text wraps to its container. `input` and
   `renpy.input()` take typed text (Backspace, Enter, a blinking caret moved by
   Left/Right/Home/End, Ctrl+Left/Right for word jumps, Delete, Shift+Enter for `multiline`,
   `length`/`allow`/`exclude`/`mask`/`pixel_width`,
@@ -1141,8 +1141,31 @@
   a grid for vertex shaders, and `Model` and a Python `Render`'s
   `add_shader`, `add_uniform` and `add_property` work too. The result is cut
   to the picture's own box. Of the `gl_` properties only
-  `gl_texture_wrap`, `gl_texture_scaling` and `gl_color_mask` are applied;
-  3D meshes and `perspective` are not.
+  `gl_texture_wrap`, `gl_texture_scaling` and `gl_color_mask` are applied there.
+  A `Render`'s `mesh` takes the rectangles `renpy.gl2.gl2mesh2.Mesh2` makes. The 3D stage works in ATL: `perspective` on a `camera`,
+  `zpos`, `zzoom`, `xrotate`/`yrotate`/`zrotate`, `orientation`, `point_to`,
+  `matrixanchor` and `matrixtransform` (`OffsetMatrix`, `RotateMatrix`,
+  `ScaleMatrix`, eased by `SplineMatrix`). `gl_depth True` on the camera draws the
+  nearer image over the farther (whole images: two that cut through each other
+  do not), `gl_cull_face` hides the side turned away.
+  `GLTFModel` shows a glTF 2.0 model (`.glb`, or `.gltf` with its files) on that
+  stage: node transforms, textures and base colours, drawn in software with a
+  depth buffer. `renpy.texture` shows the bare texture; the game's own model
+  shaders do not run, and a plain light stands in. Animations, skins, morph targets,
+  sparse accessors and Draco or meshopt compression are not supported, and
+  models do not work inside screens. A
+  `Transform(...)` object used as an image takes the 3D
+  properties too, drawn on its own: it does not see the layer's camera, what
+  leaves its box is cut, and `additive` and `blend` count only on the outermost one.
+  ATL also takes `xysize`, `maxsize`, `fit`, `corner1`/`corner2`,
+  `xtile`/`ytile`, `xpan`/`ypan`, `fps`, `additive`, `blend` ("normal", "add",
+  "multiply", "min", "max") and `nearest`, which a tilted image ignores.
+  Splines (`knot`) work; `clockwise` and `circles` do not. Several transforms
+  in one `at` clause wrap each other.
+  In a screen, `at` takes any of this on a displayable or the whole screen,
+  also as an `at transform:` block, with `on show`/`hide`/`hover`/`idle`; the
+  mouse hits a button where it is drawn. The 3D stage, `contains` and
+  displayable steps are not drawn there.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.

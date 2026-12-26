@@ -36,7 +36,7 @@ module Renpy
   #   :python_line (other `$` lines, `python:`/`init python:` openers and
   #   their bodies -- run by Renpy::Python) :unknown (logged, skipped)
   #   :transform (text = name; its ATL body is in #transforms, not stmts)
-  #   :show with an ATL block: who = its #transforms key
+  #   :scene and :show with an ATL block: who = its #transforms key
   #   :show_layer :camera (text = layer and `at` clause; who = its ATL
   #   block's #transforms key, or nil)
   #   :menu who = its argument list; :nvl who = its transition; :voice
@@ -224,8 +224,8 @@ module Renpy
           when :transform
             atl = [stmt.indent, stmt.text, [], stmt.who]
             stmt.who = nil
-          when :show, :show_layer, :camera
-            if stmt.text.end_with?(":")
+          when :scene, :show, :show_layer, :camera
+            if stmt.text.to_s.end_with?(":")
               stmt.text = stmt.text[0...-1].rstrip
               stmt.who = "#{name}:#{ln}"
               atl = [stmt.indent, stmt.who, []]
@@ -688,7 +688,11 @@ module Renpy
     return [] if i.nil?
     rest = words[(i + 1)..]
     cut = rest.index { |w| SHOW_PROPS.include?(w) } || rest.size
-    clause = rest[0...cut].join(" ")
+    transform_names(rest[0...cut].join(" "))
+  end
+
+  # The transforms of an at clause, split at its outer commas.
+  def self.transform_names(clause)
     names = []
     buf = ""
     depth = 0
@@ -1405,6 +1409,9 @@ module Renpy
   # Transform properties applied to the image; others are logged as ignored.
   # rotate turns the sprite showing it (image.rb); crop cuts the drawn child.
   IMAGE_PROPS = %w[zoom xzoom yzoom alpha xalign yalign rotate].freeze
+  # Transform properties that need a displayable object to draw them.
+  DRAWN_PROPS = %w[xysize size xsize ysize maxsize fit corner1 corner2 crop_relative xtile ytile xpan ypan additive blend fps
+                   zpos zzoom xrotate yrotate zrotate orientation matrixanchor matrixtransform point_to perspective gl_cull_face].freeze
 
   # A string is a colour ("#..."), a file (has a dot) or another image's
   # name, as renpy.easy.displayable reads it. Project#merge stores literals
@@ -1478,8 +1485,8 @@ module Renpy
       end
       [:composite, size[0], size[1], parts]
     when "Transform"
-      # A shader runs in the displayable's own drawing (PyLib.render_transform).
-      return nil if kw.key?("shader")
+      # PyLib.render_transform's own drawing knows all of these.
+      return nil if kw.keys.any? { |k| k == "shader" || DRAWN_PROPS.include?(k) }
       props = {}
       ignored = []
       kw.each do |k, v|
