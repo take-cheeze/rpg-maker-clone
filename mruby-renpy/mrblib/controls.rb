@@ -272,8 +272,7 @@ class RenpyVN
         st = st.dup
         st["bg"] = nil
       elsif st["bg"].nil?
-        @bg.bitmap = RGSS::Bitmap.new(RGSS::Graphics.width, RGSS::Graphics.height)
-        @bg_rel = nil
+        blank_background
       end
       (@history_count - st["history"]).times { @history.pop unless @history.empty? }
       @history_count = st["history"]
