@@ -508,7 +508,7 @@ class RenpyVN
     def stage_model(spr, d, sp)
       stage = Renpy::Stage
       ox, oy = sprite_pivot(spr)
-      q = sprite_plane(spr, ox, oy, 1)
+      q = sprite_plane(spr, ox, oy, 0)
       pl = sprite_player(spr)
       own = [q[0], q[1], 0.0, q[2], q[3], q[4], 0.0, q[5], 0.0, 0.0, pl.nil? ? 1.0 : pl.zoom, 0.0, 0.0, 0.0, 0.0, 1.0]
       stand = sprite_stand(spr, sp)

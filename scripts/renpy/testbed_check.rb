@@ -531,7 +531,7 @@ module RGSS
 
   class Viewport < Stub; end
   class Sprite < Stub
-    attr_accessor :x, :y, :z, :bitmap
+    attr_accessor :x, :y, :z, :bitmap, :mirror
   end
   class Window < Stub; end
   class Bitmap < Stub; end
@@ -3205,6 +3205,70 @@ Dir.mktmpdir do |tmp|
     puts "  ok: a perspective camera, an image in space, both cleared"
   else
     stage_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# A glTF model: the stage takes it with no camera, puts it where its image
+# stands, and lets go of it with the image.
+MODEL_SRC = <<~RPY
+  image tri = GLTFModel("m/tri.gltf", shader="renpy.texture", zoom=50)
+  label start:
+      show tri:
+          xpos 300
+          ypos 200
+      "A model."
+      hide tri
+      "None."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  Dir.mkdir("#{tmp}/game/m")
+  File.write("#{tmp}/game/script.rpy", MODEL_SRC)
+  File.binwrite("#{tmp}/game/m/tri.bin", [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].pack("e*"))
+  File.write("#{tmp}/game/m/tri.gltf", <<~JSON)
+    {"asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+     "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}], "buffers": [{"uri": "tri.bin", "byteLength": 36}],
+     "bufferViews": [{"buffer": 0, "byteLength": 36}],
+     "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}]}
+  JSON
+  drawn = []
+  RGSS::Bitmap.define_method(:_mesh_blt) do |meshes, near, far|
+    drawn.push([meshes, near, far])
+    true
+  end
+  proj = Renpy::Project.new(tmp)
+  model_errors = []
+  model_errors.push "unknowns #{proj.unknowns.inspect}" unless proj.unknowns.empty?
+  scene = nil
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    3.times { scene.update }
+  end
+  if drawn.size == 1
+    m = drawn[0][0][0]
+    # Its corner at the image's place, x to the right and y up, 50 long.
+    at = [[0, 0, 0], [1, 0, 0], [0, 1, 0]].map { |p| Renpy::Model.moved(m[5], p)[0, 2] }
+    side = [at[1][0] - at[0][0], at[1][1] - at[0][1], at[2][0] - at[0][0], at[2][1] - at[0][1]].map { |v| v.round(3) }
+    model_errors.push "sides #{side.inspect}" unless side == [50.0, 0.0, 0.0, -50.0]
+    model_errors.push "corner #{at[0].inspect}" unless at[0].map { |v| v.round(3) } == [1.0, 51.0]
+  else
+    model_errors.push "drawn #{drawn.size} times: #{log}"
+  end
+  quietly do
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+    3.times { scene.update }
+  end
+  model_errors.push "still on the stage" unless scene.send(:layer_space, "master").nil?
+  RGSS::Bitmap.remove_method(:_mesh_blt)
+  if model_errors.empty?
+    puts "== glTF model"
+    puts "  ok: a model placed on the stage and hidden"
+  else
+    model_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end
