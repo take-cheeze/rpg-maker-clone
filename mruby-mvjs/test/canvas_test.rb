@@ -68,6 +68,29 @@ assert 'MV canvas putImageData writes pixels straight back (getImageData inverse
   assert_equal "10,20,30,255", MV::JS.eval("__mv_canvasGetPixel(PD.__h,1,1).join(',')")
 end
 
+assert 'MV canvas getImageData and putImageData clip at the canvas edges' do
+  # A 3x2 canvas of six different reds; the block read hangs over the top left.
+  MV::JS.eval("globalThis.CE=document.createElement('canvas'); CE.width=3; CE.height=2; " \
+              "var x=CE.getContext('2d'); for (var i=0;i<6;i++) { " \
+              "x.fillStyle='rgb('+(i+1)+',0,0)'; x.fillRect(i%3,i/3|0,1,1); } " \
+              "globalThis.reds=function(d){var r=[];for(var i=0;i<d.length;i+=4)r.push(d[i]+':'+d[i+3]);return r.join(' ');};")
+  assert_equal "0:0 0:0 0:0 0:0 1:255 2:255", MV::JS.eval("reds(x.getImageData(-1,-1,3,2).data)")
+  assert_equal "6:255 0:0 0:0 0:0", MV::JS.eval("reds(x.getImageData(2,1,2,2).data)")
+  assert_equal "0:0", MV::JS.eval("reds(x.getImageData(9,0,1,1).data)")
+  MV::JS.eval("x.putImageData(x.getImageData(0,0,2,2),2,-1);")
+  assert_equal "1:255 2:255 4:255 4:255 5:255 6:255", MV::JS.eval("reds(x.getImageData(0,0,3,2).data)")
+end
+
+assert 'MV canvas drawImage scales and mirrors without rotation' do
+  MV::JS.eval("globalThis.MS=document.createElement('canvas'); MS.width=2; MS.height=2; " \
+              "var s=MS.getContext('2d'); for (var i=0;i<4;i++) { " \
+              "s.fillStyle='rgb('+(i+1)*10+',0,0)'; s.fillRect(i%2,i>>1,1,1); } " \
+              "globalThis.MD=document.createElement('canvas'); MD.width=5; MD.height=4; " \
+              "var x=MD.getContext('2d'); x.translate(4,0); x.scale(-1,1); x.drawImage(MS,0,0,2,2,0,0,4,4);")
+  rows = MV::JS.eval("var d=x.getImageData(0,0,5,4).data; var r=[]; for (var i=0;i<80;i+=4) r.push(d[i]); r.join()")
+  assert_equal "0,20,20,10,0,0,20,20,10,0,0,40,40,30,0,0,40,40,30,0", rows
+end
+
 assert 'MV canvas putImageData clamps out-of-range channels (adjustTone add)' do
   # Bitmap.adjustTone does pixels[i] += tone against a plain array, so channels
   # can exceed 255 / go below 0; putImageData must clamp like a real ImageData's
