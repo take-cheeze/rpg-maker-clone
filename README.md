@@ -874,8 +874,9 @@
   `nscript.dat`) plays its script (`mruby-nscr`): text with click waits and
   page breaks, `bg` / `ld` / `cl` / `print`, `select` / `selgosub` / `selnum`,
   variables, arrays and aliases, `if` / `for` / `goto` / `gosub` / `defsub`,
-  sprites (`lsp` / `csp` / `msp` / `vsp` / `cell`) and sprite buttons
-  (`spbtn` / `btnwait`), `trap`, music and sound, and files from `arc.sar` /
+  picture and text sprites (`lsp` / `csp` / `msp` / `vsp` / `cell`), buttons
+  (`spbtn` / `btn` / `btnwait`, `bsp` / `bexec`), the script's own click
+  waits (`textgosub`), `trap`, music and sound, and files from `arc.sar` /
   `arc.nsa` (stored, LZSS and SPB) and `00.ns2` .. . Confirm or a click
   advances; holding Ctrl skips.
 - A right click (or Cancel) opens the game's `rmenu`: save and load slots,
@@ -884,7 +885,7 @@
   to the game folder as `nscr_save<N>.sav`, with the global variables in
   `nscr_global.sav`. NScripter's own `save*.dat` are neither read nor
   overwritten.
-- Not yet: text sprites and `btn` picture buttons, text shown at a speed, `nscript.___` / `nscr_sec.dat` scripts, NBZ sound and
+- Not yet: sprite choices (`csel`), `loadgosub`, text shown at a speed, `nscript.___` / `nscr_sec.dat` scripts, NBZ sound and
   plugin DLLs. Every effect but the instant one is a cross-fade. A command
   the engine does not know is logged once as `[NSCR] line N: ...` and skipped.
 
