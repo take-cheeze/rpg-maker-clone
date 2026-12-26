@@ -537,13 +537,19 @@ module Renpy
     # degrees clockwise from straight up.
     POLAR = %w[angle radius xaround yaround].freeze
     # True/False properties: set by a step, never interpolated.
-    FLAGS = %w[rotate_pad transform_anchor zzoom crop_relative show_cancels_hide fit].freeze
+    FLAGS = %w[rotate_pad transform_anchor zzoom crop_relative show_cancels_hide fit nearest blend].freeze
     # The size, tiling and drawing properties, whose None or absence leaves
     # the image as it is; maxsize and the corners are kept an axis each.
     LAYOUT = { "xsize" => nil, "ysize" => nil, "xmaxsize" => nil, "ymaxsize" => nil,
                "xcorner1" => nil, "ycorner1" => nil, "xcorner2" => nil, "ycorner2" => nil,
                "xpan" => nil, "ypan" => nil, "xtile" => 1, "ytile" => 1, "additive" => 0.0, "fps" => nil }.freeze
     SIZES = %w[xsize ysize xmaxsize ymaxsize].freeze
+    # `blend` modes as Sprite#blend_type=; "normal" leaves it to additive.
+    BLENDS = { "normal" => nil, "add" => 1, "multiply" => 8, "min" => 10, "max" => 11 }.freeze
+    # gl_blend_func's colour half for each of them.
+    BLEND_FUNCS = { "GL_FUNC_ADD,GL_ONE,GL_ONE_MINUS_SRC_ALPHA" => "normal", "GL_FUNC_ADD,GL_ONE,GL_ONE" => "add",
+                    "GL_FUNC_ADD,GL_DST_COLOR,GL_ONE_MINUS_SRC_ALPHA" => "multiply",
+                    "GL_MIN,GL_ONE,GL_ONE" => "min", "GL_MAX,GL_ONE,GL_ONE" => "max" }.freeze
     FITS = %w[contain cover fill scale-down scale-up].freeze
     # The shapes the ease*_x warpers share; easeout_x is the function
     # itself, easein_x its mirror and ease_x one half of each.
@@ -790,6 +796,8 @@ module Renpy
           pairs.push([name, f.nil? ? [:mexpr, arg] : f]) unless name == "mesh" && %w[True False None].include?(arg)
         elsif Shader::MOOT.include?(name)
           # Nothing to do.
+        elsif name == "gl_blend_func" && !blend_func(arg).nil?
+          pairs.push(["blend", blend_func(arg)])
         elsif name.start_with?("gl_")
           $stderr.puts "[RENPY-ATL] #{name} #{arg}: not applied"
         elsif name == "crop"
@@ -804,7 +812,11 @@ module Renpy
           return nil unless arg == "True" || arg == "False"
         elsif name == "nearest"
           return nil unless %w[True False None].include?(arg)
-          $stderr.puts "[RENPY-ATL] nearest #{arg}: not applied"
+          pairs.push([name, arg == "None" ? nil : arg == "True"])
+        elsif name == "blend"
+          v = arg == "None" ? "normal" : arg.gsub(/\A["']|["']\z/, "")
+          return nil unless BLENDS.key?(v)
+          pairs.push([name, v])
         elsif name == "fit"
           v = arg == "None" ? nil : arg.gsub(/\A["']|["']\z/, "")
           return nil unless v.nil? || FITS.include?(v)
@@ -853,6 +865,11 @@ module Renpy
       end
       # crop_relative says how the crop beside it reads.
       pairs.select { |p, _| p == "crop_relative" } + pairs.reject { |p, _| p == "crop_relative" }
+    end
+
+    # The `blend` mode a written out gl_blend_func tuple is, else nil.
+    def self.blend_func(arg)
+      BLEND_FUNCS[arg.scan(/GL_\w+/)[0, 3].join(",")]
     end
 
     # `(x, y)` as two values, nil for a None in it; `None` is a pair of
@@ -1200,7 +1217,8 @@ module Renpy
       # The Stage::VALUES set.
       @space = {}
       @flags = { "rotate_pad" => true, "transform_anchor" => false, "zzoom" => false,
-                 "crop_relative" => true, "show_cancels_hide" => true, "fit" => nil }
+                 "crop_relative" => true, "show_cancels_hide" => true, "fit" => nil,
+                 "nearest" => nil, "blend" => "normal" }
       # The rotated image's own [degrees, rotate_pad] (base_rotate), nil: none.
       @base = nil
       # Properties a step wrote (a wrapping transform inherits the rest),
@@ -1538,10 +1556,18 @@ module Renpy
       [sx.nil? ? 1.0 : sx / w.to_f, sy.nil? ? 1.0 : sy / h.to_f]
     end
 
-    # `additive` is a share of additive blending; a sprite blends one way or
-    # the other.
-    def additive?
-      @state["additive"] >= 0.5
+    # Sprite#blend_type=: that of `blend`, else 256 and up for the share of
+    # additive blending `additive` gives.
+    def blend_type
+      own = BLENDS[@flags["blend"]]
+      return own unless own.nil?
+      share = (@state["additive"] * 255).round
+      share <= 0 ? 0 : (share >= 255 ? 1 : 256 + share)
+    end
+
+    # nil leaves it to config.nearest_neighbor.
+    def nearest
+      @flags["nearest"]
     end
 
     # Whether showing the tag again removes this image while it is hiding.

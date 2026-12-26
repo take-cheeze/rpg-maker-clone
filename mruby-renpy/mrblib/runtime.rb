@@ -2628,8 +2628,11 @@ class RenpyVN
       spr.zoom_x = player.zoom_x
       spr.zoom_y = player.zoom_y
       spr.mirror = player.mirror?
-      blend = player.additive? ? 1 : 0
+      blend = player.blend_type
       spr.blend_type = blend unless (spr.blend_type || 0) == blend
+      near = player.nearest
+      near = Renpy::Expr.truthy?(@store["config.nearest_neighbor"]) if near.nil?
+      spr._nearest = near
       apply_atl_extra(spr, player)
     end
 

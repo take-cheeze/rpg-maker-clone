@@ -1148,8 +1148,8 @@
   `ScaleMatrix`). Images keep their show order (no `gl_depth`), and these
   properties do nothing on a `Transform(...)` object or inside a screen.
   ATL also takes `xysize`, `maxsize`, `fit`, `corner1`/`corner2`,
-  `xtile`/`ytile`, `xpan`/`ypan`, `fps` and `additive` (all or nothing: from
-  0.5 on an image is added). `nearest` is read but not applied.
+  `xtile`/`ytile`, `xpan`/`ypan`, `fps`, `additive`, `blend` ("normal", "add",
+  "multiply", "min", "max") and `nearest`, which a tilted image ignores.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.

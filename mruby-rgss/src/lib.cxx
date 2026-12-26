@@ -9403,7 +9403,8 @@ mrb_value spr_update(mrb_state* M, mrb_value self) {
 }
 
 // RGSS Sprite#blend_type= (0 normal, 1 add, 2 subtract, and this engine's own 8
-// multiply and 9 overlay) maps onto the sprite node's blend mode, which the
+// multiply, 9 overlay, 10 min, 11 max and 256 + n: n / 255 of the way from
+// normal to add) maps onto the sprite node's blend mode, which the
 // backend uses when drawing it over the scene.
 mrb_value spr_set_blend_type_native_body(mrb_state* M,
                                          mrb_value self,
@@ -9417,8 +9418,16 @@ mrb_value spr_set_blend_type_native_body(mrb_state* M,
     mode = gfx::Blend::kMultiply;
   else if (t == 9)
     mode = gfx::Blend::kOverlay;
+  else if (t == 10)
+    mode = gfx::Blend::kMin;
+  else if (t == 11)
+    mode = gfx::Blend::kMax;
+  else if (t > 255 && t < 512)
+    mode = gfx::Blend::kShare;
   gfx::Node* obj = obj_require(M, self);
-  gfx::sprite_set_blend(obj, mode);
+  gfx::sprite_set_blend(
+      obj, mode,
+      mode == gfx::Blend::kShare ? static_cast<uint8_t>(t - 256) : 0);
   mrb_iv_set(M, self, MRB_IVSYM(blend_type), mrb_fixnum_value(t));
   return self;
 }
@@ -9427,6 +9436,14 @@ mrb_value spr_set_blend_type(mrb_state* M, mrb_value self) {
   mrb_int t;
   mrb_get_args(M, "i", &t);
   return spr_set_blend_type_native_body(M, self, t);
+}
+
+// Sprite#_nearest=(on): zoomed and turned without mixing neighbouring pixels.
+mrb_value spr_set_nearest(mrb_state* M, mrb_value self) {
+  mrb_bool on;
+  mrb_get_args(M, "b", &on);
+  gfx::sprite_set_nearest(obj_require(M, self), on);
+  return self;
 }
 
 // RGSS Sprite#bush_depth= fades the bottom N rows of the sprite; baked into the
@@ -14222,8 +14239,9 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(spr_set_blend_type, MRB_SYM_E(blend_type),
                    MRB_ARGS_REQ(1))  //
       MRB_MT_ENTRY(spr_set_bush_depth, MRB_SYM_E(bush_depth),
-                   MRB_ARGS_REQ(1))                             //
-      MRB_MT_ENTRY(spr_flash, MRB_SYM(flash), MRB_ARGS_REQ(2))  //
+                   MRB_ARGS_REQ(1))                                        //
+      MRB_MT_ENTRY(spr_flash, MRB_SYM(flash), MRB_ARGS_REQ(2))             //
+      MRB_MT_ENTRY(spr_set_nearest, MRB_SYM_E(_nearest), MRB_ARGS_REQ(1))  //
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, spr, spr_methods);
