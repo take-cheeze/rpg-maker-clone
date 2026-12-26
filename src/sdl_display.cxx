@@ -111,13 +111,35 @@ uint16_t* framebuffer() {
   return g_frame.data();
 }
 
+// WIDEN: the texture has the 32-bit format of the software renderer's surface,
+// because SDL only stretches fast between equal formats: from an RGB565 one it
+// goes pixel by pixel, over ten times slower. The rounding is SDL's.
+void widen_frame() {
+  void* pixels;
+  int pitch;
+  if (SDL_LockTexture(g_texture, nullptr, &pixels, &pitch) != 0) {
+    LOG_FIRST_N(ERROR, 1) << "SDL: cannot lock the texture: " << SDL_GetError();
+    return;
+  }
+  for (int32_t y = 0; y < g_h; ++y) {
+    const uint16_t* s = &g_frame[static_cast<size_t>(y) * g_w];
+    auto* d = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(pixels) +
+                                          static_cast<size_t>(y) * pitch);
+    for (int32_t x = 0; x < g_w; ++x) {
+      const uint32_t p = s[x];
+      d[x] = ((p >> 11) * 255 / 31) << 16 | ((p >> 5 & 63) * 255 / 63) << 8 |
+             (p & 31) * 255 / 31;
+    }
+  }
+  SDL_UnlockTexture(g_texture);
+}
+
 // The frame into the texture, the texture over the window.
 void present() {
   if (!g_renderer || !g_texture)
     return;
   const uint32_t flush_start = SDL_GetTicks();
-  SDL_UpdateTexture(g_texture, nullptr, g_frame.data(),
-                    static_cast<int>(g_w * sizeof(uint16_t)));
+  widen_frame();
   SDL_RenderClear(g_renderer);
   int x, y, w, h;
   sdl_display_game_rect(x, y, w, h);
@@ -279,14 +301,14 @@ int message_box(const char* text, const char* title, int type) {
 bool make_texture() {
   if (g_texture)
     SDL_DestroyTexture(g_texture);
-  g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_RGB565,
-                                SDL_TEXTUREACCESS_STATIC, g_w, g_h);
+  g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_RGB888,
+                                SDL_TEXTUREACCESS_STREAMING, g_w, g_h);
   if (!g_texture) {
     LOG(ERROR) << "SDL: no " << g_w << "x" << g_h
                << " texture: " << SDL_GetError();
     return false;
   }
-  SDL_SetTextureBlendMode(g_texture, SDL_BLENDMODE_BLEND);
+  SDL_SetTextureBlendMode(g_texture, SDL_BLENDMODE_NONE);
   return true;
 }
 
