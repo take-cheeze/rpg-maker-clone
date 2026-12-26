@@ -286,7 +286,7 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: Left/Right, Home and End move the caret, Delete removes the character after it; no word jumps' || { echo "boot_check: input caret keys not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: on "show"' || { echo "boot_check: on show not run; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: input: shows "Player"; typing edits it' || { echo "boot_check: screen input not drawn; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -qF '[RENPY-SCREEN] extras: at fade_in: animated ATL; drawn at its end' || { echo "boot_check: screen at transform not applied; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-ATL] screen fade_in: linear 0.5 alpha 1.0' || { echo "boot_check: screen at transform not played; full output:"; echo "$OUT"; exit 1; }
   # The bed's own choice and say screens: the menu draws through the
   # former, the dialogue is drawn at the latter's window, namebox and
   # say_dialogue places; the quick menu overlay runs every button.
