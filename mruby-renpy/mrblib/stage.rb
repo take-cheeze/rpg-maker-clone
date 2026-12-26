@@ -10,10 +10,10 @@ module Renpy
   module Stage
     IDENTITY = ColorMatrix::IDENTITY
     # Transform properties whose value is no single number.
-    VALUES = %w[orientation matrixanchor matrixtransform point_to perspective].freeze
+    VALUES = %w[orientation matrixanchor matrixtransform point_to perspective gl_depth gl_cull_face].freeze
     NUMBERS = %w[zpos xrotate yrotate zrotate].freeze
     MATRICES = %w[OffsetMatrix RotateMatrix ScaleMatrix].freeze
-    CALLS = (MATRICES + ["Camera"]).freeze
+    CALLS = (MATRICES + %w[Camera SplineMatrix]).freeze
 
     def self.mul(a, b)
       ColorMatrix.mul(a, b)
@@ -65,9 +65,10 @@ module Renpy
     end
 
     # What the script gave for one of VALUES as the player keeps it; :bad for
-    # one it cannot take. A matrix is its factors [[constructor, arguments]].
+    # one it cannot take. A matrix is its factors [[constructor, arguments]],
+    # one in a SplineMatrix { f: factors, knots: } until it is reached.
     def self.value(name, v)
-      return nil if v.nil? || (v == false && name == "perspective")
+      return nil if v.nil? || (v == false && %w[perspective gl_depth].include?(name))
       case name
       when "orientation" then numbers?(v, 3) ? v : :bad
       when "matrixanchor" then numbers?(v, 2) ? v : :bad
@@ -75,6 +76,8 @@ module Renpy
       when "point_to"
         return :camera if v.is_a?(PyNative) && v.kind == :camera
         numbers?(v, 3) ? v : :bad
+      when "gl_depth" then v == true ? v : :bad
+      when "gl_cull_face" then %w[cw ccw].include?(v) ? v : :bad
       else
         ok = v == true || (v.is_a?(Numeric) && v > 0) || (numbers?(v, 3) && v[1] > 0)
         ok ? v : :bad
@@ -84,6 +87,10 @@ module Renpy
     def self.factors(v)
       return nil unless v.is_a?(PyNative)
       return v.data[:f] if v.kind == :placing
+      if v.kind == :spline
+        f = factors(v.data[:of])
+        return f.nil? ? nil : { f: f, knots: v.data[:knots] }
+      end
       v.kind == :matrix ? [["Matrix", v.data[:m]]] : nil
     end
 
@@ -92,11 +99,18 @@ module Renpy
       return nil unless [a, b].any? { |v| v.is_a?(PyNative) && v.kind == :placing }
       fa = factors(a)
       fb = factors(b)
-      fa.nil? || fb.nil? ? nil : PyNative.new(:placing, { f: fa + fb })
+      !fa.is_a?(Array) || !fb.is_a?(Array) ? nil : PyNative.new(:placing, { f: fa + fb })
     end
 
-    def self.call(name, args)
+    def self.call(name, args, kw = {})
       return PyNative.new(:camera, {}) if name == "Camera"
+      if name == "SplineMatrix"
+        of = args[0] || kw["matrix"]
+        knots = args[1] || kw["spline"]
+        raise ExprError, "TypeError: SplineMatrix() needs a matrix" unless of.is_a?(PyNative) && %i[placing matrix].include?(of.kind)
+        raise ExprError, "TypeError: SplineMatrix() needs a list of numbers" unless knots.is_a?(Array) && numbers?(knots, [knots.size, 2].max)
+        return PyNative.new(:spline, { of: of, knots: knots })
+      end
       raise ExprError, "TypeError: #{name} takes 3 arguments, #{args.size} given." unless args.size == 3
       raise ExprError, "TypeError: #{name}() takes numbers" unless numbers?(args, 3)
       PyNative.new(:placing, { f: [[name, args]] })
@@ -116,7 +130,8 @@ module Renpy
     # The value k of the way from a to b; b at once where Ren'Py has no way
     # between them (matrices of different make, None).
     def self.lerp(name, a, b, k)
-      return b if k >= 1.0
+      return lerp(name, a.nil? ? b[:f] : a, b[:f], spline(k, b[:knots])) if b.is_a?(Hash)
+      return b if k == 1.0 || (k > 1.0 && name != "matrixtransform")
       case name
       when "orientation"
         return b if b.nil?
@@ -129,6 +144,11 @@ module Renpy
         a.each_with_index.map { |f, i| [f[0], blend(f[1], b[i][1], k)] }
       else b
       end
+    end
+
+    # How far along a SplineMatrix is at k; its knots hold both ends.
+    def self.spline(k, knots)
+      ATL.spline(knots, k < 0.0 ? 0.0 : (k > 1.0 ? 1.0 : k))
     end
 
     def self.blend(a, b, k)
@@ -193,6 +213,104 @@ module Renpy
       out
     end
 
+    # A plane map's third row for a z that stays unprojected: [per u, per v,
+    # at 0, 0]. The nearer of two points has the greater one.
+    def self.heights(m, q)
+      [m[8] * q[0] + m[9] * q[3], m[8] * q[1] + m[9] * q[4], m[8] * q[2] + m[9] * q[5] + m[11]]
+    end
+
+    # Whether a picture shows the side culled away. Its corners run
+    # clockwise to the eye, which Ren'Py, reading y as if it went up, calls
+    # "ccw"; a map that turns it over changes that.
+    def self.culled?(face, map)
+      return false if face.nil?
+      d = map[0] * (map[4] * map[8] - map[5] * map[7]) - map[1] * (map[3] * map[8] - map[5] * map[6]) +
+          map[2] * (map[3] * map[7] - map[4] * map[6])
+      face == "ccw" ? d < 0 : d > 0
+    end
+
+    # What a depth buffer needs of a w x h picture: its outline on the
+    # screen (cut where it comes nearer than near), box and z.
+    def self.solid(map, heights, w, h, near)
+      pts = [[0, 0], [w, 0], [w, h], [0, h]].map { |u, v| point(map, u, v) }
+      pts = clip(pts) { |p| p[2] - near }.map { |x, y, k| [x / k, y / k] }
+      inv = inverse(map)
+      return nil if inv.nil? || pts.size < 3
+      xs = pts.map(&:first)
+      ys = pts.map { |p| p[1] }
+      { outline: pts, box: [xs.min, ys.min, xs.max, ys.max], inv: inv, z: heights }
+    end
+
+    # The part of a convex outline where the block's value, linear along
+    # each side, is not negative.
+    def self.clip(pts)
+      out = []
+      ds = pts.map { |p| yield p }
+      pts.each_with_index do |p, i|
+        q = pts[i - 1]
+        a = ds[i - 1]
+        b = ds[i]
+        out.push(q.each_with_index.map { |x, j| x + (p[j] - x) * a / (a - b) }) if (a < 0) != (b < 0)
+        out.push(p) if b >= 0
+      end
+      out
+    end
+
+    # Which of two solids is nearer where both are drawn: 1 for a, -1 for b,
+    # 0 when they do not meet on the screen or lie in one plane. One place
+    # tells for all of it unless they cut through each other.
+    def self.nearer(a, b)
+      p = a[:box]
+      q = b[:box]
+      return 0 if p[0] >= q[2] || q[0] >= p[2] || p[1] >= q[3] || q[1] >= p[3]
+      pts = a[:outline]
+      other = b[:outline]
+      turn = area(other) < 0 ? -1.0 : 1.0
+      other.each_with_index do |e, i|
+        s = other[i - 1]
+        pts = clip(pts) { |x, y| ((e[0] - s[0]) * (y - s[1]) - (e[1] - s[1]) * (x - s[0])) * turn }
+        return 0 if pts.size < 3
+      end
+      return 0 if area(pts).abs < 1.0
+      x = pts.map(&:first).sum / pts.size
+      y = pts.map { |c| c[1] }.sum / pts.size
+      d = height_at(a, x, y) - height_at(b, x, y)
+      d.abs < 0.01 ? 0 : (d > 0 ? 1 : -1)
+    end
+
+    def self.area(pts)
+      sum = 0.0
+      pts.each_with_index { |p, i| sum += pts[i - 1][0] * p[1] - p[0] * pts[i - 1][1] }
+      sum / 2.0
+    end
+
+    def self.height_at(s, x, y)
+      u, v, k = point(s[:inv], x, y)
+      (s[:z][0] * u + s[:z][1] * v) / k + s[:z][2]
+    end
+
+    # The indexes of solids in an order to draw them that leaves the nearer
+    # over the farther, and as given where that does not matter. Pictures
+    # that lie over each other in a ring keep their order.
+    def self.depth_order(solids)
+      left = (0...solids.size).to_a
+      under = left.map { [] }
+      left.each do |i|
+        (0...i).each do |j|
+          d = nearer(solids[i], solids[j])
+          under[i].push(j) if d > 0
+          under[j].push(i) if d < 0
+        end
+      end
+      out = []
+      until left.empty?
+        i = left.find { |k| under[k].none? { |j| left.include?(j) } } || left[0]
+        out.push(i)
+        left.delete(i)
+      end
+      out
+    end
+
     def self.point(h, u, v)
       w = h[6] * u + h[7] * v + h[8]
       [h[0] * u + h[1] * v + h[2], h[3] * u + h[4] * v + h[5], w]
@@ -208,6 +326,30 @@ module Renpy
       [a, h[2] * h[7] - h[1] * h[8], h[1] * h[5] - h[2] * h[4],
        b, h[0] * h[8] - h[2] * h[6], h[2] * h[3] - h[0] * h[5],
        c, h[1] * h[6] - h[0] * h[7], h[0] * h[4] - h[1] * h[3]].map { |x| x / d }
+    end
+
+    # The part [left, top, right, bottom] of a sw x sh picture that points
+    # [x * w, y * w, w] may cover: all of it when one is nearer than near.
+    def self.covered(pts, near, sw, sh)
+      return [0, 0, sw, sh] unless pts.all? { |p| p[2] >= near } && !pts.empty?
+      xs = pts.map { |p| p[0] / p[2] }
+      ys = pts.map { |p| p[1] / p[2] }
+      [[xs.min.floor - 1, 0].max, [ys.min.floor - 1, 0].max, [xs.max.ceil + 1, sw].min, [ys.max.ceil + 1, sh].min]
+    end
+
+    # As covered, for a w x h picture drawn through the map.
+    def self.reach(map, w, h, near, sw, sh)
+      covered([[0, 0], [w, 0], [w, h], [0, h]].map { |u, v| point(map, u, v) }, near, sw, sh)
+    end
+
+    # An inverse map read from (x, y) on, as Bitmap#_warp_blt takes it.
+    def self.from(inv, x, y)
+      [0, 3, 6].flat_map { |i| [inv[i], inv[i + 1], inv[i] * x + inv[i + 1] * y + inv[i + 2]] }
+    end
+
+    # The nearest and farthest distance drawn, over the unscaled plane's.
+    def self.range(lens)
+      lens.nil? ? [0.001, 1000.0] : [lens[0] / lens[1].to_f, lens[2] / lens[1].to_f]
     end
 
     # [zoom x, zoom y, degrees clockwise, mirrored] when the map only scales,
@@ -228,6 +370,11 @@ module Renpy
     # Whether a step placed the image out of the plane (or is a camera).
     def staged?
       !@space.empty? || @flags["zzoom"] || Stage::NUMBERS.any? { |p| @state[p] != 0 }
+    end
+
+    # The value of one of Stage::VALUES, nil when unset.
+    def space(name)
+      @space[name]
     end
 
     # The camera's lens, nil unless `perspective` is on.
@@ -319,6 +466,7 @@ module Renpy
     end
 
     def set_space(name, v)
+      v = v[:f] if v.is_a?(Hash)
       v.nil? ? @space.delete(name) : @space[name] = v
     end
 
@@ -333,17 +481,18 @@ class RenpyVN
   class PlayScene
     private
 
-    # A layer drawn on the 3D stage: { m: layer space to the screen, alpha:,
-    # lens:, eye: }, nil when nothing on it leaves the plane. Transforms wrap
+    # A layer drawn on the 3D stage: { m: layer space to the screen, view:
+    # the same without perspective, alpha:, lens:, eye: }, nil when nothing on it leaves the plane. Transforms wrap
     # as in layer_map; a camera with `perspective` sees all before it.
     def layer_space(layer)
       tf = (@layer_tf || {})[layer] || {}
       players = %w[show_layer camera].flat_map { |k| tf[k].nil? ? [] : tf[k][0] }
-      return nil unless players.any?(&:staged?) || (layer == "master" && staged_players.any?(&:staged?))
+      return nil unless players.any?(&:staged?) || (layer == "master" && (staged_players.any?(&:staged?) || model_shown?))
       stage = Renpy::Stage
       w = RGSS::Graphics.width.to_f
       h = RGSS::Graphics.height.to_f
-      sp = { alpha: 1.0, lens: nil, eye: nil }
+      sp = { alpha: 1.0, lens: nil, eye: nil, cull: nil }
+      sp[:solids] = [] if players.any? { |pl| pl.space("gl_depth") }
       cam = players.find { |pl| !pl.lens(@store).nil? }
       sp[:lens] = cam.lens(@store) unless cam.nil?
       sp[:eye] = cam.nil? ? [w / 2.0, h / 2.0, stage.lens(true, w, @store)[1]] : cam.eye(w, h, sp[:lens])
@@ -354,6 +503,7 @@ class RenpyVN
       off = [0.0, 0.0]
       players.each do |pl|
         sp[:alpha] *= pl.alpha
+        sp[:cull] ||= pl.space("gl_cull_face")
         lens = pl.lens(@store)
         if lens.nil?
           pd = pl.placed(cw, ch)
@@ -373,10 +523,12 @@ class RenpyVN
           cw = w * pl.zoom_x
           ch = h * pl.zoom_y
           m = stage.mul(stage.scale(pl.zoom_x, pl.zoom_y, 1), m)
-          m = stage.mul(stage.projection(cw, ch, lens), stage.mul(pl.view(cw, ch, lens), m))
+          sp[:view] = stage.mul(pl.view(cw, ch, lens), m)
+          m = stage.mul(stage.projection(cw, ch, lens), sp[:view])
         end
       end
       sp[:m] = stage.mul(settled(at, off, cw, ch), m)
+      sp[:view] ||= sp[:m]
       sp
     end
 
@@ -393,15 +545,27 @@ class RenpyVN
       out
     end
 
+    # The transform of a sprite of the master layer, nil for a `contains`
+    # child's and for one without.
+    def sprite_player(spr)
+      tag = @shown.keys.find { |t| @shown[t].equal?(spr) }
+      return @atl[tag] unless tag.nil?
+      e = @hiding.nil? ? nil : @hiding.values.find { |x| x[0].equal?(spr) }
+      e.nil? ? nil : e[1]
+    end
+
+    def sprite_cull(spr, sp)
+      pl = sprite_player(spr)
+      rec = pl.nil? ? (@atl_kids || []).find { |r| r[2].any? { |k, _| k.equal?(spr) } } : nil
+      own = pl.nil? ? nil : pl.space("gl_cull_face")
+      own = rec[2].find { |k, _| k.equal?(spr) }[1].space("gl_cull_face") || rec[1].space("gl_cull_face") unless rec.nil?
+      own || sp[:cull]
+    end
+
     # Where a sprite of the master layer stands in its space; the children
     # of a `contains` stand in their parent's screen-sized box.
     def sprite_stand(spr, sp)
-      tag = @shown.keys.find { |t| @shown[t].equal?(spr) }
-      pl = tag.nil? ? nil : @atl[tag]
-      if tag.nil? && !@hiding.nil?
-        e = @hiding.values.find { |x| x[0].equal?(spr) }
-        pl = e[1] unless e.nil?
-      end
+      pl = sprite_player(spr)
       unless pl.nil?
         return nil unless pl.staged?
         x, y, w, h = pl.box
@@ -425,6 +589,8 @@ class RenpyVN
     # perspective (warp_sprite).
     def stage_sprite(spr, sp, live)
       return if spr.bitmap.nil? || spr.visible == false
+      model = live ? nil : model_of(spr)
+      return stage_model(spr, model, sp) unless model.nil?
       box = spr.src_rect
       w = box.width
       h = box.height
@@ -432,14 +598,19 @@ class RenpyVN
       stand = live ? nil : sprite_stand(spr, sp)
       m = stand.nil? ? sp[:m] : Renpy::Stage.mul(sp[:m], stand)
       ox, oy = sprite_pivot(spr)
-      map = Renpy::Stage.plane(m, sprite_plane(spr, ox, oy, w))
+      flat = sprite_plane(spr, ox, oy, w)
+      map = Renpy::Stage.plane(m, flat)
       save_sprite(spr, ox, oy)
       fade_sprite(spr, sp[:alpha])
       ws = [[0, 0], [w, 0], [w, h], [0, h]].map { |u, v| Renpy::Stage.point(map, u, v)[2] }
-      near, far = sp[:lens].nil? ? [0.001, 1000.0] : [sp[:lens][0] / sp[:lens][1].to_f, sp[:lens][2] / sp[:lens][1].to_f]
-      if ws.max < near || ws.min > far
+      near, far = Renpy::Stage.range(sp[:lens])
+      if ws.max < near || ws.min > far || Renpy::Stage.culled?(live ? sp[:cull] : sprite_cull(spr, sp), map)
         spr.visible = false
         return
+      end
+      unless sp[:solids].nil?
+        solid = Renpy::Stage.solid(map, Renpy::Stage.heights(m, flat), w, h, near)
+        sp[:solids].push([spr, solid]) unless solid.nil?
       end
       up = ws.min < near || ws.max > far ? nil : Renpy::Stage.upright(map, w, h)
       return warp_sprite(spr, map, box, near, far, live) if up.nil?
@@ -450,6 +621,24 @@ class RenpyVN
       spr.zoom_y = up[1]
       spr.mirror = up[3] unless (spr.mirror ? true : false) == up[3]
       pin_sprite(spr, ox, oy, -up[2])
+    end
+
+    # Whether a model is on the master layer: only the stage draws those.
+    def model_shown?
+      !@models.nil? && !@models.empty? && layer_sprites("master").any? { |s| !model_of(s).nil? }
+    end
+
+    # gl_depth: the sprites drawn change places in the order they are drawn
+    # in, so that the nearer are over the farther. Whole pictures only: two
+    # that cut through each other do not.
+    def sort_depth(solids)
+      return if solids.nil? || solids.size < 2
+      shown = solids.each_with_index.sort_by { |q, i| [sprite_num(q[0].z, 0), i] }.map(&:first)
+      key = shown.map { |_, s| [s[:outline], s[:z]] }
+      @depth_order = [key, Renpy::Stage.depth_order(shown.map { |q| q[1] })] unless !@depth_order.nil? && @depth_order[0] == key
+      z = nil
+      zs = shown.map { |q| z = z.nil? ? sprite_num(q[0].z, 0) : [sprite_num(q[0].z, 0), z + 1].max }
+      @depth_order[1].each_with_index { |i, n| shown[i][0].z = zs[n] unless shown[i][0].z == zs[n] }
     end
 
     # The sprite's own placement as a plane map of its picture.
@@ -468,22 +657,42 @@ class RenpyVN
        s * zx, c * zy, spr.y + oy - s * zx * px - c * zy * oy]
     end
 
-    # The sprite shows its picture as the map draws it on a bitmap of the
-    # part of the screen it covers. Kept while nothing about it changes; a
-    # record is [sprite, key, bitmap, picture].
-    def warp_sprite(spr, map, box, near, far, live)
-      sw = RGSS::Graphics.width
-      sh = RGSS::Graphics.height
-      l, t, r, b = [0, 0, sw, sh]
-      pts = [[0, 0], [box.width, 0], [box.width, box.height], [0, box.height]].map { |u, v| Renpy::Stage.point(map, u, v) }
-      if pts.all? { |p| p[2] >= near }
-        xs = pts.map { |p| p[0] / p[2] }
-        ys = pts.map { |p| p[1] / p[2] }
-        l = [xs.min.floor - 1, 0].max
-        t = [ys.min.floor - 1, 0].max
-        r = [xs.max.ceil + 1, sw].min
-        b = [ys.max.ceil + 1, sh].min
+    # The sprite's record of what stage_sprite drew for it: [sprite, key,
+    # bitmap, picture].
+    def warped(spr)
+      @warped ||= []
+      rec = @warped.find { |q| q[0].equal?(spr) }
+      return rec unless rec.nil?
+      @warped.push([spr, nil, nil, nil])
+      $stderr.puts "[RENPY-STAGE] #{model_of(spr).nil? ? 'a picture drawn in perspective' : 'a model drawn'}"
+      @warped[-1]
+    end
+
+    def warped_bitmap(rec, w, h)
+      out = rec[2]
+      if out.nil? || out.width != w || out.height != h
+        out.dispose unless out.nil?
+        out = RGSS::Bitmap.new(w, h)
       end
+      rec[2] = out
+    end
+
+    # The sprite shows its record's bitmap at (x, y) of the screen.
+    def show_warped(spr, rec, x, y)
+      spr.bitmap = rec[2]
+      spr.src_rect = RGSS::Rect.new(0, 0, rec[2].width, rec[2].height)
+      spr.mirror = false if spr.mirror
+      spr.zoom_x = 1.0
+      spr.zoom_y = 1.0
+      spr.x = x
+      spr.y = y
+      pin_sprite(spr, 0, 0, 0)
+    end
+
+    # The sprite shows its picture as the map draws it on a bitmap of the
+    # part of the screen it covers. Kept while nothing about it changes.
+    def warp_sprite(spr, map, box, near, far, live)
+      l, t, r, b = Renpy::Stage.reach(map, box.width, box.height, near, RGSS::Graphics.width, RGSS::Graphics.height)
       inv = r <= l || b <= t ? nil : Renpy::Stage.inverse(map)
       if inv.nil?
         spr.visible = false
@@ -492,35 +701,15 @@ class RenpyVN
       src = spr.bitmap
       tint = (@tinted || []).find { |q| q[0].equal?(spr) }
       key = [map, tint.nil? ? nil : tint[2], [box.x, box.y, box.width, box.height], [l, t, r, b]]
-      @warped ||= []
-      rec = @warped.find { |q| q[0].equal?(spr) }
-      if rec.nil?
-        rec = [spr, nil, nil, nil]
-        @warped.push(rec)
-        $stderr.puts "[RENPY-STAGE] a picture drawn in perspective"
-      end
+      rec = warped(spr)
       if rec[1] != key || !src.equal?(rec[3]) || live || redrawn_in_place?(spr, src, tint)
-        out = rec[2]
-        if out.nil? || out.width != r - l || out.height != b - t
-          out.dispose unless out.nil?
-          out = RGSS::Bitmap.new(r - l, b - t)
-        end
+        out = warped_bitmap(rec, r - l, b - t)
         out._warp_blt(src, box.x, box.y, box.width, box.height,
-                      inv[0], inv[1], inv[0] * l + inv[1] * t + inv[2],
-                      inv[3], inv[4], inv[3] * l + inv[4] * t + inv[5],
-                      inv[6], inv[7], inv[6] * l + inv[7] * t + inv[8], near, far)
+                      *Renpy::Stage.from(inv, l, t), near, far)
         rec[1] = key
-        rec[2] = out
         rec[3] = src
       end
-      spr.bitmap = rec[2]
-      spr.src_rect = RGSS::Rect.new(0, 0, r - l, b - t)
-      spr.mirror = false if spr.mirror
-      spr.zoom_x = 1.0
-      spr.zoom_y = 1.0
-      spr.x = l
-      spr.y = t
-      pin_sprite(spr, 0, 0, 0)
+      show_warped(spr, rec, l, t)
     end
 
     # Pictures drawn on again without a new bitmap: movies, live widgets and

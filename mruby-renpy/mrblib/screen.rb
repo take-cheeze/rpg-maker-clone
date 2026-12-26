@@ -13,7 +13,7 @@ module Renpy
   # positional sources of grid/side, the key or the timer delay. props:
   # property name -> source text, `action` included. prefix: the
   # style_prefix in effect (style.rb).
-  ScreenNode = Struct.new(:kind, :arg, :props, :children, :line_no, :prefix)
+  ScreenNode = Struct.new(:kind, :arg, :props, :children, :line_no, :prefix, :tfs)
 
   # A parsed screen. params: [[name, default source or nil], ...]; ignored
   # lists the statements the subset does not run (first word and line).
@@ -35,8 +35,9 @@ module Renpy
   # clip: the [x, y, w, h] a viewport shows of it (nil: all); extra: a bar's
   # or viewport's state (screen_bar_spec, screen_lay_viewport); vp: the key
   # of the innermost viewport holding it. Kinds also :bar and :viewport.
-  ScreenItem = Struct.new(:kind, :x, :y, :w, :h, :text, :action, :scope, :props, :image, :clip, :extra, :vp)
-  ScreenBox = Struct.new(:w, :h, :items)
+  ScreenItem = Struct.new(:kind, :x, :y, :w, :h, :text, :action, :scope, :props, :image, :clip, :extra, :vp, :tf)
+  # place: the properties that place it, where its node's do not.
+  ScreenBox = Struct.new(:w, :h, :items, :place)
 
   # A value `for` can walk whose attributes screen code reads as `i.name`
   # (the choice screen's items): binding it binds each `var.attr` too.
@@ -184,6 +185,13 @@ module Renpy
         arg = rest.shift unless SCREEN_NO_ARG.include?(kind)
         node = ScreenNode.new(kind, arg, {}, [], ln)
         screen_props(node, rest, ignored, ln)
+      elsif opens && toks == %w[at transform]
+        rest = i
+        i += 1 while i < lines.size && lines[i][1] > ind
+        instrs, bad = ATL.parse(lines[rest...i])
+        bad.each { |l, t| $stderr.puts "[RENPY-ATL] at transform (line #{l}): #{t}: not read" }
+        parent.props["at transform"] = instrs
+        next
       elsif screen_prop_line?(toks, opens)
         screen_props(parent, toks, ignored, ln)
       else
@@ -221,7 +229,8 @@ module Renpy
   end
 
   # Splits a screen line at whitespace outside strings and brackets: property
-  # values are simple expressions, so a space at depth 0 ends one.
+  # values are simple expressions, so a space at depth 0 ends one, save after
+  # a comma (`at a, b`).
   def self.screen_tokens(s)
     out = []
     buf = ""
@@ -246,8 +255,10 @@ module Renpy
       elsif c == ")" || c == "]" || c == "}"
         depth -= 1 if depth > 0
       elsif (c == " " || c == "\t" || c == "\n") && depth == 0
-        out.push(buf) unless buf.empty?
-        buf = ""
+        unless buf.end_with?(",")
+          out.push(buf) unless buf.empty?
+          buf = ""
+        end
         i += 1
         next
       end
@@ -334,8 +345,21 @@ module Renpy
   # ctx: :store, :screens, :measure (text, size -> [w, h]), :image (name ->
   # [w, h] or nil), and :timers / :keys, which collect [node, scope] pairs.
   def self.screen_layout(screen, scope, ctx, w, h)
+    ctx[:tf_count] = {}
+    ctx[:tf_used] = {}
     pairs = screen_expand(screen.root.children, scope, ctx, [])
-    items = screen_place_all(pairs, ctx, w, h, w, h).items
+    box = screen_place_all(pairs, ctx, w, h, w, h)
+    root = screen_at(screen.root, scope, ctx)
+    unless root.equal?(screen.root)
+      place = root.props.select { |k, _| SCREEN_PLACES.include?(k) }
+      box = screen_group_box(box, place, root.tfs, scope, ctx, w, h) unless root.tfs.nil?
+      place = box.place || place
+      x = screen_place(place, scope, "x", box.w, w)
+      y = screen_place(place, scope, "y", box.h, h)
+      screen_slot(box, w, h, x, y)
+      screen_shift(box, x, y, [])
+    end
+    items = box.items
     groups = ctx[:size_groups].nil? ? screen_size_groups(items) : nil
     return items if groups.nil?
     # Once more with the size_group widths known; what the first pass
@@ -379,7 +403,7 @@ module Renpy
       when :on
         (ctx[:ons] ||= []).push([ch, scope])
       else
-        out.push([screen_at(screen_styled(ch, ctx), ctx), scope])
+        out.push([screen_at(screen_styled(ch, ctx), scope, ctx, ch.object_id), scope])
       end
     end
     out
@@ -439,6 +463,11 @@ module Renpy
   # One displayable's box, its items relative to its top-left corner;
   # aw x ah is the room its container offers.
   def self.screen_measure(node, scope, ctx, aw, ah)
+    unless node.tfs.nil?
+      plain = ScreenNode.new(node.kind, node.arg, node.props, node.children, node.line_no, node.prefix)
+      b = screen_measure(plain, scope, ctx, aw, ah)
+      return screen_group_box(b, screen_placing(plain, b), node.tfs, scope, ctx, aw, ah)
+    end
     return screen_capped(node, scope, ctx, aw, ah) if node.props.key?("xmaximum") || node.props.key?("ymaximum")
     case node.kind
     when :text
@@ -533,18 +562,23 @@ module Renpy
       b = screen_measure(n, s, ctx, cw, ch)
       x = screen_place(screen_placing(n, b), s, "x", b.w, cw)
       y = screen_place(screen_placing(n, b), s, "y", b.h, ch)
+      screen_slot(b, cw, ch, x, y)
       screen_shift(b, x, y, items)
     end
     ScreenBox.new(w, h, items)
   end
 
   def self.screen_shift(box, x, y, items)
+    last = nil
     box.items.each do |it|
-      it.x += x
-      it.y += y
-      c = it.clip
-      it.clip = [c[0] + x, c[1] + y, c[2], c[3]] unless c.nil?
       items.push(it)
+      u = screen_unit(it)
+      next if u.equal?(last)
+      last = u
+      u.x += x
+      u.y += y
+      c = u.clip
+      u.clip = [c[0] + x, c[1] + y, c[2], c[3]] unless c.nil?
     end
   end
 
@@ -687,6 +721,7 @@ module Renpy
   # The properties that place node's box: an added displayable's carry its
   # own position (PyLib.added_props).
   def self.screen_placing(node, box)
+    return box.place unless box.place.nil?
     it = node.kind == :add ? box.items[0] : nil
     !it.nil? && it.kind == :cdd ? it.props : node.props
   end
@@ -840,7 +875,7 @@ module Renpy
                 screen_place_all(screen_expand(node.children, scope, ctx, []), ctx, w, h, w, h)
               end
     ch = 0
-    content.items.each { |it| ch = it.y + it.h if it.y + it.h > ch }
+    content.items.map { |it| screen_unit(it) }.each { |u| ch = u.y + u.h if u.y + u.h > ch }
     key = "#{node.kind}:#{node.line_no}"
     scroll = ctx[:scroll] || {}
     max = ch > h ? ch - h : 0
@@ -855,12 +890,23 @@ module Renpy
     bars = node.props.key?("scrollbars") ? (Renpy.literal_of(node.props["scrollbars"]) || node.props["scrollbars"]) : ""
     ex = { key: key, off: off, max: max, scrollbars: bars, wheel: wheel, draggable: draggable, edge: edge }
     items = [ScreenItem.new(:viewport, 0, 0, w, h, nil, nil, scope, node.props, nil, nil, ex, nil)]
+    last = nil
     content.items.each do |it|
-      it.y -= off
-      c = it.clip.nil? ? [it.x, it.y, it.w, it.h] : [it.clip[0], it.clip[1] - off, it.clip[2], it.clip[3]]
-      it.clip = screen_clip(c, [0, 0, w, h])
       it.vp = key if it.vp.nil?
       items.push(it)
+      u = screen_unit(it)
+      next if u.equal?(last)
+      last = u
+      u.y -= off
+      unless it.tf.nil?
+        # A turned picture may leave its box, so only the viewport cuts it.
+        c = u.clip
+        u.clip = c.nil? ? [0, 0, w, h] : screen_clip([c[0], c[1] - off, c[2], c[3]], [0, 0, w, h])
+        u.slot = nil
+        next
+      end
+      c = it.clip.nil? ? [it.x, it.y, it.w, it.h] : [it.clip[0], it.clip[1] - off, it.clip[2], it.clip[3]]
+      it.clip = screen_clip(c, [0, 0, w, h])
     end
     ScreenBox.new(w, h, items)
   end
@@ -914,6 +960,7 @@ module Renpy
     kids.each do |n, s, b|
       screen_shift(b, pad + screen_place(screen_placing(n, b), s, "x", b.w, cw), pad + screen_place(screen_placing(n, b), s, "y", b.h, ch), items)
     end
+    items[0].extra[:kids] = items.size - 1
     ScreenBox.new(w, h, items)
   end
 
@@ -1227,43 +1274,7 @@ module Renpy
     end
   end
 
-  # `at t` on a displayable: a built-in position, or an ATL transform's
-  # resting position and alpha, merged into the node's properties. Motion
-  # is not played; the node is drawn where it ends.
-  def self.screen_at(node, ctx)
-    src = node.props["at"]
-    return node if src.nil?
-    props = {}
-    node.props.each { |k, v| props[k] = v unless k == "at" }
-    transforms = ctx[:transforms] || {}
-    src.split(",").each do |name|
-      name = name.strip
-      b = TRANSFORMS[name]
-      if !b.nil?
-        %w[xpos xanchor ypos yanchor].each_with_index { |k, i| props[k] = (b[i] / 2.0).to_s }
-      elsif transforms.key?(name)
-        moves = false
-        ATL.resting(ATL.expand(transforms[name], transforms)).each do |ins|
-          moves = true if ins[0] == :interp || ins[0] == :repeat
-          pairs = ins[0] == :set ? ins[1] : (ins[0] == :interp ? ins[3] : [])
-          pairs.each do |p, v|
-            if p == "zoom" || p == "zzoom" || Stage::NUMBERS.include?(p) || Stage::VALUES.include?(p) ||
-               (ATL::LAYOUT.key?(p) && p != "xsize" && p != "ysize") || %w[fit crop_relative show_cancels_hide].include?(p)
-              screen_note(ctx, "at #{name}: #{p} not drawn")
-            elsif !v.nil?
-              props[p] = v.to_s
-            end
-          end
-        end
-        screen_note(ctx, "at #{name}: animated ATL; drawn at its end") if moves
-      else
-        screen_note(ctx, "at #{name}: unknown transform; not applied")
-      end
-    end
-    ScreenNode.new(node.kind, node.arg, props, node.children, node.line_no)
-  end
-
-  # Opacity 0..255 from an `alpha` property (written, or from `at`).
+  # Opacity 0..255 from an `alpha` property.
   def self.screen_alpha(props, scope)
     return 255 unless props.key?("alpha")
     a = Expr.value(props["alpha"], scope)
@@ -1337,12 +1348,13 @@ class RenpyVN
     # z: the sprite's; checked: action source -> whether its button shows
     # as selected (a toggle that is on), nil for none.
     attr_writer :z, :checked
-    # The drawn screen (nil: nothing drawn); layer transforms move it.
+    # The first sprite drawn (nil: nothing drawn).
     attr_reader :sprite
 
     # values: [positional, keyword] parameter values; live: action source
-    # -> whether a pick can run it (nil: every action).
-    def initialize(project, screen, store, modal, values = nil, live = nil)
+    # -> whether a pick can run it (nil: every action); old: the view of the
+    # same screen it takes the place of, whose transforms go on.
+    def initialize(project, screen, store, modal, values = nil, live = nil, old = nil)
       @project = project
       @screen = screen
       @name = screen.name
@@ -1371,6 +1383,8 @@ class RenpyVN
       @inputs = {}
       # AnimatedValue bars' progress (Renpy.screen_animated_bar).
       @anims = {}
+      # What `at` transforms play (Renpy.screen_player).
+      @tfs = old.nil? ? {} : old.tfs
       # Each input's caret (nil: at the end) and the clicked input's key.
       @carets = {}
       @input_focus = nil
@@ -1429,7 +1443,7 @@ class RenpyVN
     # The stop under the pointer, an index into active, or nil.
     def stop_at_pointer
       hit = nil
-      active.each_with_index { |i, k| hit = k if Pointer.over?(shown_rect(@items[i])) }
+      active.each_with_index { |i, k| hit = k if over?(@items[i]) }
       hit
     end
 
@@ -1455,7 +1469,7 @@ class RenpyVN
         @drag = nil
       end
       hit = nil
-      adjustable_bars.each { |i| hit = i if Pointer.over?(shown_rect(@items[i])) }
+      adjustable_bars.each { |i| hit = i if over?(@items[i]) }
       if hit != @bar_hover
         @bar_hover = hit
         draw
@@ -1481,11 +1495,6 @@ class RenpyVN
         out.push(Renpy::ScreenItem.new(:on, 0, 0, 0, 0, ev, act, s, n.props, nil)) unless act.nil?
       end
       out
-    end
-
-    # The part of item it on screen, [x, y, w, h]: a viewport clips it.
-    def shown_rect(it)
-      it.clip.nil? ? [it.x, it.y, it.w, it.h] : it.clip
     end
 
     # The picked button item on confirm, a fired timer or a key's item,
@@ -1528,6 +1537,7 @@ class RenpyVN
     def tick
       edge_scroll
       step_anims
+      step_transforms
       @elapsed += Renpy::ATL::FRAME
       due = @dynamic.values.select { |d| d[:next] && d[:next] <= @elapsed }
       due.each { |d| update_dynamic(d) }
@@ -1585,6 +1595,7 @@ class RenpyVN
       scope = Renpy::ScreenScope.new(@locals, store, store)
       @items = Renpy.screen_layout(@screen, scope, ctx, RGSS::Graphics.width, RGSS::Graphics.height)
       @edge_views = @items.select { |it| it.kind == :viewport && it.extra[:edge] && it.extra[:max] > 0 }.reverse
+      index_groups(ctx)
       @timers = ctx[:timers]
       @keys = ctx[:keys]
       @ons = ctx[:ons]
@@ -1654,7 +1665,7 @@ class RenpyVN
     def wheel(dy)
       return false if dy.zero?
       vp = @items.find do |o|
-        o.kind == :viewport && o.extra[:wheel] && o.extra[:max] > 0 && Pointer.over?(shown_rect(o))
+        o.kind == :viewport && o.extra[:wheel] && o.extra[:max] > 0 && over?(o)
       end
       return false if vp.nil?
       scroll_to(vp, vp.extra[:off] - dy * ROW_H)
@@ -1668,10 +1679,10 @@ class RenpyVN
       if Pointer.click?
         @viewport_drag = nil
         @items.reverse_each do |it|
-          next unless Pointer.over?(shown_rect(it))
+          next unless over?(it)
           if it.kind == :viewport
             next unless it.extra[:draggable] && it.extra[:max] > 0
-            @viewport_drag = [it.extra[:key], Pointer.y + it.extra[:off]]
+            @viewport_drag = [it.extra[:key], pointer_at(it)[1] + it.extra[:off]]
             return true
           end
           return false if it.kind == :bar ? bar_adjustable?(it) : live?(it)
@@ -1681,16 +1692,13 @@ class RenpyVN
       key, origin = @viewport_drag
       vp = @items.find { |it| it.kind == :viewport && it.extra[:key] == key && it.extra[:draggable] }
       return false if vp.nil?
-      scroll_to(vp, origin - Pointer.y)
+      scroll_to(vp, (origin - pointer_at(vp)[1]).round)
       true
     end
 
     def dispose
-      unless @sprite.nil?
-        @sprite.bitmap.dispose
-        @sprite.dispose
-      end
-      @sprite = nil
+      drop_sprites
+      @groups = nil
       @scratch.dispose unless @scratch.nil?
       @scratch = nil
     end
@@ -1703,7 +1711,7 @@ class RenpyVN
     # A click on an input other than the focused one moves the focus there.
     def focus_click
       return false unless Pointer.click?
-      hit = @items.find { |o| o.extra.is_a?(Hash) && !o.extra[:input].nil? && Pointer.over?(shown_rect(o)) }
+      hit = @items.find { |o| o.extra.is_a?(Hash) && !o.extra[:input].nil? && over?(o) }
       return false if hit.nil? || hit.equal?(focused_input)
       @input_focus = hit.extra[:input]
       @caret_t = 0
@@ -1756,6 +1764,7 @@ class RenpyVN
       ctx[:inputs] = @inputs
       ctx[:carets] = @carets
       ctx[:anims] = @anims
+      ctx[:tfs] = @tfs
       ctx[:ons] = []
       ctx[:notes] = []
       ctx[:wrap] = lambda { |s, size, w| wrap(s, size, w) }
@@ -1786,7 +1795,7 @@ class RenpyVN
       end
       return nil unless Pointer.moved? || Pointer.click?
       hit = nil
-      act.each_with_index { |i, k| hit = k if Pointer.over?(shown_rect(@items[i])) }
+      act.each_with_index { |i, k| hit = k if over?(@items[i]) }
       return nil if hit.nil?
       if hit != @index
         @index = hit
@@ -1845,7 +1854,8 @@ class RenpyVN
 
     def bar_click(it)
       ex = it.extra
-      frac = ex[:vertical] ? (it.y + it.h - Pointer.y).to_f / it.h : (Pointer.x - it.x).to_f / it.w
+      px, py = pointer_at(it)
+      frac = ex[:vertical] ? (it.y + it.h - py).to_f / it.h : (px - it.x).to_f / it.w
       target = ex[:range] * frac
       target = target.round if ex[:range].is_a?(Integer)
       bar_step(it, target - ex[:value])
@@ -1853,14 +1863,14 @@ class RenpyVN
 
     def edge_scroll
       return if @edge_views.empty? || !Pointer.active?
-      vp = @edge_views.find { |it| Pointer.over?(shown_rect(it)) } unless Pointer.down?
+      vp = @edge_views.find { |it| over?(it) } unless Pointer.down?
       if vp.nil?
         @edge_key = nil
         return
       end
       ex = vp.extra
       distance, speed = ex[:edge]
-      y = Pointer.y - vp.y
+      y = pointer_at(vp)[1] - vp.y
       bottom = vp.h - 1 - y
       near = y < bottom ? y : bottom
       if near >= distance || y == bottom
@@ -1904,6 +1914,7 @@ class RenpyVN
       it = act.empty? ? nil : @items[act[@index]]
       vp = it.nil? || it.vp.nil? ? nil : @items.find { |o| o.kind == :viewport && o.extra[:key] == it.vp }
       unless vp.nil?
+        it = inside(it, vp.tf)
         off = vp.extra[:off]
         off -= vp.y - it.y if it.y < vp.y
         off += it.y + it.h - vp.y - vp.h if it.y + it.h > vp.y + vp.h
@@ -1925,7 +1936,7 @@ class RenpyVN
     def draw_shown(c, it, x, y, selected)
       a = Renpy.screen_alpha(it.props, it.scope)
       return draw_item(c, it, x, y, selected) if it.clip.nil? && a == 255
-      cx, cy, cw, ch = shown_rect(it)
+      cx, cy, cw, ch = local_rect(it)
       return if a <= 0 || cw <= 0 || ch <= 0
       tmp = RGSS::Bitmap.new(it.w, it.h)
       draw_item(tmp, it, 0, 0, selected)
@@ -2103,46 +2114,15 @@ class RenpyVN
     end
 
     def draw
-      x0 = nil
-      y0 = 0
-      x1 = 0
-      y1 = 0
-      @items.each do |it|
-        rx, ry, rw, rh = shown_rect(it)
-        next if rw <= 0 || rh <= 0
-        if x0.nil?
-          x0 = rx
-          y0 = ry
-          x1 = rx + rw
-          y1 = ry + rh
-        end
-        x0 = rx if rx < x0
-        y0 = ry if ry < y0
-        x1 = rx + rw if rx + rw > x1
-        y1 = ry + rh if ry + rh > y1
-      end
-      unless @sprite.nil?
-        @sprite.bitmap.dispose
-        @sprite.dispose
-        @sprite = nil
-      end
-      return if x0.nil?
-      x0 = 0 if x0 < 0
-      y0 = 0 if y0 < 0
-      x1 = RGSS::Graphics.width if x1 > RGSS::Graphics.width
-      y1 = RGSS::Graphics.height if y1 > RGSS::Graphics.height
-      return if x1 <= x0 || y1 <= y0
-      @sprite = RGSS::Sprite.new
-      @sprite.x = x0
-      @sprite.y = y0
-      @sprite.z = @z
-      c = RGSS::Bitmap.new(x1 - x0, y1 - y0)
-      @sprite.bitmap = c
+      drop_sprites
       act = active
-      sel = @modal || !@selected_action.nil? ? act[@index] : (@focus.nil? ? nil : act[@focus])
+      lit = @modal || !@selected_action.nil? ? act[@index] : (@focus.nil? ? nil : act[@focus])
+      tell_buttons(lit)
       @caret_item = focused_input
-      @items.each_with_index { |it, i| draw_shown(c, it, it.x - x0, it.y - y0, i == sel || i == @bar_hover) }
-      c.font.color = RGSS::Color.new(255, 255, 255, 255)
+      return draw_units(lit) unless @groups.empty?
+      @lit = lit
+      draw_run(@items.each_with_index.to_a) unless @items.empty?
+      @sprite = @sprites[0]
     end
 
     # A bar at the focused input's caret, on its row and after the text
@@ -2474,9 +2454,10 @@ class RenpyVN
         $stderr.puts "[RENPY-SCREEN] show: no screen #{name.inspect}"
         return
       end
-      @screens_shown[name].dispose if @screens_shown.key?(name)
+      old = @screens_shown[name]
+      old.dispose unless old.nil?
       @screens_shown[name] = ScreenView.new(@project, sc, @store, false, values || Renpy.screen_arg_values(args, @store),
-                                            lambda { |src| PlayScene.runs?(src) })
+                                            lambda { |src| PlayScene.runs?(src) }, old)
       bars = @screens_shown[name].items.count { |it| it.kind == :bar }
       adj = @screens_shown[name].adjustable_bars.size
       $stderr.puts "[RENPY-SCREEN] show #{name}#{bars.zero? ? '' : " (#{bars} bars, #{adj} adjustable over the game)"}"
@@ -2489,7 +2470,7 @@ class RenpyVN
         $stderr.puts "[RENPY-SCREEN] hide: #{name.inspect} is not shown"
       else
         run_screen_event(view, "hide")
-        view.dispose
+        retire_view(view)
         $stderr.puts "[RENPY-SCREEN] hide #{name}"
         collect_gens("hidden screen's")
       end
@@ -2589,7 +2570,7 @@ class RenpyVN
         return
       end
       run_screen_event(@screen_call, "hide")
-      @screen_call.dispose
+      retire_view(@screen_call)
       @screen_call = nil
       collect_gens("called screen's")
       @waiting = false
@@ -2852,7 +2833,7 @@ class RenpyVN
       else
         @choice_view.items.each do |it|
           m = it.action.to_s.match(/\A_choice\((\d+)\)\z/)
-          hit = m[1].to_i if !m.nil? && Pointer.over?(@choice_view.shown_rect(it))
+          hit = m[1].to_i if !m.nil? && @choice_view.over?(it)
         end
       end
       return false if hit.nil?
@@ -2883,4 +2864,829 @@ class RenpyVN
     end
   end
   # ---- end of screen elements
+end
+
+# ---- Screen transforms: `at` on a displayable or a whole screen.
+
+module Renpy
+  # A displayable drawn through one transform. In its parent's coordinates it
+  # is the w x h box at (x, y) the transform makes of its cw x ch child, whose
+  # items keep the child's own coordinates. rec is what outlives a layout:
+  # { player:, instrs:, state: the button state it was last told }. clip and
+  # vp are as a ScreenItem's; units are the items and groups right inside.
+  class ScreenGroup
+    attr_accessor :x, :y, :clip, :vp, :parent, :slot, :units, :stale, :base, :pic, :pic_key, :origin, :seen
+    attr_reader :rec, :cw, :ch, :w, :h
+
+    def initialize(rec, cw, ch)
+      @rec = rec
+      @cw = cw
+      @ch = ch
+      @x = 0
+      @y = 0
+      @units = []
+      @stale = true
+      @origin = [0, 0]
+      measure
+    end
+
+    def player
+      @rec[:player]
+    end
+
+    def measure
+      @w, @h = player.extent(*player.child_size).map { |v| v.round }
+    end
+
+    def top
+      g = self
+      g = g.parent until g.parent.nil?
+      g
+    end
+
+    # What moves the box, and so may move its neighbours.
+    def spot
+      e = player.extent(*player.child_size)
+      pl = player.placed(@cw, @ch)
+      [e[0].round, e[1].round, pl.map { |k, v| v.is_a?(Array) ? [k, v] : [k, v.nil? ? nil : v.round] }]
+    end
+
+    # What changes the picture in it.
+    def look
+      pl = player
+      _, _, opacity, _, turned, crop = pl.sprite
+      [opacity, pl.zoom_x, pl.zoom_y, pl.mirror?, turned, crop, pl.layout, pl.matrix, pl.blur, pl.shader,
+       pl.uniforms.dup, pl.blend_type, pl.nearest]
+    end
+
+    # Whether the child's own box is all the picture has: a crop, tiles and a
+    # shader work on that box, not on what sticks out of it.
+    def boxed?
+      !player.crop_box.nil? || !player.layout.nil? || !player.shader.nil?
+    end
+
+    # Where the picture's top-left is in child coordinates.
+    def picture_at
+      boxed? ? [0, 0] : @origin
+    end
+
+    # [a, b, c, d, e, f]: the picture's (x, y) is drawn at
+    # (a*x + b*y + c, d*x + e*y + f) of the parent. The picture is flipped,
+    # scaled and turned clockwise about its middle, in the box's middle.
+    def map
+      pl = player
+      pw, ph = pl.picture
+      down = pl.mirror_y
+      sx = pl.mirror? == down ? pl.zoom_x : -pl.zoom_x
+      sy = down ? -pl.zoom_y : pl.zoom_y
+      r = pl.placement[3] * Math::PI / 180.0
+      c = Math.cos(r)
+      s = Math.sin(r)
+      a = c * sx
+      b = -s * sy
+      d = s * sx
+      e = c * sy
+      ew, eh = pl.extent(*pl.child_size)
+      ox, oy = picture_at
+      px = pw / 2.0 - ox
+      py = ph / 2.0 - oy
+      [a, b, @x + ew / 2.0 - a * px - b * py, d, e, @y + eh / 2.0 - d * px - e * py]
+    end
+
+    # The inverse of map; nil when the picture has no area.
+    def back
+      a, b, c, d, e, f = map
+      det = a * e - b * d
+      return nil if det.abs < 1.0e-9
+      [e / det, -b / det, (b * f - c * e) / det, -d / det, a / det, (c * d - a * f) / det]
+    end
+
+    # The box [x, y, w, h] of the parent a pw x ph picture covers.
+    def cover(pw, ph)
+      a, b, c, d, e, f = map
+      xs = [c, a * pw + c, b * ph + c, a * pw + b * ph + c]
+      ys = [f, d * pw + f, e * ph + f, d * pw + e * ph + f]
+      # Rounding dust must not add a row to a picture at its own size.
+      x0 = (xs.min + 0.001).floor
+      y0 = (ys.min + 0.001).floor
+      [x0, y0, (xs.max - 0.001).ceil - x0, (ys.max - 0.001).ceil - y0]
+    end
+
+    # The child's point drawn at (px, py) of the parent; nil where strict and
+    # nothing of the child is drawn there.
+    def into(px, py, strict)
+      return nil if strict && !@clip.nil? && !(px >= @clip[0] && py >= @clip[1] &&
+                                               px < @clip[0] + @clip[2] && py < @clip[1] + @clip[3])
+      m = back
+      return nil if m.nil?
+      ox, oy = picture_at
+      x = m[0] * px + m[1] * py + m[2] + ox
+      y = m[3] * px + m[4] * py + m[5] + oy
+      crop = player.crop_box
+      unless crop.nil?
+        return nil if strict && !(x >= 0 && y >= 0 && x < crop[2] && y < crop[3])
+        x += crop[0]
+        y += crop[1]
+      end
+      lay = player.layout
+      return [x, y] if lay.nil?
+      hit = lay[2].find { |sx, sy| x >= sx && y >= sy && x < sx + @cw && y < sy + @ch }
+      return strict ? nil : [x, y] if hit.nil?
+      [x - hit[0], y - hit[1]]
+    end
+
+    # Takes the place its transform now gives it in the container that laid
+    # it out (screen_slot), whose other children do not depend on it.
+    def settle
+      place, scope, cw, ch, x, y = @slot
+      measure
+      at = Renpy.screen_group_place(place, self, scope)
+      nx = Renpy.screen_place(at, scope, "x", @w, cw)
+      ny = Renpy.screen_place(at, scope, "y", @h, ch)
+      @x += nx - x
+      @y += ny - y
+      @slot = [place, scope, cw, ch, nx, ny]
+    end
+  end
+
+  class ATL
+    # Whether an `on` it runs at the top has a handler for event name.
+    def handles?(name)
+      @instrs.any? { |i| i[0] == :on && !ATL.handler_for(i[1], name).nil? }
+    end
+
+    def img_size
+      @img
+    end
+
+    # The child is now w x h: a fraction it is anchored by stays the same.
+    def resize(w, h)
+      [["xanchor", w], ["yanchor", h]].each_with_index do |pair, i|
+        k, size = pair
+        @state[k] = @img[i] == 0 ? 0.0 : @state[k] * size / @img[i] unless @anchor_px[k]
+        @dims[k] = size
+      end
+      @img = [w, h]
+      @child_box = @img
+    end
+  end
+
+  # Placement a container can apply itself, from its own size.
+  SCREEN_PLACES = %w[xpos xanchor ypos yanchor].freeze
+
+  # `at` (and an `at transform:` block) on a displayable. Positions its
+  # transforms only ever set at once become the node's own properties, which
+  # its container resolves; what is left goes to node.tfs, innermost first,
+  # as [key, label, instructions].
+  def self.screen_at(node, scope, ctx, id = node.object_id)
+    src = node.props["at"]
+    block = node.props["at transform"]
+    return node if src.nil? && block.nil?
+    props = {}
+    node.props.each { |k, v| props[k] = v unless k == "at" || k == "at transform" }
+    list = src.nil? ? [] : screen_transforms(src, scope, ctx)
+    list.push(["transform", ATL.expand(block, ctx[:transforms] || {})]) unless block.nil?
+    count = ctx[:tf_count] ||= {}
+    n = count[id] = (count[id] || 0) + 1
+    tfs = []
+    list.each_with_index do |t, i|
+      # A position set by an inner transform must not hide behind an outer
+      # one's, so only transforms with no player inside them are taken.
+      rest = tfs.empty? ? screen_hoist(t[1], props) : t[1]
+      tfs.push(["#{id}:#{n}:#{i}", t[0], rest]) unless rest.empty?
+    end
+    out = ScreenNode.new(node.kind, node.arg, props, node.children, node.line_no, node.prefix)
+    out.tfs = tfs unless tfs.empty? || ctx[:transforms].nil?
+    out
+  end
+
+  # The transforms of an `at` value as [[label, instructions], ...].
+  def self.screen_transforms(src, scope, ctx)
+    s = src.strip
+    s = s[1...-1] if screen_wrapped?(s)
+    out = []
+    transform_names(s).each { |name| screen_transform(name, scope, ctx, out) unless name.empty? }
+    out
+  end
+
+  # Whether one pair of brackets holds all of s: a list, or a tuple.
+  def self.screen_wrapped?(s)
+    return false unless s.start_with?("[", "(")
+    depth = 0
+    k = 0
+    while k < s.size
+      depth += 1 if "([{".include?(s[k])
+      depth -= 1 if ")]}".include?(s[k])
+      break if depth.zero?
+      k += 1
+    end
+    k == s.size - 1
+  end
+
+  def self.screen_transform(name, scope, ctx, out)
+    transforms = ctx[:transforms] || {}
+    head, args = transform_call(name)
+    if transforms.key?(head)
+      pos, kw = screen_arg_values(args, scope)
+      out.push([name, ATL.expand(ATL.bind(transforms[head], pos, kw, head), transforms)])
+    elsif TRANSFORMS.key?(name)
+      out.push([name, ATL.expand([[:inherit, name]], transforms)])
+    else
+      # A transform's name inside an expression (`a if x else b`) stands for
+      # itself: the script layer keeps ATL transforms out of the store.
+      names = {}
+      name.split(/[^\w]+/).each { |w| names[w] = w if transforms.key?(w) || (TRANSFORMS.key?(w) && !scope.key?(w)) }
+      text = name.start_with?("Position(") ? "Transform#{name[8..]}" : name
+      v = Expr.value(text, names.empty? ? scope : ScreenScope.new(names, scope, ctx[:store]))
+      screen_transform_value(v, name, scope, ctx, out)
+    end
+  end
+
+  def self.screen_transform_value(v, label, scope, ctx, out)
+    if v.is_a?(Array)
+      v.each { |x| screen_transform_value(x, label, scope, ctx, out) }
+    elsif v.is_a?(PyNative) && v.kind == :disp && v.data[:type] == "Transform" && v.data[:child].nil?
+      out.push([label, ATL.object_instrs(v.data[:props], label)])
+    elsif v.is_a?(String) && ((ctx[:transforms] || {}).key?(v) || TRANSFORMS.key?(v))
+      screen_transform(v, scope, ctx, out)
+    else
+      screen_note(ctx, "at #{label}: unknown transform; not applied")
+    end
+  end
+
+  # Moves the positions instrs set before anything takes time, and nowhere
+  # else, into props. The instructions left; [] when they do nothing.
+  def self.screen_hoist(instrs, props)
+    lead = instrs.take_while { |i| i[0] == :set }
+    used = {}
+    screen_count_props(instrs, used)
+    # These read or work out the position themselves.
+    unless used[:function] || (ATL::POLAR + %w[transform_anchor]).any? { |p| used.key?(p) }
+      first = {}
+      screen_count_props(lead, first)
+      take = SCREEN_PLACES.select { |p| used[p] == first[p] && used.key?(p) }
+      lead = lead.map do |ins|
+        ins[1].each { |p, v| props[p] = v.to_s if take.include?(p) && v.is_a?(Numeric) }
+        [:set, ins[1].reject { |p, v| take.include?(p) && v.is_a?(Numeric) }]
+      end
+      instrs = lead + instrs[lead.size..]
+    end
+    instrs.all? { |i| i[0] == :set && i[1].empty? } ? [] : instrs
+  end
+
+  def self.screen_count_props(instrs, out)
+    instrs.each do |ins|
+      case ins[0]
+      when :set then ins[1].each { |p, _| out[p] = (out[p] || 0) + 1 }
+      when :interp then ins[3].each { |p, _| out[p] = (out[p] || 0) + 1 }
+      when :function then out[:function] = true
+      else
+        ATL.map_bodies(ins) do |b|
+          screen_count_props(b, out)
+          b
+        end
+      end
+    end
+  end
+
+  # box, whose own place is given, drawn through tfs: a box as big as the
+  # outermost makes it, placed by what they set.
+  def self.screen_group_box(box, place, tfs, scope, ctx, aw, ah)
+    first = place
+    g = nil
+    tfs.each do |key, label, instrs|
+      g = ScreenGroup.new(screen_player(ctx, key, label, instrs, aw, ah, box.w, box.h), box.w, box.h)
+      box.items.each do |it|
+        t = it.tf.nil? ? nil : it.tf.top
+        if t.nil?
+          it.tf = g
+        elsif !t.equal?(g)
+          t.parent = g
+        end
+      end
+      place = screen_group_place(place, g, scope)
+      box = ScreenBox.new(g.w, g.h, box.items)
+    end
+    box.place = place
+    # One transform alone can be placed again without its container.
+    g.slot = [first, scope] if tfs.size == 1
+    box
+  end
+
+  # The record of the transform key stands for, made or brought up to date.
+  # What a transform is told with changed arguments starts it over.
+  def self.screen_player(ctx, key, label, instrs, aw, ah, w, h)
+    recs = ctx[:tfs] ||= {}
+    (ctx[:tf_used] ||= {})[key] = true
+    rec = recs[key]
+    if rec.nil? || rec[:instrs] != instrs
+      pl = ATL.new(instrs, "screen #{label}", aw, ah, w, h, "topleft").advance(0.0)
+      rec = recs[key] = { player: pl, instrs: instrs, state: nil }
+      screen_note(ctx, "at #{label}: 3D properties not drawn in a screen") if pl.staged?
+      screen_note(ctx, "at #{label}: a displayable step is not drawn in a screen") if pl.children > 0
+    elsif rec[:player].img_size != [w, h]
+      rec[:player].resize(w, h)
+    end
+    rec
+  end
+
+  # place with what g's transform sets over it; offsets add up.
+  def self.screen_group_place(place, g, scope)
+    out = place.dup
+    pl = g.player.placed(g.cw, g.ch)
+    { "x" => g.w, "y" => g.h }.each do |ax, size|
+      out["#{ax}pos"] = pl["#{ax}pos"].round.to_s unless pl["#{ax}pos"].nil?
+      out["#{ax}anchor"] = ATL.in_box(pl["#{ax}anchor"], size).round.to_s unless pl["#{ax}anchor"].nil?
+      off = pl["#{ax}offset"].round
+      out["#{ax}offset"] = (screen_int(place["#{ax}offset"], scope) + off).to_s unless off.zero?
+    end
+    out
+  end
+
+  # box is about to be placed at (x, y) of a cw x ch container that keeps its
+  # size whatever its children do.
+  def self.screen_slot(box, cw, ch, x, y)
+    it = box.items[0]
+    # Only a transform's own box has a place.
+    return if box.place.nil? || it.nil? || it.tf.nil?
+    g = it.tf.top
+    return if g.slot.nil?
+    g.slot = [g.slot[0], g.slot[1], cw, ch, x, y]
+  end
+
+  # The item or, for one drawn through transforms, the group that stands for
+  # it among the items outside.
+  def self.screen_unit(it)
+    it.tf.nil? ? it : it.tf.top
+  end
+end
+
+class RenpyVN
+  class ScreenView
+    # Everything the view draws with, in order.
+    attr_reader :sprites
+
+    # The player records; a view that takes over a screen goes on with them.
+    attr_reader :tfs
+
+    def visible=(v)
+      (@sprites || []).each { |s| s.visible = v }
+    end
+
+    # Whether item it is drawn under the pointer.
+    def over?(it)
+      return Pointer.over?(local_rect(it)) if it.tf.nil?
+      p = pointer_at(it, true)
+      return false if p.nil?
+      x, y, w, h = local_rect(it)
+      p[0] >= x && p[1] >= y && p[0] < x + w && p[1] < y + h
+    end
+
+    # The box item it is seen in on screen, [x, y, w, h].
+    def shown_rect(it)
+      r = local_rect(it)
+      g = it.tf
+      until g.nil?
+        r = seen_rect(g, r)
+        g = g.parent
+      end
+      r
+    end
+
+    # A frame of the transforms: a view nothing moves in is left as drawn.
+    def step_transforms
+      return if @groups.nil? || @groups.empty?
+      again = false
+      moved = false
+      @groups.each do |g|
+        pl = g.player
+        clock = Renpy::Shader.clocked?(pl.shader)
+        pl.advance(Renpy::ATL::FRAME) unless pl.done?
+        next if pl.done? && !clock && g.seen == true
+        spot = g.spot
+        if spot != g.rec[:spot]
+          g.rec[:spot] = spot
+          if g.slot.nil? || g.slot.size < 3
+            again = true
+          else
+            g.settle
+            g.parent.stale = true unless g.parent.nil?
+            moved = true
+          end
+        end
+        look = g.look
+        if clock || look != g.rec[:look]
+          g.rec[:look] = look
+          g.pic_key = nil if clock
+          g.parent.stale = true unless g.parent.nil?
+          moved = true
+        end
+        g.seen = pl.done?
+      end
+      return refresh(@store) if again
+      return unless moved
+      mark_outer
+      @group_sprites.each { |spr, g| place_group(spr, g) }
+    end
+
+    # Tells the transforms the screen goes away; true when one has something
+    # to play first (step_leaving).
+    def leave
+      return false if @tfs.nil?
+      busy = false
+      @tfs.each_value { |rec| busy = true if rec[:player].event("hide") }
+      busy
+    end
+
+    # A frame of a screen on its way out; true once it is done.
+    def step_leaving
+      step_transforms
+      @tfs.values.none? { |rec| rec[:player].hiding? }
+    end
+
+    private
+
+    def local_rect(it)
+      it.clip.nil? ? [it.x, it.y, it.w, it.h] : it.clip
+    end
+
+    # The part of g's parent the rect r of its child is seen in.
+    def seen_rect(g, r)
+      a, b, c, d, e, f = g.map
+      ox, oy = g.picture_at
+      crop = g.player.crop_box
+      unless crop.nil?
+        r = Renpy.screen_clip(r, crop)
+        ox += crop[0]
+        oy += crop[1]
+      end
+      xs = []
+      ys = []
+      [[r[0], r[1]], [r[0] + r[2], r[1]], [r[0], r[1] + r[3]], [r[0] + r[2], r[1] + r[3]]].each do |x, y|
+        xs.push((a * (x - ox) + b * (y - oy) + c).round)
+        ys.push((d * (x - ox) + e * (y - oy) + f).round)
+      end
+      out = [xs.min, ys.min, xs.max - xs.min, ys.max - ys.min]
+      g.clip.nil? ? out : Renpy.screen_clip(out, g.clip)
+    end
+
+    # The pointer in the coordinates item it is laid out in; nil where strict
+    # and what holds it is not drawn there.
+    def pointer_at(it, strict = false)
+      p = [Pointer.x, Pointer.y]
+      return p if it.tf.nil?
+      chain = []
+      g = it.tf
+      until g.nil?
+        chain.push(g)
+        g = g.parent
+      end
+      chain.reverse.each do |h|
+        q = h.into(p[0], p[1], strict)
+        return strict ? nil : p if q.nil?
+        p = q
+      end
+      p
+    end
+
+    # What of item it lies right in g (nil: the screen): it, or a group.
+    def inside(it, g)
+      return it if it.tf.nil? || it.tf.equal?(g)
+      t = it.tf
+      t = t.parent until t.parent.nil? || t.parent.equal?(g)
+      t
+    end
+
+    # After a layout: the groups, inner ones first, and what lies right in
+    # each and in the screen, in the order it is drawn.
+    def index_groups(ctx)
+      used = ctx[:tf_used] || {}
+      @tfs.delete_if { |k, _| !used.key?(k) }
+      @units = []
+      @groups = []
+      return if @tfs.empty?
+      known = {}
+      @items.each_with_index do |it, i|
+        unit = [it, i]
+        g = it.tf
+        until g.nil?
+          g.units.push(unit)
+          break if known.key?(g.object_id)
+          known[g.object_id] = true
+          @groups.push(g)
+          unit = [g, nil]
+          g = g.parent
+        end
+        @units.push(unit) if g.nil?
+      end
+      # A parent is found after the first child in it: deepest first.
+      depth = lambda do |g|
+        n = 0
+        n += 1 until (g = g.parent).nil?
+        n
+      end
+      @groups = @groups.each_with_index.sort_by { |g, i| [-depth.call(g), i] }.map { |g, _| g }
+      @groups.each { |g| g.rec[:spot] = g.spot }
+    end
+
+    # A changed picture is drawn into every one around it.
+    def mark_outer
+      @groups.each { |g| g.parent.stale = true if g.stale && !g.parent.nil? }
+    end
+
+    # `hover`, `idle`, `insensitive` and their selected_ kinds, to the
+    # transforms around and inside each button whose state changed.
+    def tell_buttons(lit)
+      return if @groups.nil? || @groups.empty?
+      states = {}
+      @items.each_with_index do |it, i|
+        next unless it.kind == :button || it.kind == :imagebutton
+        st = if live?(it) then i == lit ? "hover" : "idle"
+             else "insensitive"
+             end
+        st = "selected_#{st}" if checked?(it)
+        near = []
+        last = container?(it) ? i + it.extra[:kids] : i
+        (i..last).each do |k|
+          g = @items[k].tf
+          # Up to the button's own group for a child, all the way for itself.
+          until g.nil? || (k > i && g.equal?(it.tf))
+            near.push(g)
+            g = g.parent
+          end
+        end
+        near.each { |g| states[g.object_id] = [g, st] if states[g.object_id].nil? || i == lit }
+      end
+      states.each_value do |g, st|
+        old = g.rec[:state]
+        next if old == st
+        g.rec[:state] = st
+        # A first state only starts what `show` did not.
+        g.player.event(st) unless old.nil? && !st.end_with?("hover") && g.player.handles?("show")
+      end
+    end
+
+    def drop_sprites
+      drop_groups
+      (@sprites || []).each do |s|
+        s.bitmap.dispose unless s.bitmap.nil? || s.bitmap.disposed?
+        s.dispose
+      end
+      @sprites = []
+      @group_sprites = []
+      @sprite = nil
+    end
+
+    def drop_groups
+      (@drawn_groups || []).each do |g|
+        g.pic.dispose unless g.pic.nil? || g.pic.equal?(g.base)
+        g.base.dispose unless g.base.nil?
+        g.pic = nil
+        g.base = nil
+        g.stale = true
+      end
+      @drawn_groups = []
+    end
+
+    # The view's sprites: the items outside any group on one bitmap for each
+    # run of them, and a sprite for each group, which then moves alone.
+    def draw_units(lit)
+      @lit = lit
+      @drawn_groups = @groups
+      run = []
+      (@units + [nil]).each do |u|
+        if !u.nil? && !u[1].nil?
+          run.push(u)
+          next
+        end
+        draw_run(run) unless run.empty?
+        run = []
+        next if u.nil?
+        spr = RGSS::Sprite.new
+        spr.z = @z
+        @sprites.push(spr)
+        @group_sprites.push([spr, u[0]])
+        place_group(spr, u[0])
+      end
+      @groups.each { |g| g.rec[:look] = g.look }
+      @sprite = @sprites[0]
+    end
+
+    def draw_run(run)
+      box = Renpy.screen_clip(around(run.map { |it, _| local_rect(it) }),
+                              [0, 0, RGSS::Graphics.width, RGSS::Graphics.height])
+      return if box[2] <= 0 || box[3] <= 0
+      spr = RGSS::Sprite.new
+      spr.x = box[0]
+      spr.y = box[1]
+      spr.z = @z
+      @sprites.push(spr)
+      spr.bitmap = RGSS::Bitmap.new(box[2], box[3])
+      run.each { |it, i| draw_shown(spr.bitmap, it, it.x - box[0], it.y - box[1], lit?(i)) }
+    end
+
+    def lit?(i)
+      i == @lit || i == @bar_hover
+    end
+
+    # The box around the rects that have an area.
+    def around(rects)
+      rects = rects.select { |r| r[2] > 0 && r[3] > 0 }
+      return [0, 0, 0, 0] if rects.empty?
+      x = rects.map { |r| r[0] }.min
+      y = rects.map { |r| r[1] }.min
+      [x, y, rects.map { |r| r[0] + r[2] }.max - x, rects.map { |r| r[1] + r[3] }.max - y]
+    end
+
+    # As PlayScene#blend_sprite.
+    def blend_sprite(spr, pl)
+      spr.blend_type = pl.blend_type
+      near = pl.nearest
+      spr._nearest = near.nil? ? Renpy::Expr.truthy?(@store["config.nearest_neighbor"]) : near
+    end
+
+    # A group's picture on its sprite, which does the scaling and turning; a
+    # clipped one is drawn cut to its viewport instead.
+    def place_group(spr, g)
+      pic = group_picture(g)
+      own = spr.bitmap
+      own = nil if own.equal?(g.pic) || own.equal?(g.base) || (!own.nil? && own.disposed?)
+      if pic.nil?
+        spr.bitmap = nil
+        own.dispose unless own.nil?
+        return
+      end
+      pl = g.player
+      unless g.clip.nil?
+        x, y, w, h = Renpy.screen_clip(g.clip, [0, 0, RGSS::Graphics.width, RGSS::Graphics.height])
+        cut = RGSS::Bitmap.new(w < 1 ? 1 : w, h < 1 ? 1 : h)
+        put_group(cut, g, x, y) if w > 0 && h > 0
+        spr.bitmap = cut
+        own.dispose unless own.nil?
+        spr.x = x
+        spr.y = y
+        blend_sprite(spr, pl)
+        return
+      end
+      # The backend turns and scales a sprite about its picture's middle.
+      a, b, c, d, e, f = g.map
+      hw = pic.width / 2.0
+      hh = pic.height / 2.0
+      spr.bitmap = pic unless spr.bitmap.equal?(pic)
+      _, _, opacity, _, turned = pl.sprite
+      unless turned.nil?
+        spr.ox = pic.width / 2
+        spr.oy = pic.height / 2
+        spr.angle = -turned
+      end
+      spr.x = (a * hw + b * hh + c - hw).round
+      spr.y = (d * hw + e * hh + f - hh).round
+      spr.zoom_x = pl.zoom_x
+      spr.zoom_y = pl.zoom_y
+      spr.mirror = pl.mirror?
+      spr.opacity = opacity
+      blend_sprite(spr, pl)
+    end
+
+    # g's child drawn, then its effects over it in Ren'Py's order: blur, tile
+    # and pan, crop, shader, matrixcolor. nil when there is nothing to draw.
+    def group_picture(g)
+      if g.stale || g.base.nil?
+        g.pic.dispose unless g.pic.nil? || g.pic.equal?(g.base)
+        g.base.dispose unless g.base.nil?
+        g.pic = nil
+        g.base = draw_child(g)
+        g.stale = false
+        g.pic_key = nil
+      end
+      return nil if g.base.nil?
+      pl = g.player
+      crop = pl.crop_box
+      return nil if !crop.nil? && (crop[2] < 1 || crop[3] < 1)
+      shader = Renpy::Shader.effect(pl.shader, pl.uniforms)
+      key = [crop, pl.layout, pl.matrix, pl.blur, shader]
+      return g.pic if !g.pic.nil? && key == g.pic_key
+      g.pic.dispose unless g.pic.nil? || g.pic.equal?(g.base)
+      g.pic_key = key
+      g.pic = effects(g, crop, shader)
+    end
+
+    def effects(g, crop, shader)
+      pl = g.player
+      pic = g.base
+      if pl.blur > 0
+        pic = through(g, pic, pic.width, pic.height) { |to, from| to._blur_blt(from, pl.blur) }
+      end
+      lay = pl.layout
+      unless lay.nil?
+        pic = through(g, pic, lay[0], lay[1]) do |to, from|
+          all = RGSS::Rect.new(0, 0, from.width, from.height)
+          lay[2].each { |x, y| to.blt(x, y, from, all) }
+        end
+      end
+      unless crop.nil?
+        pic = through(g, pic, crop[2], crop[3]) do |to, from|
+          to.blt(0, 0, from, RGSS::Rect.new(crop[0], crop[1], crop[2], crop[3]))
+        end
+      end
+      painter = Renpy::PyLib.painter
+      if !shader.nil? && painter.nil?
+        note("shader: needs a running game; not drawn")
+      elsif !shader.nil?
+        pic = through(g, pic, pic.width, pic.height) do |to, from|
+          to.blt(0, 0, from, RGSS::Rect.new(0, 0, from.width, from.height)) unless painter.shade(to, from, shader)
+        end
+      end
+      m = pl.matrix
+      return pic if m.nil?
+      through(g, pic, pic.width, pic.height) { |to, from| to._matrix_blt(from, *m) }
+    end
+
+    # A new w x h bitmap the block draws from onto; from goes unless it is
+    # g's child, which is kept.
+    def through(g, from, w, h)
+      to = RGSS::Bitmap.new(w < 1 ? 1 : w, h < 1 ? 1 : h)
+      yield to, from
+      from.dispose unless from.equal?(g.base)
+      to
+    end
+
+    # What lies in g on a bitmap of its own; g.origin is its corner.
+    def draw_child(g)
+      whole = [0, 0, g.cw, g.ch]
+      box = if g.boxed? then whole
+            else around([whole] + g.units.map { |u, _| u.is_a?(Renpy::ScreenGroup) ? group_rect(u) : local_rect(u) })
+            end
+      g.origin = [box[0], box[1]]
+      return nil if box[2] < 1 || box[3] < 1
+      b = RGSS::Bitmap.new(box[2], box[3])
+      g.units.each do |u, i|
+        if i.nil?
+          put_group(b, u, box[0], box[1])
+        else
+          draw_shown(b, u, u.x - box[0], u.y - box[1], lit?(i))
+        end
+      end
+      b
+    end
+
+    def group_rect(g)
+      pic = group_picture(g)
+      return [0, 0, 0, 0] if pic.nil?
+      r = g.cover(pic.width, pic.height)
+      g.clip.nil? ? r : Renpy.screen_clip(r, g.clip)
+    end
+
+    # g on dst, whose corner is at (ox, oy) of what g lies in.
+    def put_group(dst, g, ox, oy)
+      pic = group_picture(g)
+      return if pic.nil?
+      alpha = g.player.sprite[2]
+      m = g.back
+      return if alpha <= 0 || m.nil?
+      a, b, c, d, e, f = g.map
+      still = (a - 1.0).abs < 0.001 && (e - 1.0).abs < 0.001 && b.abs < 0.001 && d.abs < 0.001
+      room = [ox, oy, dst.width, dst.height]
+      room = Renpy.screen_clip(room, g.clip) unless g.clip.nil?
+      seen = still ? [c.round, f.round, pic.width, pic.height] : g.cover(pic.width, pic.height)
+      x, y, w, h = Renpy.screen_clip(seen, room)
+      return if w <= 0 || h <= 0
+      if still
+        dst.blt(x - ox, y - oy, pic, RGSS::Rect.new(x - seen[0], y - seen[1], w, h), alpha)
+        return
+      end
+      tmp = RGSS::Bitmap.new(w, h)
+      tmp._warp_blt(pic, 0, 0, pic.width, pic.height,
+                    m[0], m[1], m[0] * x + m[1] * y + m[2], m[3], m[4], m[3] * x + m[4] * y + m[5],
+                    0.0, 0.0, 1.0, 0.5, 2.0)
+      dst.blt(x - ox, y - oy, tmp, RGSS::Rect.new(0, 0, w, h), alpha)
+      tmp.dispose
+    end
+  end
+
+  class PlayScene
+    private
+
+    # The transforms of the screens tick_screens does not run, and the
+    # screens still playing their way out.
+    def tick_screen_transforms
+      @choice_view.step_transforms if !@choice_view.nil? && @choice_view.equal?(@choices_win)
+      @ctc_view.step_transforms unless @ctc_view.nil?
+      (@overlays || []).each { |v| v.step_transforms }
+      return if @screens_leaving.nil? || @screens_leaving.empty?
+      @screens_leaving.reject! do |v|
+        next false unless v.step_leaving
+        v.dispose
+        true
+      end
+    end
+
+    # A screen that is hidden: gone at once, or after its transforms' `on
+    # hide`.
+    def retire_view(view)
+      return view.dispose unless view.leave
+      $stderr.puts "[RENPY-SCREEN] #{view.name}: plays its hide"
+      (@screens_leaving ||= []).push(view)
+    end
+  end
 end

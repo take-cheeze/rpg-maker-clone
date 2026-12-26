@@ -28,6 +28,7 @@ load File.join(mrblib, 'screen.rb')
 load File.join(mrblib, 'style.rb')
 load File.join(mrblib, 'statement.rb')
 load File.join(mrblib, 'pylib.rb')
+load File.join(mrblib, 'model.rb')
 load File.join(mrblib, 'displayable.rb')
 
 # The game build gets zlib from mruby-rgss's native RGSS.zlib_inflate; under
@@ -530,7 +531,7 @@ module RGSS
 
   class Viewport < Stub; end
   class Sprite < Stub
-    attr_accessor :x, :y, :z, :bitmap
+    attr_accessor :x, :y, :z, :bitmap, :mirror
   end
   class Window < Stub; end
   class Bitmap < Stub; end
@@ -3208,6 +3209,70 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# A glTF model: the stage takes it with no camera, puts it where its image
+# stands, and lets go of it with the image.
+MODEL_SRC = <<~RPY
+  image tri = GLTFModel("m/tri.gltf", shader="renpy.texture", zoom=50)
+  label start:
+      show tri:
+          xpos 300
+          ypos 200
+      "A model."
+      hide tri
+      "None."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  Dir.mkdir("#{tmp}/game/m")
+  File.write("#{tmp}/game/script.rpy", MODEL_SRC)
+  File.binwrite("#{tmp}/game/m/tri.bin", [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].pack("e*"))
+  File.write("#{tmp}/game/m/tri.gltf", <<~JSON)
+    {"asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+     "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}], "buffers": [{"uri": "tri.bin", "byteLength": 36}],
+     "bufferViews": [{"buffer": 0, "byteLength": 36}],
+     "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}]}
+  JSON
+  drawn = []
+  RGSS::Bitmap.define_method(:_mesh_blt) do |meshes, near, far|
+    drawn.push([meshes, near, far])
+    true
+  end
+  proj = Renpy::Project.new(tmp)
+  model_errors = []
+  model_errors.push "unknowns #{proj.unknowns.inspect}" unless proj.unknowns.empty?
+  scene = nil
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    3.times { scene.update }
+  end
+  if drawn.size == 1
+    m = drawn[0][0][0]
+    # Its corner at the image's place, x to the right and y up, 50 long.
+    at = [[0, 0, 0], [1, 0, 0], [0, 1, 0]].map { |p| Renpy::Model.moved(m[5], p)[0, 2] }
+    side = [at[1][0] - at[0][0], at[1][1] - at[0][1], at[2][0] - at[0][0], at[2][1] - at[0][1]].map { |v| v.round(3) }
+    model_errors.push "sides #{side.inspect}" unless side == [50.0, 0.0, 0.0, -50.0]
+    model_errors.push "corner #{at[0].inspect}" unless at[0].map { |v| v.round(3) } == [1.0, 51.0]
+  else
+    model_errors.push "drawn #{drawn.size} times: #{log}"
+  end
+  quietly do
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+    3.times { scene.update }
+  end
+  model_errors.push "still on the stage" unless scene.send(:layer_space, "master").nil?
+  RGSS::Bitmap.remove_method(:_mesh_blt)
+  if model_errors.empty?
+    puts "== glTF model"
+    puts "  ok: a model placed on the stage and hidden"
+  else
+    model_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 # Transform objects in an `at` clause, and several transforms at once.
 AT_SRC = <<~RPY
   define dim = Transform(alpha=0.5, matrixcolor=InvertMatrix(1.0))
@@ -3247,17 +3312,83 @@ Dir.mktmpdir do |tmp|
   got = atl["card"].sprite
   at_errors.push "inline #{got.inspect}" unless got[0, 2] == [100, 200] && got[5] == [0, 0, 40, 30]
   b = atl["b"]
-  state = [b.alpha, b.zoom_x.round(3), b.zoom_y.round(3), b.placed(100, 100)["xoffset"].round(3), b.matrix.nil?]
+  m = b.passes(100, 100).last
+  state = [b.alpha, m[:m][0].round(3), m[:m][5].round(3), b.placed(100, 100)["xoffset"].round(3), m[:fx][0].nil?]
   at_errors.push "several #{state.inspect}" unless state == [0.5, 2.0, 4.0, 30.0, false]
   c = atl["c"].placed(100, 100)
   at_errors.push "function #{c.inspect} #{atl['c'].alpha}" unless c["yoffset"] > 20 && c["xoffset"].round(3) == 30.0 && atl["c"].alpha == 0.25
-  at_errors.push "a Transform with a child" if atl.key?("d")
+  at_errors.push "a Transform with a child" unless atl.key?("d") && atl["d"].zoom_x == 2.0
   at_errors.push "missing not logged" unless log.include?('[RENPY] at: unknown transform "missing"; not applied')
   if at_errors.empty?
     puts "== transforms of an at clause"
     puts "  ok: Transform objects inline, named and returned; several at once, over a block"
   else
     at_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# An image under nested transforms comes back from a save slot and a rollback
+# under both of them.
+NEST_STATE_SRC = <<~RPY
+  image card = "a.png"
+  transform half:
+      zoom 0.5
+  transform grow:
+      zoom 3.0 alpha 0.5
+  label start:
+      show card at left, half, grow
+      "One."
+      "Two."
+      hide card
+      "Three."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", NEST_STATE_SRC)
+  File.write("#{tmp}/game/a.png", "")
+  ns_errors = []
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  look = lambda do |sc|
+    nest = sc.instance_variable_get(:@atl)["card"]
+    next nil if nest.nil?
+    # The stand-in image has no size, so its foot is where it stands.
+    m = nest.passes(100, 80).last[:m]
+    [nest.class, nest.alpha, [m[0], m[5], m[3], m[7]].map { |v| v.round(3) }]
+  end
+  press = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+      3.times { scene.update }
+    end
+  end
+  quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    20.times { scene.update }
+  end
+  want = look.call(scene)
+  ns_errors.push "shown #{want.inspect}" unless want == [Renpy::Nest, 0.5, [1.5, 1.5, 0.0, 720.0]]
+  press.call(RGSS::Input::C)
+  saved = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
+  loaded = nil
+  quietly do
+    loaded = RenpyVN::PlayScene.new(proj, proj.stmts, saved["pc"].to_i, -> {}, saved)
+    3.times { loaded.update }
+  end
+  ns_errors.push "loaded #{look.call(loaded).inspect}, want #{want.inspect}" unless look.call(loaded) == want
+  press.call(RGSS::Input::C)
+  ns_errors.push "not hidden" unless look.call(scene).nil?
+  press.call(RGSS::Input::L)
+  ns_errors.push "rolled back #{look.call(scene).inspect}, want #{want.inspect}" unless look.call(scene) == want
+  if ns_errors.empty?
+    puts "== nested transforms"
+    puts "  ok: shown, from a save slot and across rollback"
+  else
+    ns_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end
@@ -3838,8 +3969,7 @@ Dir.mktmpdir do |tmp|
    '[RENPY-SCREEN] elems: on "show"', "[RENPY-SCREEN] action SetVariable(\"shown\", True)",
    "[RENPY-SCREEN] action SetScreenVariable('vol', 4)", '[RENPY-SCREEN] call pick "Box"',
    '[RENPY-SCREEN] action Return(vol)', '[RENPY-SCREEN] elems: on "hide"',
-   "[RENPY-SCREEN] elems: input: shows \"Alex\"; typing edits it",
-   "[RENPY-SCREEN] elems: at fadein: animated ATL; drawn at its end"].each do |want_line|
+   "[RENPY-SCREEN] elems: input: shows \"Alex\"; typing edits it"].each do |want_line|
     element_errors.push "elements log lacks #{want_line}" unless log.include?(want_line)
   end
 end
@@ -3883,6 +4013,122 @@ if element_errors.empty?
   puts "  ok: viewport, bar, input, button, on show/hide, at, mouse picks, title Continue/FileLoad/Start(label)"
 else
   element_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# ---- transforms on screens: played, hidden late, hit where they are drawn --
+at_errors = []
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    transform pulse:
+        zoom 1.0
+        linear 0.1 zoom 2.0
+        linear 0.1 zoom 1.0
+        repeat
+    transform away:
+        alpha 1.0
+        on hide:
+            linear 0.1 alpha 0.0
+    transform bob:
+        on idle:
+            yoffset 0
+        on hover:
+            yoffset -8
+    screen hud():
+        text "HP" at pulse xpos 10
+        text "still"
+        text "note" at away
+    screen pick():
+        textbutton "Big" at Transform(zoom=10.0, xpos=100, ypos=100) action Return("big")
+        textbutton "Bob" at bob xpos 500 action Return("bob")
+        vbox:
+            xpos 700
+            text "above" at pulse
+            text "below"
+    screen choice(items):
+        vbox:
+            for i in items:
+                textbutton i.caption action i.action at bob
+    screen ctc(arg=None):
+        text "v" at pulse
+    label start:
+        show screen hud
+        call screen pick
+        "got [_return]"
+        hide screen hud
+        "later"
+        menu:
+            "One":
+                "one"
+            "Two":
+                "two"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  frame = lambda do |n = 1, key = nil, x = nil, y = nil, down = false|
+    RGSS::Input.key = key
+    RGSS::Input.mouse_x = x unless x.nil?
+    RGSS::Input.mouse_y = y unless y.nil?
+    RGSS::Input.mouse_down = down
+    n.times do
+      RenpyVN::Pointer.poll
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  group = ->(view, text) { view.items.find { |it| it.text == text }.tf }
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    hud = scene.instance_variable_get(:@screens_shown)["hud"]
+    pick = scene.instance_variable_get(:@screen_call)
+    laid = hud.items
+    sprites = hud.sprites
+    frame.call(3)
+    at_errors.push "pulse #{group.call(hud, 'HP').player.zoom_x}" unless group.call(hud, "HP").player.zoom_x.round(2) == 1.5
+    at_errors.push "hud laid out or drawn again" unless hud.items.equal?(laid) && hud.sprites.equal?(sprites) && sprites.size == 3
+    below = pick.items.find { |it| it.text == "below" }
+    at_errors.push "a growing neighbour #{below.y}" unless below.y == 42
+    # 18x28 at 100,100, drawn ten times as large.
+    frame.call(1, nil, 275, 375)
+    big = pick.items.index { |it| it.text == "Big" }
+    at_errors.push "hover on a zoomed button" unless pick.stop_at_pointer == pick.active.index(big) && pick.shown_rect(pick.items[big]) == [100, 100, 180, 280]
+    frame.call(1, nil, 505, 5)
+    frame.call
+    bob = pick.items.find { |it| it.text == "Bob" }
+    at_errors.push "hover event #{pick.shown_rect(bob)}" unless pick.shown_rect(bob) == [500, -8, 18, 28]
+    frame.call(1, nil, 275, 375)
+    frame.call
+    bob = pick.items.find { |it| it.text == "Bob" }
+    at_errors.push "idle event #{pick.shown_rect(bob)}" unless pick.shown_rect(bob) == [500, 0, 18, 28]
+    frame.call(1, nil, 275, 375, true)
+    frame.call(1, RGSS::Input::C)
+    leaving = scene.instance_variable_get(:@screens_leaving)
+    at_errors.push "a hide to play #{leaving.inspect[0, 80]}" unless leaving.size == 1 && leaving[0].equal?(hud) && !hud.sprites.empty?
+    frame.call(3)
+    ctc = scene.instance_variable_get(:@ctc_view)
+    at_errors.push "a ctc screen's ATL" unless !ctc.nil? && group.call(ctc, "v").player.zoom_x > 1.0
+    at_errors.push "fading" unless (100..200).cover?(group.call(hud, "note").player.sprite[2])
+    frame.call(6)
+    at_errors.push "a played hide" unless leaving.empty? && hud.sprites.empty?
+    frame.call(1, RGSS::Input::C)
+    menu = scene.instance_variable_get(:@choice_view)
+    frame.call(1, RGSS::Input::DOWN)
+    at_errors.push "choice hover #{menu.items.map { |it| it.tf.y }}" unless menu.items.map { |it| it.tf.rec[:state] } == %w[idle hover]
+    frame.call(1, RGSS::Input::C)
+  end
+  RGSS::Input.mouse_x = 0
+  RGSS::Input.mouse_y = 0
+  RGSS::Input.mouse_down = false
+  2.times { RenpyVN::Pointer.poll }
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  at_errors.push "dialogue #{said.inspect}" unless said == ["got big", "later", "two"]
+end
+if at_errors.empty?
+  puts "== screen transforms"
+  puts "  ok: running ATL without a new layout, hits on a zoomed button, hover, idle and hide events"
+else
+  at_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

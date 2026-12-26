@@ -102,7 +102,7 @@ module Renpy
     # Displayable constructors besides Solid, Null and MouseDisplayable.
     DISP_CALLS = %w[Image Text Transform Composite LiveComposite Fixed HBox VBox Crop LiveCrop Flatten Tile LiveTile
                     Frame DynamicDisplayable Model renpy.displayable im.Scale im.FactorScale im.Flip im.Crop].freeze
-    WIDGET_CALLS = (DISP_CALLS + ColorMatrix::NAMES + Stage::CALLS +
+    WIDGET_CALLS = (DISP_CALLS + ColorMatrix::NAMES + Stage::CALLS + Model::CALLS +
                     %w[_widget renpy.map_event renpy.get_mouse_pos renpy.get_physical_size define.move_transitions
                        im.Grayscale im.Sepia]).freeze
     # Where a displayable goes in the space it is given.
@@ -364,7 +364,8 @@ module Renpy
     def self.widget_call(name, args, kw, store)
       return disp_call(name, args, kw, store) if DISP_CALLS.include?(name)
       return color_matrix(name, args, kw) if ColorMatrix::NAMES.include?(name)
-      return Stage.call(name, args) if Stage::CALLS.include?(name)
+      return Stage.call(name, args, kw) if Stage::CALLS.include?(name)
+      return Model.call(name, args, kw) if Model::CALLS.include?(name)
       case name
       when "im.Grayscale", "im.Sepia"
         Expr.want_args(name, args, 1, 1)
@@ -439,6 +440,8 @@ module Renpy
     def self.placement(d)
       p = d.is_a?(PyInstance) ? d.attrs["_place"] : nil
       p = d.data[:props] if d.is_a?(PyNative) && d.kind == :disp
+      # A camera's place moves its view, not itself.
+      return [0, 0, 0, 0, 0, 0] if d.is_a?(PyNative) && d.kind == :disp && d.data[:type] == "Transform" && p["perspective"]
       out = place_of(p || {})
       return out unless d.is_a?(PyNative) && d.kind == :disp && d.data[:type] == "Transform" && !d.data[:child].nil?
       inner = placement(d.data[:child])
@@ -560,6 +563,7 @@ module Renpy
         new_render(w, h, transition: [d, st, olds[0], olds[1]])
       when "Bitmap" then new_render(d[:w], d[:h], bitmap: d[:bitmap])
       when "Model" then render_model(v, w, h, st, at, store)
+      when "GLTFModel" then new_render(0, 0, model: d)
       else render_transform(v, w, h, st, at, store)
       end
     end
@@ -605,16 +609,73 @@ module Renpy
       out
     end
 
+    # What ATL's player works out for a Transform, in the order it needs
+    # them: a fraction of the image is one of the image once tiled.
+    SHAPE_PROPS = (%w[crop_relative xtile ytile xpan ypan xysize size xsize ysize maxsize fit corner1 corner2 crop
+                      zoom xzoom yzoom zzoom] + Renpy::Stage::NUMBERS + Renpy::Stage::VALUES).freeze
     # Transform properties read here; others are logged once.
-    TRANSFORM_PROPS = %w[zoom xzoom yzoom rotate rotate_pad alpha crop xsize ysize xysize size subpixel function
-                         transform_anchor nearest additive matrixcolor blur shader mesh mesh_pad].freeze
+    TRANSFORM_PROPS = (SHAPE_PROPS + %w[rotate rotate_pad alpha subpixel function transform_anchor additive blend fps
+                                        matrixcolor blur shader mesh mesh_pad events show_cancels_hide]).freeze
 
-    # A Transform: its child cropped, sized, zoomed, turned and faded, in
-    # that order. function(transform, st, at) sets its properties first and
-    # returns when to run again.
+    # The ATL player that holds a Transform's shape properties, over a child
+    # cw x ch drawn in a w x h area; nil without any.
+    def self.shape_player(p, w, h, cw, ch)
+      return nil if SHAPE_PROPS.all? { |k| p[k].nil? }
+      keys = SHAPE_PROPS
+      # A camera's own place moves its view.
+      keys += PLACE_PROPS + ["rotate"] if p["perspective"]
+      pairs = []
+      keys.each do |k|
+        v = p[k]
+        next if v.nil?
+        got = v.is_a?(Numeric) && ATL::LAYOUT.key?(k) ? [[k, v]] : ATL.object_pairs(k, v)
+        got.nil? ? note_once("Transform #{k}=#{Expr.repr(v)}: not applied") : pairs.concat(got)
+      end
+      ATL.new([[:set, pairs]], nil, w, h, cw, ch, "topleft").advance(0.0)
+    end
+
+    # A Transform's Render r seen on the 3D stage: through its own
+    # `perspective`, else flat, as nothing here knows the layer's camera.
+    # The box stays as large; what leaves it still draws.
+    def self.staged_render(v, pl, r, w, h, store)
+      stage = Renpy::Stage
+      rw = r.data[:w].to_f
+      rh = r.data[:h].to_f
+      lens = pl.lens(store)
+      if lens.nil?
+        x, y = place_at(placement(v).map { |n| n.nil? ? 0 : n }, rw, rh, w, h)
+        m = pl.stand(x, y, rw, rh, nil, [w / 2.0, h / 2.0, stage.lens(true, w, store)[1]])
+        m = stage.mul(stage.offset(-x, -y, 0), stage.mul(m, stage.offset(x, y, 0)))
+      else
+        m = stage.mul(stage.projection(rw, rh, lens), pl.view(rw, rh, lens))
+      end
+      map = stage.plane(m, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+      return new_render(rw, rh) if stage.culled?(pl.space("gl_cull_face"), map)
+      note_once("GLTFModel in a Transform with 3D properties: not drawn; use them in ATL") unless r.data[:model].nil?
+      new_render(rw, rh, warp: [map, *stage.range(lens)], blits: [[r, 0, 0]])
+    end
+
+    # How a displayable is drawn over what is under it, [ATL#blend_mode,
+    # ATL#additive]; nil when it only covers.
+    def self.blending(v)
+      return nil unless v.is_a?(PyNative) && v.kind == :disp && v.data[:type] == "Transform"
+      p = v.data[:props]
+      mode = ATL::BLENDS[p["blend"]]
+      note_once("Transform blend=#{Expr.repr(p['blend'])}: not applied") unless p["blend"].nil? || ATL::BLENDS.key?(p["blend"])
+      share = p["additive"].is_a?(Numeric) ? p["additive"].to_f : 0.0
+      mode.nil? && share <= 0 ? nil : [mode, share]
+    end
+
+    # A Transform: its child tiled, panned, cropped, sized, zoomed, turned,
+    # coloured, placed in 3D and faded, in that order. function(transform,
+    # st, at) sets its properties first and returns when to run again.
     def self.render_transform(v, w, h, st, at, store)
       d = v.data
       p = d[:props]
+      if p["fps"].is_a?(Numeric) && p["fps"] > 0
+        st = ATL.frame_time(st, p["fps"])
+        at = ATL.frame_time(at, p["fps"])
+      end
       unless p["function"].nil?
         wait = Python.call_value(p["function"], [v, st, at], [], store)
         note_redraw(v, Expr.num(wait)) unless wait.nil?
@@ -625,25 +686,21 @@ module Renpy
       end
       return new_render(0, 0) if d[:child].nil?
       r = render(d[:child], w, h, st, store, at)
-      crop = p["crop"]
-      if crop.is_a?(Array) && crop.size == 4
-        cw = r.data[:w]
-        ch = r.data[:h]
-        q = crop.each_with_index.map { |n, i| n.is_a?(Float) ? n * (i.even? ? cw : ch) : n }
-        r = new_render(q[2], q[3], clip: true, blits: [[r, -q[0], -q[1]]])
+      pl = shape_player(p, w, h, r.data[:w], r.data[:h])
+      tiles = pl&.layout
+      r = new_render(tiles[0], tiles[1], clip: true, blits: tiles[2].map { |x, y| [r, x, y] }) unless tiles.nil?
+      q = pl&.crop_box
+      r = new_render(q[2], q[3], clip: true, blits: [[r, -q[0], -q[1]]]) unless q.nil?
+      zx = zy = 1.0
+      unless pl.nil?
+        zx = pl.mirror? == pl.mirror_y ? pl.zoom_x : -pl.zoom_x
+        zy = pl.mirror_y ? -pl.zoom_y : pl.zoom_y
       end
-      size = p["xysize"] || p["size"] || [p["xsize"], p["ysize"]]
-      zx = (p["xzoom"] || 1.0) * (p["zoom"] || 1.0)
-      zy = (p["yzoom"] || 1.0) * (p["zoom"] || 1.0)
-      sw = length(size[0], w)
-      sh = length(size[1], h)
-      zx *= sw / r.data[:w].to_f unless sw.nil? || r.data[:w] == 0
-      zy *= sh / r.data[:h].to_f unless sh.nil? || r.data[:h] == 0
       if zx != 1 || zy != 1
         r = new_render(r.data[:w] * zx.abs, r.data[:h] * zy.abs, zoom: [zx, zy], blits: [[r, 0, 0]])
       end
       deg = p["rotate"]
-      if deg.is_a?(Numeric)
+      if deg.is_a?(Numeric) && !p["perspective"]
         bw, bh = Renpy.rotate_extent(r.data[:w], r.data[:h], deg, p["rotate_pad"] != false)
         r = new_render(bw, bh, rotate: deg, blits: [[r, (bw - r.data[:w]) / 2.0, (bh - r.data[:h]) / 2.0]]) if deg % 360 != 0
       end
@@ -654,6 +711,12 @@ module Renpy
       sh = shader_effect(p)
       note_redraw(v, 0) if !sh.nil? && sh[3]
       r = new_render(r.data[:w], r.data[:h], matrix: [mc, blur, sh], blits: [[r, 0, 0]]) unless mc.nil? && blur <= 0 && sh.nil?
+      r = staged_render(v, pl, r, w, h, store) if pl&.staged?
+      unless blending(v).nil?
+        added = r.data.dup
+        added[:add] = true
+        r = PyNative.new(:render, added)
+      end
       alpha = p["alpha"]
       return r if !alpha.is_a?(Numeric) && r.data[:alpha].nil?
       faded = r.data.dup
@@ -1102,6 +1165,7 @@ class RenpyVN
 
     # r onto dst with its top-left at x, y.
     def paint(dst, r, x = 0, y = 0)
+      @whole = r
       put(dst, r, x, y, 1.0, 1.0, 255, nil)
       drop_temps
     end
@@ -1140,6 +1204,7 @@ class RenpyVN
       d = r.data
       alpha = alpha * d[:alpha] / 255 unless d[:alpha].nil?
       return if alpha <= 0
+      Renpy::PyLib.note_once("Transform additive= or blend=: covers, as it is inside another picture") if d[:add] && !r.equal?(@whole)
       if d[:clip]
         box = [x.round, y.round, (x + d[:w] * zx).round, (y + d[:h] * zy).round]
         clip = clip.nil? ? box : [greater(clip[0], box[0]), greater(clip[1], box[1]), lesser(clip[2], box[2]), lesser(clip[3], box[3])]
@@ -1157,8 +1222,10 @@ class RenpyVN
 
     # A Render without the shader Render.add_shader gave it.
     def put_body(dst, d, x, y, zx, zy, alpha, clip)
+      return put_mesh(dst, d, x, y, zx, zy, alpha, clip) unless d[:mesh].nil? && d[:model].nil?
       return put_turned(dst, d, x, y, zx, zy, alpha, clip) unless d[:rotate].nil?
       return put_matrixed(dst, d, x, y, zx, zy, alpha, clip) unless d[:matrix].nil?
+      return put_warped(dst, d, x, y, zx, zy, alpha, clip) unless d[:warp].nil?
       z = d[:zoom]
       return put_mirrored(dst, d, x, y, zx, zy, alpha, clip) if !z.nil? && (z[0] < 0 || z[1] < 0)
       put_box(dst, x, y, d[:w] * zx, d[:h] * zy, d[:fill], alpha, clip) unless d[:fill].nil?
@@ -1347,6 +1414,34 @@ class RenpyVN
       b = temp(d[:w].round, d[:h].round)
       put(b, v, 0, 0, 1.0, 1.0, 255, nil)
       b
+    end
+
+    # A Render under a [3x3 map of its child's pixels to its own, near, far].
+    def put_warped(dst, d, x, y, zx, zy, alpha, clip)
+      child = d[:blits][0][0]
+      w = (child.data[:w] * zx).round
+      h = (child.data[:h] * zy).round
+      return if w < 1 || h < 1
+      m, near, far = d[:warp]
+      ux = child.data[:w] / w.to_f
+      uy = child.data[:h] / h.to_f
+      map = [zx * m[0] + x * m[6], zx * m[1] + x * m[7], zx * m[2] + x * m[8],
+             zy * m[3] + y * m[6], zy * m[4] + y * m[7], zy * m[5] + y * m[8], m[6], m[7], m[8]]
+      map = map.each_with_index.map { |v, i| i % 3 == 0 ? v * ux : (i % 3 == 1 ? v * uy : v) }
+      l, t, r, b = Renpy::Stage.reach(map, w, h, near, dst.width, dst.height)
+      unless clip.nil?
+        l = greater(l, clip[0])
+        t = greater(t, clip[1])
+        r = lesser(r, clip[2])
+        b = lesser(b, clip[3])
+      end
+      inv = r <= l || b <= t ? nil : Renpy::Stage.inverse(map)
+      return if inv.nil?
+      flat = temp(w, h)
+      put(flat, child, 0, 0, zx, zy, 255, nil)
+      out = temp(r - l, b - t)
+      out._warp_blt(flat, 0, 0, w, h, *Renpy::Stage.from(inv, l, t), near, far)
+      dst.blt(l, t, out, RGSS::Rect.new(0, 0, r - l, b - t), alpha)
     end
 
     # A turned Render: its one child drawn flat, turned about its middle and
@@ -1997,7 +2092,7 @@ class RenpyVN
     # A displayable object's picture now, at the size it renders to.
     def widget_bitmap(obj, w, h, st = 0.0)
       r = Renpy::PyLib.safe_render(obj, w, h, st, @store)
-      return RGSS::Bitmap.new(1, 1) if r.nil?
+      return RGSS::Bitmap.new(1, 1) if r.nil? || !r.data[:model].nil?
       bw = r.data[:w].round
       bh = r.data[:h].round
       # An empty size still shows what is put into it, up to the screen.
@@ -2011,10 +2106,12 @@ class RenpyVN
     # counts from now.
     def note_widget(tag, spec, spr)
       note_movie(spr)
+      note_model(spr, spec) unless tag == :bg
       @widgets ||= {}
       @widgets.delete(tag)
       wait = Renpy::PyLib.take_redraw
       timeout = Renpy::PyLib.take_timeout
+      note_added(spr, spec[0] == :python ? Renpy::PyLib.blending(spec[1]) : nil)
       return unless spec[0] == :python
       $stderr.puts "[RENPY-PY] #{tag} shows a #{widget_name(spec[1])} #{spr.bitmap.width}x#{spr.bitmap.height}"
       # In the store, so saves and rollback keep the object (restored_image).
@@ -2022,6 +2119,21 @@ class RenpyVN
       return unless Renpy::PyLib.live?(spec[1])
       @widgets[tag] = { obj: spec[1], spr: spr, st: 0.0, due: wait, timeout: timeout, screen: tag == :bg,
                         events: Renpy::PyLib.takes_events?(spec[1]) }
+    end
+
+    # What the sprite's picture asks for (PyLib.blending); blend_sprite reads
+    # it too. A record is [sprite, mode, additive].
+    def note_added(spr, how)
+      @added ||= []
+      return if how.nil? && @added.empty?
+      @added.reject! { |r| r[0].disposed? || r[0].equal?(spr) }
+      @added.push([spr, *how]) unless how.nil?
+      blend = how.nil? ? 0 : Renpy::ATL.blend_type(*how)
+      spr.blend_type = blend unless (spr.blend_type || 0) == blend
+    end
+
+    def added(spr)
+      @added.nil? ? nil : @added.find { |r| r[0].equal?(spr) }
     end
 
     def widget_name(obj)
@@ -2057,6 +2169,7 @@ class RenpyVN
         @widgets.delete(tag)
         return
       end
+      note_added(g[:spr], Renpy::PyLib.blending(g[:obj])) unless g[:screen]
       if g[:screen]
         g[:spr].bitmap.clear
         put_on_screen(g[:spr].bitmap, g[:obj], r)
