@@ -17,6 +17,7 @@
 mrblib = File.expand_path('../../mruby-renpy/mrblib', __dir__)
 load File.join(mrblib, 'script.rb')
 load File.join(mrblib, 'atl.rb')
+load File.join(mrblib, 'stage.rb')
 load File.join(mrblib, 'expr.rb')
 load File.join(mrblib, 'archive.rb')
 load File.join(mrblib, 'rpyc.rb')
@@ -3095,6 +3096,114 @@ Dir.mktmpdir do |tmp|
     puts "  ok: remembered say attributes, ambiguous show, show layer and camera transforms"
   else
     edge_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# A scene placed by a transform or an ATL block is an image of the master
+# layer, and an empty scene takes the plain background away.
+SCENE_AT_SRC = <<~RPY
+  image bg room = "a.png"
+  transform far:
+      zoom 0.5 xpos 100
+  label start:
+      scene bg room
+      "Plain."
+      scene bg room at far
+      "Placed."
+      scene bg room:
+          xpos 30 ypos 40
+      "Block."
+      scene bg room
+      "Plain again."
+      scene
+      "Empty."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", SCENE_AT_SRC)
+  File.write("#{tmp}/game/a.png", "")
+  proj = Renpy::Project.new(tmp)
+  at_errors = []
+  at_errors.push "unknowns #{proj.unknowns.inspect}" unless proj.unknowns.empty?
+  got = []
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    5.times do
+      spr = scene.instance_variable_get(:@shown)["bg"]
+      got.push([!scene.instance_variable_get(:@bg_rel).nil?, spr.nil? ? nil : [spr.x, spr.y]])
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+      3.times { scene.update }
+    end
+  end
+  want = [[true, nil], [false, [100, 720]], [false, [30, 40]], [true, nil], [false, nil]]
+  at_errors.push "backgrounds #{got.inspect}" unless got == want
+  at_errors.push "unread lines" if log.include?("not understood")
+  if at_errors.empty?
+    puts "== scene transforms"
+    puts "  ok: scene at a transform, a scene ATL block, an empty scene"
+  else
+    at_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# A perspective camera: the layer's map halfway through its move, an image
+# that stands in space, and the layer flat again once the camera is cleared.
+STAGE_SRC = <<~RPY
+  image card = "a.png"
+  label start:
+      camera:
+          perspective (1, 500, 9000)
+          linear 1.0 xpos 100
+      show card:
+          zpos 250
+          matrixtransform RotateMatrix(0, 0, 0)
+          linear 1.0 matrixtransform RotateMatrix(0, 0, 90)
+      "Moving."
+      camera
+      hide card
+      "Flat."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", STAGE_SRC)
+  File.write("#{tmp}/game/a.png", "")
+  proj = Renpy::Project.new(tmp)
+  stage_errors = []
+  stage_errors.push "unknowns #{proj.unknowns.inspect}" unless proj.unknowns.empty?
+  scene = nil
+  sp = nil
+  stand = nil
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    30.times { scene.update }
+    sp = scene.send(:layer_space, "master")
+    stand = scene.send(:sprite_stand, scene.instance_variable_get(:@shown)["card"], sp)
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+    3.times { scene.update }
+  end
+  # The point (690, 360) of the camera's plane is in its middle.
+  mid = Renpy::Stage.point(Renpy::Stage.plane(sp[:m], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), 690, 360).map { |v| v.round(3) }
+  stage_errors.push "middle #{mid.inspect}" unless mid == [640.0, 360.0, 1.0]
+  # The card is at 640,720, halfway to the camera and turned by 45 degrees.
+  got = [stand[0].round(4), stand[3].round(3), stand[11]]
+  c = Math.cos(Math::PI / 4)
+  want = [c.round(4), (640 - 640 * c + 720 * c).round(3), 250.0]
+  stage_errors.push "card #{got.inspect}, want #{want.inspect}" unless got == want
+  stage_errors.push "still on the stage" unless scene.send(:layer_space, "master").nil?
+  stage_errors.push "no perspective line" unless log.include?("[RENPY-LAYER] master camera: perspective 1 500 9000")
+  if stage_errors.empty?
+    puts "== 3D stage"
+    puts "  ok: a perspective camera, an image in space, both cleared"
+  else
+    stage_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

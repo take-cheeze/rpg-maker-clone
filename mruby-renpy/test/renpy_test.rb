@@ -1124,7 +1124,7 @@ assert "Renpy::ATL.parse_line reads the statement subset" do
   assert_equal [:set, [["xpos", 0.0], ["xanchor", 0.0], ["ypos", 1.0], ["yanchor", 1.0]]],
                Renpy::ATL.parse_line("align (0.0, 1.0)")
   assert_equal [:set, [["rotate", 45]]], Renpy::ATL.parse_line("rotate 45")
-  assert_nil Renpy::ATL.parse_line("perspective True")
+  assert_nil Renpy::ATL.parse_line("fit \"contain\"")
   assert_equal [:set, [["blur", 4]]], Renpy::ATL.parse_line("blur 4")
   assert_nil Renpy::ATL.parse_line("linear xpos 1")
   assert_equal [:child, "vfx/fx-rain-bg1.png"],
@@ -2336,6 +2336,60 @@ assert "Renpy::ATL: rotate_pad False, transform_anchor and a rotate over a rotat
   assert_equal [40.0, 30.0], Renpy.rotate_extent(30, 40, 90, false).map(&:round).map(&:to_f)
   assert_equal [:transform, [:file, "game/a.png"], { "rotate" => 90.0, "rotate_pad" => false }, []],
                Renpy.displayable_spec(nil, 'Transform("a.png", rotate=90, rotate_pad=False)', 0)
+end
+
+assert "Renpy::Script reads a scene statement's ATL block" do
+  sc = Renpy::Script.parse("label s:\n    scene bg a at t:\n        zoom 2.0\n    scene\n    scene bg b\n", "c.rpy")
+  assert_equal [[:label, nil], [:scene, "c.rpy:2"], [:scene, nil], [:scene, nil]], sc.stmts.map { |s| [s.kind, s.who] }
+  assert_equal ["bg a at t", nil, "bg b"], sc.stmts[1..].map(&:text)
+  assert_equal [[:set, [["zoom", 2.0]]]], sc.transforms["c.rpy:2"]
+end
+
+assert "Renpy::Stage turns and projects as Ren'Py does" do
+  st = Renpy::Stage
+  near = lambda { |a, b| a.each_with_index.all? { |v, i| (v - b[i]).abs < 0.001 } }
+  col = lambda { |m, x, y, z| (0...4).map { |r| m[r * 4] * x + m[r * 4 + 1] * y + m[r * 4 + 2] * z + m[r * 4 + 3] } }
+  assert_true near.call(col.call(st.rotate(90, 0, 0), 0, 1, 0), [0, 0, 1, 1])
+  assert_true near.call(col.call(st.rotate(0, 90, 0), 0, 0, 1), [1, 0, 0, 1])
+  assert_true near.call(col.call(st.rotate(0, 0, 90), 1, 0, 0), [0, 1, 0, 1])
+  lens = st.lens(true, 1280, {})
+  assert_true (lens[1] - 834.06).abs < 0.01
+  assert_equal [100.0, 500, 100_000.0], st.lens(500, 1280, {})
+  assert_nil st.lens(false, 1280, {})
+  # Halfway to the camera everything is twice as far from the middle.
+  x, y, _, w = col.call(st.projection(1280, 720, [1, 800, 9000]), 740, 360, 400)
+  assert_true near.call([x / w, y / w], [840, 360])
+  h = st.plane(st.projection(1280, 720, [1, 800, 9000]), [1.0, 0.0, 100.0, 0.0, 1.0, 50.0])
+  assert_true near.call(st.upright(h, 64, 64)[0, 3], [1, 1, 0])
+  tilted = st.plane(st.mul(st.projection(1280, 720, [1, 800, 9000]), st.rotate(0, 45, 0)), [1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+  assert_nil st.upright(tilted, 64, 64)
+  px, py, pw = st.point(tilted, 20, 30)
+  u, v, q = st.point(st.inverse(tilted), px / pw, py / pw)
+  assert_true near.call([u / q, v / q, q * pw], [20, 30, 1])
+  # Straight ahead needs no turning; a point to the right turns to the right.
+  assert_true near.call(st.looking([0, 0, 100], [0, 0, 0]), st::IDENTITY)
+  assert_true near.call(col.call(st.looking([0, 0, 0], [50, 0, -50]), 50, 0, -50), [0, 0, -Math.sqrt(5000), 1])
+  assert_true near.call(col.call(st.facing([0, 0, 0], [30, 40, 50]), 0, 0, Math.sqrt(5000)), [30, 40, 50, 1])
+end
+
+assert "Renpy::ATL places in 3D and interpolates it" do
+  ins, bad = Renpy::ATL.parse([[1, 4, "matrixtransform RotateMatrix(0, 0, 0) * OffsetMatrix(0, 0, 0) orientation (350, 0, 0) zzoom True"],
+                               [2, 4, "linear 2.0 zpos -200 yrotate 90 orientation (10, 0, 0) matrixtransform RotateMatrix(0, 40, 0) * OffsetMatrix(0, -300, 0)"]])
+  assert_equal [], bad
+  pl = Renpy::ATL.new(ins, "e", 1280, 720, 100, 50)
+  assert_false pl.staged?
+  pl.advance(1.0)
+  assert_true pl.staged?
+  space = pl.instance_variable_get(:@space)
+  assert_equal [["RotateMatrix", [0.0, 20.0, 0.0]], ["OffsetMatrix", [0.0, -150.0, 0.0]]], space["matrixtransform"]
+  assert_equal [360.0, 0.0, 0.0], space["orientation"]
+  assert_equal(-100.0, pl.instance_variable_get(:@state)["zpos"])
+  # The camera moves the layer the other way; names wait for the store.
+  held = Renpy::ATL.parse_line("perspective True xpos 30 zpos far", ["far"])
+  assert_equal ["perspective", [:mexpr, "True"]], held[1][0]
+  cam = Renpy::ATL.new(Renpy::ATL.bind([[:params, "far"], held], [50], {}, "t"), "c", 1280, 720, 1280, 720, "topleft").advance(0.0)
+  m = cam.view(1280.0, 720.0, cam.lens({}))
+  assert_equal [-30.0, 0.0, -50.0], [m[3], m[7], m[11]]
 end
 
 assert "Renpy::Script reads show layer and camera statements" do

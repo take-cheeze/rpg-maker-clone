@@ -530,13 +530,14 @@ module Renpy
   end
 
   class ATL
-    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate angle radius blur].freeze
+    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate angle radius blur
+               zpos xrotate yrotate zrotate].freeze
     CHILD_CALLS = %w[Solid Image Composite LiveComposite Transform im\.Scale im\.Flip].freeze
     # Polar placement: the position is radius from the around point, angle
     # degrees clockwise from straight up.
     POLAR = %w[angle radius xaround yaround].freeze
     # True/False properties: set by a step, never interpolated.
-    FLAGS = %w[rotate_pad transform_anchor].freeze
+    FLAGS = %w[rotate_pad transform_anchor zzoom].freeze
     # The shapes the ease*_x warpers share; easeout_x is the function
     # itself, easein_x its mirror and ease_x one half of each.
     WARP_SHAPES = %w[quad cubic quart quint expo circ back elastic bounce].freeze
@@ -761,6 +762,14 @@ module Renpy
           # Arguments that are not written out wait for the store and the
           # transform's own arguments (Player#matrix_of).
           pairs.push(["matrixcolor", ColorMatrix.parse(arg) || [:mexpr, arg]])
+        elsif Stage::VALUES.include?(name)
+          while words[i + 2] == "*" && !words[i + 3].nil?
+            arg = "#{arg} * #{words[i + 3]}"
+            i += 2
+          end
+          pairs.push([name, [:mexpr, arg]])
+        elsif arg == "None" && Stage::NUMBERS.include?(name)
+          pairs.push([name, 0.0])
         elsif name == "shader"
           v = ColorMatrix.literal(arg)
           names = v == :bad ? nil : Shader.names(v)
@@ -1076,7 +1085,8 @@ module Renpy
                  "ypos" => scr_h * b[2] / 2.0, "yanchor" => img_h * b[3] / 2.0,
                  "xoffset" => 0.0, "yoffset" => 0.0, "alpha" => 1.0, "zoom" => 1.0,
                  "xzoom" => 1.0, "yzoom" => 1.0, "rotate" => 0.0,
-                 "xaround" => 0.0, "yaround" => 0.0, "angle" => 0.0, "radius" => 0.0, "blur" => 0.0 }
+                 "xaround" => 0.0, "yaround" => 0.0, "angle" => 0.0, "radius" => 0.0, "blur" => 0.0,
+                 "zpos" => 0.0, "xrotate" => 0.0, "yrotate" => 0.0, "zrotate" => 0.0 }
       # angle and radius hold the position (a step that sets xpos or ypos
       # ends that), and the `contains` blocks a step put in the child's place.
       @polar = false
@@ -1092,7 +1102,9 @@ module Renpy
       # shader: its part names, nil until a step names some; and its uniforms.
       @shader = nil
       @uniforms = {}
-      @flags = { "rotate_pad" => true, "transform_anchor" => false }
+      # The Stage::VALUES set.
+      @space = {}
+      @flags = { "rotate_pad" => true, "transform_anchor" => false, "zzoom" => false }
       # The rotated image's own [degrees, rotate_pad] (base_rotate), nil: none.
       @base = nil
       # Properties a step wrote (a wrapping transform inherits the rest),
@@ -1228,6 +1240,8 @@ module Renpy
               @matrix = matrix_of(v)
             elsif p == "shader"
               @shader = v
+            elsif Stage::VALUES.include?(p)
+              set_space(p, space_of(p, v))
             elsif Shader.input?(p)
               @uniforms[p] = uniform_of(p, v)
             elsif FLAGS.include?(p)
@@ -1283,6 +1297,7 @@ module Renpy
             lerp_crop(th[:crop], k)
             @matrix = ColorMatrix.lerp(th[:matrix][0], th[:matrix][1], k) unless th[:matrix].nil?
             lerp_uniforms(th[:uniforms], k)
+            lerp_space(th[:space], k)
             return nil
           end
           left -= need
@@ -1291,6 +1306,7 @@ module Renpy
           lerp_crop(th[:crop], 1.0)
           @matrix = th[:matrix][1] unless th[:matrix].nil?
           lerp_uniforms(th[:uniforms], 1.0)
+          lerp_space(th[:space], 1.0)
           next_step(th)
         when :repeat
           n = (th[:counts][th[:pc]] || 0) + 1
@@ -1490,6 +1506,12 @@ module Renpy
         note_set(p, v)
         @state[p] = resolve(p, v)
       end
+      Stage::VALUES.each do |p|
+        v = t.data[:props][p]
+        next if v == given[p]
+        got = Stage.value(p, v)
+        got == :bad ? $stderr.puts("[RENPY-ATL] #{@label}: function #{src}: #{p} is no value for it; not applied") : set_space(p, got)
+      end
       polar_pos if polar
       r.is_a?(Numeric) ? r.to_f : nil
     rescue ExprError => e
@@ -1563,16 +1585,22 @@ module Renpy
     # Only the properties the step names move, so parallel bodies each
     # interpolate their own.
     def start_interp(ins, th)
-      keys = ins[3].map { |p, _| p }.uniq.reject { |p| p == "crop" || p == "matrixcolor" || p == "shader" || Shader.input?(p) }
+      keys = ins[3].map { |p, _| p }.uniq.reject { |p| p == "crop" || p == "matrixcolor" || p == "shader" || Stage::VALUES.include?(p) || Shader.input?(p) }
       th[:polar] = keys.any? { |p| POLAR.include?(p) }
       sync_polar if th[:polar] && !@polar
       before = @state.dup
       th[:crop] = nil
       th[:matrix] = nil
       th[:uniforms] = nil
+      th[:space] = nil
       ins[3].each do |p, v|
         if p == "shader"
           @shader = v
+          next
+        end
+        if Stage::VALUES.include?(p)
+          th[:space] ||= {}
+          th[:space][p] = [@space[p], space_of(p, v)]
           next
         end
         if Shader.input?(p)

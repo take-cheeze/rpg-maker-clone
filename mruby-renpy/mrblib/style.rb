@@ -1155,8 +1155,7 @@ class RenpyVN
       end
       @menu_end = nil
       clear_shown
-      @bg.bitmap = RGSS::Bitmap.new(RGSS::Graphics.width, RGSS::Graphics.height)
-      @bg_rel = nil
+      blank_background
       @nvl_lines = []
       @nvl_on = false
       @nvl.visible = false

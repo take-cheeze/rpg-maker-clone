@@ -903,6 +903,36 @@ assert "RGSS::Bitmap mosaic_blt" do
   assert_raise(RGSS::RGSSError) { dst.mosaic_blt(small, 2) }
 end
 
+assert "RGSS::Bitmap _warp_blt draws a part of a picture in perspective" do
+  src = RGSS::Bitmap.new(6, 4)
+  src.fill_rect(0, 0, 6, 4, RGSS::Color.new(0, 0, 255, 255))
+  src.fill_rect(1, 1, 2, 2, RGSS::Color.new(255, 0, 0, 255))
+  src.fill_rect(3, 1, 2, 2, RGSS::Color.new(0, 255, 0, 128))
+  at = lambda do |b, x, y|
+    c = b.get_pixel(x, y)
+    [c.red.to_i, c.green.to_i, c.blue.to_i, c.alpha.to_i]
+  end
+  dst = RGSS::Bitmap.new(6, 4)
+  dst.fill_rect(0, 0, 6, 4, RGSS::Color.new(9, 9, 9, 255))
+  # The 4 x 2 part as it is, one pixel to the right; the rest is cleared.
+  dst._warp_blt(src, 1, 1, 4, 2, 1.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0)
+  assert_equal [0, 0, 0, 0], at.call(dst, 0, 0)
+  assert_equal [255, 0, 0, 255], at.call(dst, 1, 0)
+  assert_equal [255, 0, 0, 255], at.call(dst, 2, 1)
+  assert_equal [0, 255, 0, 128], at.call(dst, 4, 1)
+  assert_equal [0, 0, 0, 0], at.call(dst, 5, 0)
+  assert_equal [0, 0, 0, 0], at.call(dst, 1, 2)
+  # One over the distance grows to the right: past x = 4 it is nearer than 0.5.
+  dst._warp_blt(src, 0, 0, 6, 4, 0.0, 0.0, 0.5, 0.0, 0.0, 0.5, 0.4, 0.0, 0.2, 0.5, 100.0)
+  assert_equal 255, at.call(dst, 3, 0)[2]
+  assert_equal [0, 0, 0, 0], at.call(dst, 5, 0)
+  # Four pixels to one are averaged.
+  half = RGSS::Bitmap.new(2, 1)
+  half._warp_blt(src, 1, 1, 2, 2, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0)
+  assert_equal 255, at.call(half, 0, 0)[0]
+  assert_equal [0, 0, 0, 0], at.call(half, 1, 0)
+end
+
 assert "RGSS::Bitmap wave_blt" do
   src = RGSS::Bitmap.new(4, 4)
   src.fill_rect(0, 0, 4, 4, RGSS::Color.new(0, 128, 0, 255))

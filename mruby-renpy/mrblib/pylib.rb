@@ -880,6 +880,8 @@ module Renpy
     end
 
     def self.binop(op, a, b)
+      placing = op == "*" ? Stage.times(a, b) : nil
+      return placing unless placing.nil?
       if op == "*" && a.is_a?(PyNative) && b.is_a?(PyNative) && a.kind == :matrix && b.kind == :matrix
         return PyNative.new(:matrix, { m: ColorMatrix.mul(a.data[:m], b.data[:m]) })
       end

@@ -36,7 +36,7 @@ module Renpy
   #   :python_line (other `$` lines, `python:`/`init python:` openers and
   #   their bodies -- run by Renpy::Python) :unknown (logged, skipped)
   #   :transform (text = name; its ATL body is in #transforms, not stmts)
-  #   :show with an ATL block: who = its #transforms key
+  #   :scene and :show with an ATL block: who = its #transforms key
   #   :show_layer :camera (text = layer and `at` clause; who = its ATL
   #   block's #transforms key, or nil)
   #   :menu who = its argument list; :nvl who = its transition; :voice
@@ -224,8 +224,8 @@ module Renpy
           when :transform
             atl = [stmt.indent, stmt.text, [], stmt.who]
             stmt.who = nil
-          when :show, :show_layer, :camera
-            if stmt.text.end_with?(":")
+          when :scene, :show, :show_layer, :camera
+            if stmt.text.to_s.end_with?(":")
               stmt.text = stmt.text[0...-1].rstrip
               stmt.who = "#{name}:#{ln}"
               atl = [stmt.indent, stmt.who, []]
