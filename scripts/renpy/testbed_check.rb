@@ -3247,7 +3247,8 @@ Dir.mktmpdir do |tmp|
   got = atl["card"].sprite
   at_errors.push "inline #{got.inspect}" unless got[0, 2] == [100, 200] && got[5] == [0, 0, 40, 30]
   b = atl["b"]
-  state = [b.alpha, b.zoom_x.round(3), b.zoom_y.round(3), b.placed(100, 100)["xoffset"].round(3), b.matrix.nil?]
+  m = b.passes(100, 100).last
+  state = [b.alpha, m[:m][0].round(3), m[:m][5].round(3), b.placed(100, 100)["xoffset"].round(3), m[:fx][0].nil?]
   at_errors.push "several #{state.inspect}" unless state == [0.5, 2.0, 4.0, 30.0, false]
   c = atl["c"].placed(100, 100)
   at_errors.push "function #{c.inspect} #{atl['c'].alpha}" unless c["yoffset"] > 20 && c["xoffset"].round(3) == 30.0 && atl["c"].alpha == 0.25
