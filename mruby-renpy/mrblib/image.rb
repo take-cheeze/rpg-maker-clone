@@ -1122,8 +1122,9 @@ class RenpyVN
 
     # `contains` blocks: each is a transform of its own on a sprite of its
     # own, laid out in a box as big as its parent's `xysize`, else the
-    # screen, and drawn through the parent's transforms, whose sprite stays hidden. A record is [parent sprite, parent player, [[sprite,
-    # player], ...], the stills an ATL transition's children pick from].
+    # screen, and drawn through the parent's transforms, whose sprite stays
+    # hidden. A record is [parent sprite, parent player, [[sprite, player],
+    # ...], the stills an ATL transition's children pick from].
     def take_contains(spr, player)
       bodies = player.take_contains
       return if bodies.nil?
