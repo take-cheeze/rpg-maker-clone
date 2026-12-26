@@ -3925,7 +3925,9 @@ module Renpy
     # A bare `yield` right side; a parenthesized one is an Expr node.
     YIELD_RHS = /\Ayield\b(.*)\z/m
     # Modules whose names Expr already provides: importing one is a no-op.
-    MODULES = %w[renpy random store itertools math re datetime os os.path time pygame].freeze
+    MODULES = %w[renpy random store itertools math re datetime os os.path time pygame renpy.uguu].freeze
+    # `from renpy.uguu import`: GL's numbers for a shader's GL properties.
+    UGUU = { "GL_REPEAT" => 0x2901, "GL_CLAMP_TO_EDGE" => 0x812F, "GL_MIRRORED_REPEAT" => 0x8370 }.freeze
     # The names `from m import` binds, as the builtins "m.name".
     FROM_NAMES = { "random" => %w[randint choice random shuffle uniform randrange sample], "itertools" => %w[islice count],
                    "math" => %w[floor ceil sqrt cos], "datetime" => %w[date datetime timedelta],
@@ -5535,6 +5537,8 @@ module Renpy
       bad = mods.reject { |m| MODULES.include?(m[0]) }.map { |m| m[0] }
       if !names.nil? && FROM_NAMES.key?(mods[0][0])
         bad = names.reject { |n| FROM_NAMES[mods[0][0]].include?(n[0]) }.map { |n| "#{mods[0][0]}.#{n[0]}" }
+      elsif !names.nil? && mods[0][0] == "renpy.uguu"
+        bad = names.reject { |n| UGUU.key?(n[0]) }.map { |n| "renpy.uguu.#{n[0]}" }
       elsif !names.nil? && mods[0][0] == "renpy"
         bad = names.map { |n| "renpy.#{n[0]}" }
       end
@@ -5553,6 +5557,11 @@ module Renpy
           as = n[1] || n[0]
           store[as] = PyFunc.new(as, [], {}, [], "#{mods[0][0]}.#{n[0]}")
           assigned.push(as)
+        end
+      elsif mods[0][0] == "renpy.uguu"
+        names.each do |n|
+          store[n[1] || n[0]] = UGUU[n[0]]
+          assigned.push(n[1] || n[0])
         end
       end
       $stderr.puts "[RENPY-PY] #{code}: provided by the subset"

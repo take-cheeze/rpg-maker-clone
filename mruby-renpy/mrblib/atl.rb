@@ -176,39 +176,78 @@ module Renpy
     end
   end
 
-  # Ren'Py's shader parts (renpy.register_shader) and the GLSL ES 1.00
-  # program a transform's `shader` property names. Bitmap#_shader_blt runs one.
+  # Ren'Py's shader parts (renpy.register_shader) and the program a
+  # transform's `shader` property names: GLSL ES 3.00 when a part is written
+  # in it, 1.00 otherwise. Bitmap#_shader_blt runs one.
   module Shader
-    # name => { vars: declarations, vertex/fragment: [[priority, text], ...],
-    #           vfun/ffun: functions }
+    # name => { vars: declarations (attribute/varying spelling), vertex/
+    #           fragment: [[priority, text], ...], vfun/ffun: functions,
+    #           modern: written in GLSL ES 3.00, defaults: uniform => value }
     PARTS = {
       "renpy.geometry" => { vars: ["uniform mat4 u_transform", "attribute vec4 a_position"],
                             vertex: [[100, "gl_Position = u_transform * a_position;\n"]], fragment: [],
-                            vfun: "", ffun: "" },
+                            vfun: "", ffun: "", modern: false, defaults: {} },
       "renpy.texture" => { vars: ["uniform float u_lod_bias", "uniform sampler2D tex0", "attribute vec2 a_tex_coord",
                                   "varying vec2 v_tex_coord"],
                            vertex: [[200, "v_tex_coord = a_tex_coord;\n"]],
                            fragment: [[200, "gl_FragColor = texture2D(tex0, v_tex_coord.xy, u_lod_bias);\n"]],
-                           vfun: "", ffun: "" },
+                           vfun: "", ffun: "", modern: false, defaults: {} },
     }
     BASE = %w[renpy.geometry renpy.texture].freeze
     PRECISION = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\nprecision highp int;\n#else\n" \
                 "precision mediump float;\nprecision mediump int;\n#endif\n"
+    # What only GLSL ES 1.00 has, and what only 3.00 has.
+    OLD_WORDS = /\b(gl_FragColor|texture2D\w*|textureCube\w*|attribute|varying)\b/
+    NEW_WORDS = /\bfragment_color\b|\b(texture|textureLod|textureProj|textureSize|texelFetch)\s*\(/
+    # Each name's 3.00 spelling, the longer names first.
+    TO_MODERN = [["texture2DProjLodEXT", "textureProjLod"], ["texture2DLodEXT", "textureLod"],
+                 ["texture2DProjLod", "textureProjLod"], ["texture2DLod", "textureLod"], ["texture2DProj", "textureProj"],
+                 ["texture2D", "texture"], ["textureCubeLod", "textureLod"], ["textureCube", "texture"],
+                 ["gl_FragColor", "fragment_color"]].freeze
     # Uniforms that change every frame, so a picture using one is redrawn.
     CLOCKED = %w[u_time u_random].freeze
-    # name list => [vertex, fragment, clocked?], or :bad once reported.
+    # Endings Ren'Py computes a uniform's value from another's for.
+    SUFFIXES = %w[res virtual_size premul inverse transpose inverse_transpose].freeze
+    # GL properties that change nothing where a picture is drawn 1:1.
+    MOOT = %w[mesh_pad gl_mipmap gl_anisotropic gl_pixel_perfect gl_drawable_resolution].freeze
+    IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0].freeze
+    # name list => [vertex, fragment, clocked?, defaults, names with one of
+    # SUFFIXES], or :bad once reported.
     PROGRAMS = {}
+    @frames = 0
+
+    # A frame passed: what u_time reads.
+    def self.tick
+      @frames += 1
+    end
+
+    def self.time
+      @frames / 60.0
+    end
 
     # renpy.register_shader(name, variables=..., vertex_300=..., ...).
     def self.register(name, kw)
-      part = { vars: [], vertex: [], fragment: [], vfun: "", ffun: "" }
+      part = { vars: [], vertex: [], fragment: [], vfun: "", ffun: "", modern: false, defaults: {} }
+      ns = name.split(".").join("_")
+      all = ""
       kw.each do |k, v|
+        if k.start_with?("default_")
+          part[:defaults][localize(k[8..], ns)] = v
+          next
+        end
+        # local: nested transforms draw one after the other here, so each
+        # already has its own uniforms.
+        next if k == "local" || k == "glsl"
         next unless v.is_a?(String)
-        m = k.match(/\A(vertex|fragment)_(\d+)\z/)
+        v = localize(v, ns)
+        all += v + "\n"
+        m = k.match(/\A(vertex|fragment)_(\d+|first|last)\z/)
         if !m.nil?
-          part[m[1] == "vertex" ? :vertex : :fragment].push([m[2].to_i, v + "\n"])
+          at = m[2] == "first" ? -1 : (m[2] == "last" ? 1_000_000 : m[2].to_i)
+          part[m[1] == "vertex" ? :vertex : :fragment].push([at, v + "\n"])
         elsif k == "variables"
-          part[:vars] = v.split(";").map { |d| d.split.join(" ") }.reject { |d| d.empty? }
+          part[:vars] = v.split(";").map { |d| variable(d) }.reject { |d| d.empty? }
+          part[:modern] = true if v.match?(/\b(in|out)\s+\w+\s+\w+/)
         elsif k == "vertex_functions"
           part[:vfun] = v + "\n"
         elsif k == "fragment_functions"
@@ -217,9 +256,27 @@ module Renpy
           $stderr.puts "[RENPY-SHADER] #{name}: #{k} is not supported; left out"
         end
       end
+      if kw["glsl"].is_a?(Integer)
+        part[:modern] = kw["glsl"] >= 300
+      elsif all.match?(OLD_WORDS)
+        part[:modern] = false
+      elsif all.match?(NEW_WORDS)
+        part[:modern] = true
+      end
       PARTS[name] = part
       PROGRAMS.clear
       $stderr.puts "[RENPY-SHADER] registered #{name}"
+    end
+
+    # u__x, a__x, v__x and l__x are the part's own: u_<part>_x.
+    def self.localize(text, ns)
+      %w[u a v l].each { |c| text = text.gsub(/\b#{c}__(?=\w)/, "#{c}_#{ns}_") }
+      text
+    end
+
+    # A declaration on one line, `in` and `out` as attribute and varying.
+    def self.variable(d)
+      d.split.map { |w| w == "in" ? "attribute" : (w == "out" ? "varying" : w) }.join(" ")
     end
 
     # The program for a `shader` property's names over the base parts, a
@@ -241,59 +298,160 @@ module Renpy
         PROGRAMS[names] = :bad
         return nil
       end
-      vertex = stage(list, :vertex, :vfun)
-      fragment = stage(list, :fragment, :ffun)
+      modern = list.any? { |n| PARTS[n][:modern] }
+      vertex = stage(list, :vertex, :vfun, modern)
+      fragment = stage(list, :fragment, :ffun, modern)
       vars = list.flat_map { |n| PARTS[n][:vars] }.uniq
-      v = "#version 100\n" + declarations(vars, vertex, fragment, false) + vertex
-      f = "#version 100\n" + PRECISION + declarations(vars, fragment, vertex, true) + fragment
-      words = (vertex + fragment).scan(/[A-Za-z_]\w*/)
-      PROGRAMS[names] = [v, f, CLOCKED.any? { |u| words.include?(u) }]
+      head = modern ? "#version 300 es\n" : "#version 100\n"
+      v = head + declarations(vars, vertex, fragment, false, modern) + vertex
+      f = head + PRECISION + (modern ? "out vec4 fragment_color;\n" : "") +
+          declarations(vars, fragment, vertex, true, modern) + fragment
+      words = (vertex + fragment).scan(/[A-Za-z_]\w*/).uniq
+      derived = words.select { |w| !suffix(w).nil? }
+      derived.each do |w|
+        v = v.gsub(/\b#{w}\b/, emitted(w))
+        f = f.gsub(/\b#{w}\b/, emitted(w))
+      end
+      defaults = {}
+      list.each { |n| defaults.merge!(PARTS[n][:defaults]) }
+      PROGRAMS[names] = [v, f, CLOCKED.any? { |u| words.include?(u) }, defaults, derived]
+    end
+
+    # A name with one of SUFFIXES as the program spells it: WebGL refuses
+    # two underscores in a row.
+    def self.emitted(word)
+      suffix(word).join("_LOCAL_")
+    end
+
+    # ["u_mask", "res"] for "u_mask__res"; nil for a plain name.
+    def self.suffix(word)
+      SUFFIXES.each do |s|
+        return [word[0, word.size - s.size - 2], s] if word.end_with?("__" + s) && word.size > s.size + 2
+      end
+      nil
     end
 
     # One stage's functions and main(), its parts in priority order.
-    def self.stage(list, key, fun)
+    def self.stage(list, key, fun, modern)
       parts = []
-      list.each_with_index { |n, i| PARTS[n][key].each { |prio, text| parts.push([prio, i, text]) } }
+      list.each_with_index do |n, i|
+        PARTS[n][key].each { |prio, text| parts.push([prio, i, spelled(text, PARTS[n], modern)]) }
+      end
       parts.sort! { |a, b| a[0] == b[0] ? a[1] <=> b[1] : a[0] <=> b[0] }
-      list.map { |n| PARTS[n][fun] }.join + "void main() {\n" + parts.map { |q| q[2] }.join + "}\n"
+      list.map { |n| spelled(PARTS[n][fun], PARTS[n], modern) }.join + "void main() {\n" + parts.map { |q| q[2] }.join + "}\n"
+    end
+
+    # A part's text for the program's dialect. (A part in 3.00 makes the
+    # program 3.00, so only the one way is needed.)
+    def self.spelled(text, part, modern)
+      return text if part[:modern] || !modern
+      TO_MODERN.each { |old, new| text = text.gsub(/\b#{old}\b/, new) }
+      text
     end
 
     # The variables a stage's text names. A varying is declared on both
     # sides once either names it; an attribute only in the vertex stage.
-    def self.declarations(vars, body, other, fragment)
+    def self.declarations(vars, body, other, fragment, modern)
       words = body.scan(/[A-Za-z_]\w*/)
       others = other.scan(/[A-Za-z_]\w*/)
       out = ""
       vars.each do |d|
         q = d.split
-        name = q[-1].sub(/\[.*\z/, "")
-        next if q[0] == "attribute" && fragment
-        next unless words.include?(name) || (q[0] == "varying" && others.include?(name))
-        out += d + ";\n"
+        name = d.sub(/\s*\[.*\z/, "").split[-1]
+        attribute = q.include?("attribute")
+        varying = q.include?("varying")
+        next if attribute && fragment
+        next unless words.include?(name) || (varying && others.include?(name))
+        if modern
+          q = q.map { |w| w == "attribute" ? "in" : (w == "varying" ? (fragment ? "in" : "out") : w) }
+        end
+        out += q.join(" ") + ";\n"
       end
       out
     end
 
-    # A uniform's value as floats: a number, a tuple of them, or a colour
+    # Whether a transform property is one of the program's inputs.
+    def self.input?(name)
+      name.start_with?("u_") || name == "mesh" || name == "gl_color_mask" ||
+        name.start_with?("gl_texture_wrap") || name.start_with?("gl_texture_scaling")
+    end
+
+    # An input's value: floats, or what a sampler shows (an image's name, a
+    # displayable or a Render). nil if it is neither.
+    def self.value(name, v)
+      if name == "mesh"
+        return [2.0, 2.0] if v.nil? || v == true || v == false
+        f = floats(v)
+        return !f.nil? && f.size == 2 && f.all? { |n| n >= 2 } ? f : nil
+      end
+      return (v.is_a?(String) ? [v.start_with?("nearest") ? 0.0 : 1.0] : nil) if name.start_with?("gl_texture_scaling")
+      f = floats(v)
+      return f if !f.nil? || !(name.start_with?("u_") || name.start_with?("tex"))
+      return (v.empty? || v.start_with?("#") ? nil : v) if v.is_a?(String)
+      return v if v.is_a?(PyNative) && v.kind == :render
+      PyLib.displayable?(v) ? v : nil
+    end
+
+    # A uniform's value as floats: a number, a tuple of them (or of tuples,
+    # for an array), a Matrix (by columns, as GL reads one), or a colour
     # (premultiplied, as Ren'Py hands a vec4 one). nil if it is none.
     def self.floats(v)
       return [v.to_f] if v.is_a?(Numeric)
       return [v ? 1.0 : 0.0] if v == true || v == false
-      return v.map { |x| x.to_f } if v.is_a?(Array) && !v.empty? && v.all? { |x| x.is_a?(Numeric) }
+      if v.is_a?(Array)
+        out = []
+        v.each do |x|
+          f = x.is_a?(String) ? nil : floats(x)
+          return nil if f.nil?
+          out += f
+        end
+        return out.empty? ? nil : out
+      end
+      return transposed(v.data[:m]) if v.is_a?(PyNative) && v.kind == :matrix
       return nil unless v.is_a?(String)
       c = ColorMatrix.rgba(v)
       c.nil? ? nil : [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]]
     end
 
-    # [vertex, fragment, uniform lines, clocked?] for Bitmap#_shader_blt, or
-    # nil: no shader named, or one that is unknown.
+    # [vertex, fragment, uniform lines, redrawn every frame?, textures by
+    # name, names with one of SUFFIXES] for Painter#shade, or nil: no shader
+    # named, or one that is unknown.
     def self.effect(names, uniforms)
       return nil if names.nil? || names.empty?
       pr = program(names)
       return nil if pr.nil?
+      given = pr[3].empty? ? uniforms : defaults(pr[3]).merge(uniforms)
       text = ""
-      uniforms.each { |k, v| text += "#{k} #{v.join(' ')}\n" }
-      [pr[0], pr[1], text, pr[2]]
+      textures = {}
+      given.each { |k, v| v.is_a?(Array) ? text += line(k, v) : textures[k] = v }
+      pr[4].each do |w|
+        base, how = suffix(w)
+        v = given[base]
+        text += line(emitted(w), derived(v, how)) if v.is_a?(Array) && how != "res" && how != "virtual_size"
+      end
+      [pr[0], pr[1], text, pr[2] || textures.any? { |_, v| PyLib.live?(v) }, textures, pr[4]]
+    end
+
+    # register_shader's default_ values; one that can be called is.
+    def self.defaults(list)
+      out = {}
+      list.each do |name, v|
+        f = default_of(name, v)
+        f.nil? ? PyLib.note_once("register_shader default_#{name}: not a uniform's value; not applied") : out[name] = f
+      end
+      out
+    end
+
+    def self.default_of(name, v)
+      f = value(name, v)
+      f.nil? && !v.nil? ? value(name, Python.call_value(v, [], [], PyRef.store || {})) : f
+    rescue ExprError => e
+      $stderr.puts "[RENPY-SHADER] default_#{name}: #{e.message}"
+      nil
+    end
+
+    def self.line(name, values)
+      "#{name} #{values.join(' ')}\n"
     end
 
     # The names a `shader` value gives: one string or a list of them.
@@ -303,12 +461,71 @@ module Renpy
       nil
     end
 
-    # The uniforms the engine supplies for a w x h picture at time t.
-    def self.standard(w, h, t)
-      "u_lod_bias 0\nu_model_size #{w} #{h}\nres0 #{w} #{h}\nu_viewport 0 0 #{w} #{h}\n" \
-        "u_virtual_size #{RGSS::Graphics.width} #{RGSS::Graphics.height}\n" \
-        "u_drawable_size #{RGSS::Graphics.width} #{RGSS::Graphics.height}\n" \
-        "u_time #{t}\nu_random #{rand} #{rand} #{rand} #{rand}\n"
+    # Whether what a `shader` value names changes with every frame.
+    def self.clocked?(v)
+      n = names(v)
+      return false if n.nil? || n.empty?
+      pr = program(n)
+      !pr.nil? && pr[2]
+    end
+
+    # The uniforms the engine supplies, for an effect on a picture and its
+    # textures' sizes, name => [w, h] with the picture's as tex0.
+    def self.standard(sh, sizes)
+      w, h = sizes["tex0"]
+      sw = RGSS::Graphics.width
+      sg = RGSS::Graphics.height
+      # Pixels to clip space, the top row at y = 1.
+      view = [2.0 / w, 0.0, 0.0, 0.0, 0.0, -2.0 / h, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 1.0, 0.0, 1.0]
+      mats = { "u_transform" => view, "u_projectionview" => view, "u_projection" => view,
+               "u_view" => IDENTITY, "u_model" => IDENTITY }
+      out = "u_lod_bias 0\nu_pixels_per_unit 1\nu_model_size #{w} #{h}\nu_viewport 0 0 #{w} #{h}\n" \
+            "u_virtual_size #{sw} #{sg}\nu_drawable_size #{sw} #{sg}\n" \
+            "u_time #{time}\nu_random #{rand} #{rand} #{rand} #{rand}\n"
+      mats.each { |k, m| out += line(k, m) }
+      sizes.each { |k, wh| out += line("res" + k[3..], wh) if k.start_with?("tex") }
+      sh[5].each do |name|
+        base, how = suffix(name)
+        if !mats[base].nil?
+          out += line(emitted(name), derived(mats[base], how))
+        elsif !sizes[base].nil?
+          out += line(emitted(name), sizes[base])
+        end
+      end
+      out + sh[2]
+    end
+
+    # v put through one of SUFFIXES' operations.
+    def self.derived(v, how)
+      case how
+      when "premul" then [v[0] * v[3].to_f, v[1].to_f * v[3].to_f, v[2].to_f * v[3].to_f, v[3].to_f]
+      when "inverse" then inverted(v)
+      when "transpose" then transposed(v)
+      when "inverse_transpose" then transposed(inverted(v))
+      else v
+      end
+    end
+
+    def self.transposed(m)
+      (0...16).map { |i| m[i % 4 * 4 + i / 4].to_f }
+    end
+
+    # A 4x4 matrix's inverse by elimination; the identity for one without.
+    def self.inverted(m)
+      rows = (0...4).map { |r| (0...4).map { |c| m[r * 4 + c].to_f } + (0...4).map { |c| r == c ? 1.0 : 0.0 } }
+      4.times do |c|
+        p = (c...4).max_by { |r| rows[r][c].abs }
+        return IDENTITY if rows[p][c] == 0.0
+        rows[c], rows[p] = rows[p], rows[c]
+        k = rows[c][c]
+        rows[c] = rows[c].map { |x| x / k }
+        4.times do |r|
+          next if r == c
+          f = rows[r][c]
+          rows[r] = (0...8).map { |i| rows[r][i] - f * rows[c][i] }
+        end
+      end
+      rows.flat_map { |r| r[4, 4] }
     end
   end
 
@@ -549,13 +766,16 @@ module Renpy
           names = v == :bad ? nil : Shader.names(v)
           return nil if names.nil?
           pairs.push(["shader", names])
-        elsif name.start_with?("u_")
+        elsif Shader.input?(name)
           # As matrixcolor: what is not written out waits for the store.
+          # A plain mesh is what a sprite's picture is drawn on anyway.
           v = ColorMatrix.literal(arg)
-          f = v == :bad ? nil : Shader.floats(v)
-          pairs.push([name, f.nil? ? [:mexpr, arg] : f])
-        elsif name == "mesh" || name == "mesh_pad"
-          # A sprite's picture is already one flat texture.
+          f = v == :bad ? nil : Shader.value(name, v)
+          pairs.push([name, f.nil? ? [:mexpr, arg] : f]) unless name == "mesh" && %w[True False None].include?(arg)
+        elsif Shader::MOOT.include?(name)
+          # Nothing to do.
+        elsif name.start_with?("gl_")
+          $stderr.puts "[RENPY-ATL] #{name} #{arg}: not applied"
         elsif name == "crop"
           m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
           return nil if m.nil?
@@ -1008,7 +1228,7 @@ module Renpy
               @matrix = matrix_of(v)
             elsif p == "shader"
               @shader = v
-            elsif p.start_with?("u_")
+            elsif Shader.input?(p)
               @uniforms[p] = uniform_of(p, v)
             elsif FLAGS.include?(p)
               @flags[p] = v
@@ -1292,24 +1512,30 @@ module Renpy
       ColorMatrix::IDENTITY
     end
 
-    # A uniform's floats: written out, or an expression read as matrix_of's.
+    # A shader input's value (Shader.value): written out, or an expression
+    # read as matrix_of's.
     def uniform_of(name, v)
-      return v unless v[0] == :mexpr
+      return v unless v.is_a?(Array) && v[0] == :mexpr
       scope = (PyRef.store || {}).dup
       (v[2] || {}).each { |k, x| scope[k] = x }
-      f = Shader.floats(Expr.value(v[1], scope))
+      f = Shader.value(name, Expr.value(v[1], scope))
       return f unless f.nil?
-      $stderr.puts "[RENPY-ATL] #{@label}: #{name} #{v[1]} is no number, tuple or colour; 0"
+      $stderr.puts "[RENPY-ATL] #{@label}: #{name} #{v[1]} is no number, tuple, colour or image; 0"
       [0.0]
     rescue ExprError => e
       $stderr.puts "[RENPY-ATL] #{@label}: #{name} #{v[1]}: #{e.message}"
       [0.0]
     end
 
-    # pairs: uniform name => [from, to]; a missing component counts as 0.
+    # pairs: input name => [from, to]; a missing component counts as 0. A
+    # texture and a mesh change at once.
     def lerp_uniforms(pairs, k)
       return if pairs.nil?
       pairs.each do |name, q|
+        unless q[0].is_a?(Array) && q[1].is_a?(Array) && name.start_with?("u_")
+          @uniforms[name] = q[1]
+          next
+        end
         @uniforms[name] = (0...q[1].size).map { |i| (q[0][i] || 0.0) + (q[1][i] - (q[0][i] || 0.0)) * k }
       end
     end
@@ -1337,7 +1563,7 @@ module Renpy
     # Only the properties the step names move, so parallel bodies each
     # interpolate their own.
     def start_interp(ins, th)
-      keys = ins[3].map { |p, _| p }.uniq.reject { |p| p == "crop" || p == "matrixcolor" || p == "shader" || p.start_with?("u_") }
+      keys = ins[3].map { |p, _| p }.uniq.reject { |p| p == "crop" || p == "matrixcolor" || p == "shader" || Shader.input?(p) }
       th[:polar] = keys.any? { |p| POLAR.include?(p) }
       sync_polar if th[:polar] && !@polar
       before = @state.dup
@@ -1349,7 +1575,7 @@ module Renpy
           @shader = v
           next
         end
-        if p.start_with?("u_")
+        if Shader.input?(p)
           th[:uniforms] ||= {}
           th[:uniforms][p] = [@uniforms[p] || [], uniform_of(p, v)]
           next

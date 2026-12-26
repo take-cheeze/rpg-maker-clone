@@ -296,6 +296,9 @@ module Renpy
     def self.getattr(v, attr)
       return PyMethod.new(v, PyFunc.new(attr, [], {}, [], "<#{v.kind}>.#{attr}")) if methods_of(v.kind).include?(attr)
       d = v.data
+      if v.kind == :disp && d[:type] == "Model" && MODEL_METHODS.include?(attr)
+        return PyMethod.new(v, PyFunc.new(attr, [], {}, [], "<disp>.#{attr}"))
+      end
       case v.kind
       when :re_pattern
         return d[:src] if attr == "pattern"
@@ -354,8 +357,8 @@ module Renpy
         when "alpha" then d[:alpha] = (alpha_of(x) * 255).round
         when "xclipping", "yclipping" then d[:clip] = Expr.truthy?(x)
         when "mesh"
-          # A shader always gets the Render as one flat picture.
-          note_once("Render.mesh: a mesh of its own is not applied") unless x == true || x == false
+          # A shader gets the Render as one flat picture either way.
+          note_once("Render.mesh: a mesh of its own is not applied") unless x == true || x == false || x.nil?
         else note_once("Render.#{attr}: not applied")
         end
         return

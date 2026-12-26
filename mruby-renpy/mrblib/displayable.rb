@@ -101,7 +101,7 @@ module Renpy
     TRANSITION_BASE = "renpy.display.transition.Transition"
     # Displayable constructors besides Solid, Null and MouseDisplayable.
     DISP_CALLS = %w[Image Text Transform Composite LiveComposite Fixed HBox VBox Crop LiveCrop Flatten Tile LiveTile
-                    Frame DynamicDisplayable renpy.displayable im.Scale im.FactorScale im.Flip im.Crop].freeze
+                    Frame DynamicDisplayable Model renpy.displayable im.Scale im.FactorScale im.Flip im.Crop].freeze
     WIDGET_CALLS = (DISP_CALLS + ColorMatrix::NAMES +
                     %w[_widget renpy.map_event renpy.get_mouse_pos renpy.get_physical_size define.move_transitions
                        im.Grayscale im.Sepia]).freeze
@@ -230,6 +230,8 @@ module Renpy
       d = v.data
       return true if d[:type] == "DynamicDisplayable" || !d[:props]["function"].nil?
       return true if d[:type] == "Transition"
+      return true if Renpy::Shader.clocked?(d[:type] == "Model" ? d[:shaders] : d[:props]["shader"])
+      return true if d[:type] == "Transform" && d[:props].any? { |k, x| k.start_with?("u_") && live?(x) }
       children(v).any? { |c| live?(c) }
     end
 
@@ -290,6 +292,9 @@ module Renpy
       when "Text"
         raise ExprError, "Text() needs its text" if args.empty?
         disp("Text", { text: args[0], props: props, look: rest })
+      when "Model"
+        size = args[0] || rest["size"]
+        disp("Model", { parts: [], fits: [], size: size.nil? ? nil : pair(size, "Model size"), shaders: [], uniforms: {}, props: props })
       when "Transform"
         child = args.empty? ? rest.delete("child") : args[0]
         rest.each { |k, v| props[k] = v }
@@ -553,8 +558,32 @@ module Renpy
         olds = d[:parts].map { |part| render(part[0], w, h, st, store, at) }
         new_render(w, h, transition: [d, st, olds[0], olds[1]])
       when "Bitmap" then new_render(d[:w], d[:h], bitmap: d[:bitmap])
+      when "Model" then render_model(v, w, h, st, at, store)
       else render_transform(v, w, h, st, at, store)
       end
+    end
+
+    # A Model: its first texture over its whole size, the others for its
+    # shaders to read as tex1, tex2, ...
+    def self.render_model(v, w, h, st, at, store)
+      d = v.data
+      w, h = d[:size] unless d[:size].nil?
+      parts = d[:parts].map { |part| render(part[0], w, h, st, store, at) }
+      parts.each_with_index { |r, i| w, h = [r.data[:w], r.data[:h]] if d[:fits][i] }
+      out = new_render(w, h)
+      first = parts[0]
+      unless first.nil?
+        cw = first.data[:w]
+        ch = first.data[:h]
+        first = new_render(w, h, zoom: [w / cw.to_f, h / ch.to_f], blits: [[first, 0, 0]]) if cw > 0 && ch > 0 && (cw != w || ch != h)
+        out.data[:blits].push([first, 0, 0])
+      end
+      return out if d[:shaders].empty?
+      note_redraw(v, 0) if Renpy::Shader.clocked?(d[:shaders])
+      out.data[:shaders] = (parts.empty? ? ["-renpy.texture"] : []) + d[:shaders]
+      out.data[:uniforms] = d[:uniforms].dup
+      parts.each_with_index { |r, i| out.data[:uniforms]["tex#{i}"] = r if i > 0 }
+      out
     end
 
     def self.render_box(d, w, h, st, at, store)
@@ -589,7 +618,10 @@ module Renpy
         wait = Python.call_value(p["function"], [v, st, at], [], store)
         note_redraw(v, Expr.num(wait)) unless wait.nil?
       end
-      p.each_key { |k| note_once("Transform #{k}=: not applied") unless TRANSFORM_PROPS.include?(k) || PLACE_PROPS.include?(k) || k.start_with?("u_") }
+      p.each_key do |k|
+        next if TRANSFORM_PROPS.include?(k) || PLACE_PROPS.include?(k) || Renpy::Shader.input?(k) || Renpy::Shader::MOOT.include?(k)
+        note_once("Transform #{k}=: not applied")
+      end
       return new_render(0, 0) if d[:child].nil?
       r = render(d[:child], w, h, st, store, at)
       crop = p["crop"]
@@ -619,6 +651,7 @@ module Renpy
       mc = mc.is_a?(PyNative) && mc.kind == :matrix ? mc.data[:m] : nil
       blur = p["blur"].is_a?(Numeric) ? p["blur"].to_f : 0.0
       sh = shader_effect(p)
+      note_redraw(v, 0) if !sh.nil? && sh[3]
       r = new_render(r.data[:w], r.data[:h], matrix: [mc, blur, sh], blits: [[r, 0, 0]]) unless mc.nil? && blur <= 0 && sh.nil?
       alpha = p["alpha"]
       return r if !alpha.is_a?(Numeric) && r.data[:alpha].nil?
@@ -646,9 +679,9 @@ module Renpy
       end
       uniforms = {}
       p.each do |k, v|
-        next unless k.start_with?("u_")
-        f = Renpy::Shader.floats(v)
-        f.nil? ? note_once("Transform #{k}=: not a number, tuple or colour; not applied") : uniforms[k] = f
+        next unless Renpy::Shader.input?(k)
+        f = Renpy::Shader.value(k, v)
+        f.nil? ? note_once("Transform #{k}=: not a number, tuple, colour or image; not applied") : uniforms[k] = f
       end
       Renpy::Shader.effect(names, uniforms)
     end
@@ -728,17 +761,12 @@ module Renpy
         nil
       when "add_uniform"
         Expr.want_args(meth, args, 2, 2)
-        f = Renpy::Shader.floats(args[1])
-        if f.nil?
-          note_once("Render.add_uniform(#{args[0]}): not a number, tuple or colour; not applied")
-        else
-          d[:uniforms] = {} if d[:uniforms].nil?
-          d[:uniforms][args[0].to_s] = f
-        end
-        nil
+        d[:uniforms] = {} if d[:uniforms].nil?
+        take_input(d[:uniforms], args[0].to_s, args[1], "Render.add_uniform")
       when "add_property"
-        note_once("Render.add_property(#{args[0]}): not applied")
-        nil
+        Expr.want_args(meth, args, 2, 2)
+        d[:uniforms] = {} if d[:uniforms].nil?
+        take_input(d[:uniforms], gl_name(args[0]), args[1], "Render.add_property")
       else nil # add_focus, depends_on
       end
     end
@@ -765,8 +793,50 @@ module Renpy
       nil
     end
 
+    MODEL_METHODS = %w[grid_mesh texture child shader uniform property].freeze
+
+    # A GL property's name as a transform spells it.
+    def self.gl_name(name)
+      name.to_s.start_with?("gl_") ? name.to_s : "gl_#{name}"
+    end
+
+    # One input of a shader into a Render's or Model's table of them.
+    def self.take_input(table, name, v, what)
+      return nil if Renpy::Shader::MOOT.include?(name)
+      f = Renpy::Shader.input?(name) ? Renpy::Shader.value(name, v) : nil
+      f.nil? ? note_once("#{what}(#{name}): not applied") : table[name] = f
+      nil
+    end
+
+    # Each returns the Model, so calls chain.
+    def self.model_method(v, meth, args, kw)
+      d = v.data
+      case meth
+      when "grid_mesh"
+        Expr.want_args(meth, args, 2, 2)
+        raise ExprError, "The width and height of a grid_mesh must be >= 2." if args.any? { |n| Expr.num(n) < 2 }
+        d[:uniforms]["mesh"] = args.map { |n| n.to_f }
+      when "texture", "child"
+        Expr.want_args(meth, args, 1, 6)
+        d[:parts].push([to_displayable(args[0]), nil])
+        d[:fits].push(Expr.truthy?(kw["fit"] || args[meth == "child" ? 1 : 3]))
+        wrap = kw["texture_wrap"] || (meth == "child" ? nil : args[4])
+        take_input(d[:uniforms], "gl_texture_wrap_tex#{d[:parts].size - 1}", wrap, "Model.texture") unless wrap.nil?
+        note_once("Model.texture(premultiply=False): not applied") if kw["premultiply"] == false
+      when "shader"
+        names = Renpy::Shader.names(args[0])
+        raise ExprError, "TypeError: shader() needs a shader's name" if names.nil?
+        d[:shaders] += names
+      else
+        Expr.want_args(meth, args, 2, 2)
+        take_input(d[:uniforms], meth == "property" ? gl_name(args[0]) : args[0].to_s, args[1], "Model.#{meth}")
+      end
+      v
+    end
+
     def self.disp_method(v, meth, args, kw, store)
       d = v.data
+      return model_method(v, meth, args, kw) if d[:type] == "Model" && MODEL_METHODS.include?(meth)
       case meth
       when "render" then render(v, args[0], args[1], args[2] || 0, store, args[3])
       when "event" then forward_event(v, args, store)
@@ -1035,6 +1105,14 @@ class RenpyVN
       drop_temps
     end
 
+    # from into dst, the same size, through sh (Shader.effect); false, and
+    # dst as it was, when it cannot run.
+    def shade(dst, from, sh)
+      ok = run_shader(dst, from, sh)
+      drop_temps
+      ok
+    end
+
     # r alone on a new w x h bitmap.
     def picture(r, w, h)
       b = RGSS::Bitmap.new(w < 1 ? 1 : w, h < 1 ? 1 : h)
@@ -1232,15 +1310,42 @@ class RenpyVN
       end
       sh = m[2]
       unless sh.nil?
-        # A screen is drawn when something changes, so u_time stands still.
-        if out._shader_blt(from, sh[0], sh[1], Renpy::Shader.standard(w, h, 0.0) + sh[2])
-          from = out
-        else
-          Renpy::PyLib.note_once("a shader did not run (no GL here, or it does not build); drawn without")
-        end
+        from = out if run_shader(out, from, sh)
       end
       out._matrix_blt(from, *m[0]) unless m[0].nil?
       put_bitmap(dst, m[0].nil? ? from : out, x, y, 1.0, 1.0, alpha, clip)
+    end
+
+    def run_shader(dst, from, sh)
+      sizes = { "tex0" => [from.width, from.height] }
+      textures = []
+      sh[4].each do |name, v|
+        b = texture(v)
+        next if b.nil?
+        textures.push(name, b)
+        sizes[name] = [b.width, b.height]
+      end
+      return true if dst._shader_blt(from, sh[0], sh[1], Renpy::Shader.standard(sh, sizes), textures)
+      Renpy::PyLib.note_once("a shader did not run (no GL here, or it does not build); drawn without")
+      false
+    end
+
+    # The picture a sampler reads: an image's name, a displayable or a
+    # Render. What it asks to be redrawn for is not the asker's.
+    def texture(v)
+      py = Renpy::PyLib
+      unless v.is_a?(Renpy::PyNative) && v.kind == :render
+        asked = py.take_redraws
+        v = py.safe_render(py.to_displayable(v), RGSS::Graphics.width, RGSS::Graphics.height, Renpy::Shader.time, Renpy::PyRef.store || {})
+        py.take_redraws
+        asked.each { |d, secs| py.note_redraw(d, secs) }
+      end
+      return nil if v.nil?
+      d = v.data
+      return image(d[:image]) if !d[:image].nil? && d[:blits].empty? && d[:shaders].nil?
+      b = temp(d[:w].round, d[:h].round)
+      put(b, v, 0, 0, 1.0, 1.0, 255, nil)
+      b
     end
 
     # A turned Render: its one child drawn flat, turned about its middle and

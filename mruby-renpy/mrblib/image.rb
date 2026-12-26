@@ -936,13 +936,7 @@ class RenpyVN
       end
       sh = m[2]
       unless sh.nil?
-        uniforms = Renpy::Shader.standard(src.width, src.height, @shader_clock.to_i / 60.0) + sh[2]
-        if copy._shader_blt(from, sh[0], sh[1], uniforms)
-          from = copy
-        elsif !@shader_failed
-          @shader_failed = true
-          $stderr.puts "[RENPY-SHADER] a shader did not run (no GL here, or it does not build); pictures are drawn without"
-        end
+        from = copy if painter.shade(copy, from, sh)
       end
       if !m[0].nil?
         copy._matrix_blt(from, *m[0])
@@ -955,7 +949,7 @@ class RenpyVN
     # Every frame: the clock u_time reads, and each picture whose shader
     # reads it drawn again (a movie's is redrawn by tick_movies).
     def tick_shaders
-      @shader_clock = @shader_clock.to_i + 1
+      Renpy::Shader.tick
       return if @tinted.nil?
       @tinted.each do |r|
         sh = r[2][2]

@@ -2873,16 +2873,37 @@ extern "C" void rgss_shader_install_backend(const RgssShaderBackend* backend) {
   g_shader = backend ? *backend : RgssShaderBackend{};
 }
 
-// Bitmap#_shader_blt(src, vertex, fragment, uniforms): draw `src` into this
-// bitmap, same size, through a GLSL ES 1.00 program (include/rgss_shader.hxx).
-// `uniforms` is text, one "name v v ..." line each. False -- and nothing
-// drawn -- when the build has no GL or the program does not build.
+// A bitmap's pixels as premultiplied RGBA, top row first.
+std::vector<uint8_t> premultiplied(Bitmap& b) {
+  std::vector<uint8_t> out(static_cast<size_t>(b.width) * b.height * 4);
+  uint8_t* p = out.data();
+  for (int32_t y = 0; y < b.height; ++y) {
+    for (int32_t x = 0; x < b.width; ++x, p += 4) {
+      int r, g, bl, a;
+      bmp_read(b, x, y, r, g, bl, a);
+      p[0] = static_cast<uint8_t>((r * a + 127) / 255);
+      p[1] = static_cast<uint8_t>((g * a + 127) / 255);
+      p[2] = static_cast<uint8_t>((bl * a + 127) / 255);
+      p[3] = static_cast<uint8_t>(a);
+    }
+  }
+  return out;
+}
+
+// Bitmap#_shader_blt(src, vertex, fragment, uniforms, textures): draw `src`
+// into this bitmap, same size, through a GLSL program (include/
+// rgss_shader.hxx). `uniforms` is text, one "name v v ..." line each, with
+// "mesh", "gl_color_mask", "gl_texture_wrap[_sampler]" and
+// "gl_texture_scaling[_sampler]" among the names; `textures` is [sampler
+// name, bitmap, ...] besides src, which is tex0. False -- and nothing drawn --
+// when the build has no GL or the program does not build.
 mrb_value bmp_shader_blt(mrb_state* M, V self) {
   Bitmap& dst = bmp_raw(M, self);
-  V src_v;
+  V src_v, textures_v;
   const char *vs, *fs, *us;
   mrb_int vs_len, fs_len, us_len;
-  mrb_get_args(M, "osss", &src_v, &vs, &vs_len, &fs, &fs_len, &us, &us_len);
+  mrb_get_args(M, "osssA", &src_v, &vs, &vs_len, &fs, &fs_len, &us, &us_len,
+               &textures_v);
   Bitmap& src = DataType<Bitmap>::get(M, src_v);
   if (src.width != dst.width || src.height != dst.height) {
     RClass* mod = mrb_module_get_id(M, MRB_SYM(RGSS));
@@ -2892,7 +2913,28 @@ mrb_value bmp_shader_blt(mrb_state* M, V self) {
   }
   if (g_shader.run == nullptr)
     return mrb_false_value();
+
+  constexpr int kRepeat = 0x2901, kClamp = 0x812F, kMirror = 0x8370;
+  std::vector<std::string> samplers = {"tex0"};
+  std::vector<std::vector<uint8_t>> pixels;
+  pixels.push_back(premultiplied(src));
+  std::vector<RgssShaderTexture> textures = {
+      {nullptr, src.width, src.height, nullptr, kClamp, kClamp, 0}};
+  for (mrb_int i = 0; i + 1 < RARRAY_LEN(textures_v); i += 2) {
+    Bitmap& b = DataType<Bitmap>::get(M, mrb_ary_ref(M, textures_v, i + 1));
+    const V name = mrb_obj_as_string(M, mrb_ary_ref(M, textures_v, i));
+    samplers.emplace_back(RSTRING_PTR(name), RSTRING_LEN(name));
+    pixels.push_back(premultiplied(b));
+    textures.push_back(
+        {nullptr, b.width, b.height, nullptr, kClamp, kClamp, 0});
+  }
+
   const std::string vertex(vs, vs_len), fragment(fs, fs_len);
+  RgssShaderPass pass = {};
+  pass.vertex = vertex.c_str();
+  pass.fragment = fragment.c_str();
+  pass.mesh_x = pass.mesh_y = 2;
+  std::fill_n(pass.color_mask, 4, 1);
   std::vector<std::string> names;
   std::vector<std::vector<float>> values;
   std::istringstream lines(std::string(us, us_len));
@@ -2901,38 +2943,60 @@ mrb_value bmp_shader_blt(mrb_state* M, V self) {
     std::string name;
     if (!(words >> name))
       continue;
-    names.push_back(name);
-    values.emplace_back();
+    std::vector<float> v;
     for (float f; words >> f;)
-      values.back().push_back(f);
+      v.push_back(f);
+    // Calls set(texture) on the one the name ends in, or on all.
+    const auto each_texture = [&](const std::string& prop, auto set) {
+      for (size_t i = 0; i < textures.size(); ++i) {
+        if (name == prop || name == prop + "_" + samplers[i])
+          set(textures[i]);
+      }
+    };
+    if (name == "mesh" && v.size() == 2) {
+      pass.mesh_x = static_cast<int>(std::clamp(v[0], 2.0f, 256.0f));
+      pass.mesh_y = static_cast<int>(std::clamp(v[1], 2.0f, 256.0f));
+    } else if (name == "gl_color_mask" && v.size() == 4) {
+      for (int i = 0; i < 4; ++i)
+        pass.color_mask[i] = v[i] != 0;
+    } else if (name.rfind("gl_texture_wrap", 0) == 0 && v.size() == 2) {
+      const auto wrap = [&](float f) {
+        const int n = static_cast<int>(f);
+        return n == kRepeat || n == kMirror ? n : kClamp;
+      };
+      each_texture("gl_texture_wrap", [&](RgssShaderTexture& t) {
+        t.wrap_s = wrap(v[0]);
+        t.wrap_t = wrap(v[1]);
+      });
+    } else if (name.rfind("gl_texture_scaling", 0) == 0 && v.size() == 1) {
+      each_texture("gl_texture_scaling",
+                   [&](RgssShaderTexture& t) { t.nearest = v[0] == 0; });
+    } else {
+      names.push_back(name);
+      values.push_back(std::move(v));
+    }
+  }
+  for (size_t i = 0; i < textures.size(); ++i) {
+    textures[i].name = samplers[i].c_str();
+    textures[i].pixels = pixels[i].data();
   }
   std::vector<RgssShaderUniform> uniforms;
   for (size_t i = 0; i < names.size(); ++i)
     uniforms.push_back({names[i].c_str(), static_cast<int>(values[i].size()),
                         values[i].data()});
+  pass.textures = textures.data();
+  pass.texture_count = static_cast<int>(textures.size());
+  pass.uniforms = uniforms.data();
+  pass.uniform_count = static_cast<int>(uniforms.size());
   const int32_t w = src.width, h = src.height;
-  const size_t count = static_cast<size_t>(w) * h * 4;
-  std::vector<uint8_t> in(count), out(count);
-  for (int32_t y = 0; y < h; ++y) {
-    for (int32_t x = 0; x < w; ++x) {
-      int r, g, b, a;
-      bmp_read(src, x, y, r, g, b, a);
-      uint8_t* p = &in[(static_cast<size_t>(y) * w + x) * 4];
-      p[0] = static_cast<uint8_t>((r * a + 127) / 255);
-      p[1] = static_cast<uint8_t>((g * a + 127) / 255);
-      p[2] = static_cast<uint8_t>((b * a + 127) / 255);
-      p[3] = static_cast<uint8_t>(a);
-    }
-  }
-  if (!g_shader.run(vertex.c_str(), fragment.c_str(), in.data(), w, h,
-                    uniforms.data(), static_cast<int>(uniforms.size()),
-                    out.data()))
+  std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4);
+  if (!g_shader.run(&pass, out.data()))
     return mrb_false_value();
   dst.dirty = true;
   settle_for_access(dst);
   for (int32_t y = 0; y < h; ++y) {
     for (int32_t x = 0; x < w; ++x) {
-      const uint8_t* p = &out[(static_cast<size_t>(y) * w + x) * 4];
+      const uint8_t* p = &out[(static_cast<size_t>(h - 1 - y) * w + x) * 4];
       // Back to straight colour; a pixel left with no alpha keeps none.
       const int a = p[3];
       const auto straight = [a](int c) {
@@ -14203,7 +14267,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
 #if !defined(WIO_TERMINAL)
       MRB_MT_ENTRY(bmp_matrix_blt, MRB_SYM(_matrix_blt), MRB_ARGS_REQ(17))  //
       MRB_MT_ENTRY(bmp_blur_blt, MRB_SYM(_blur_blt), MRB_ARGS_REQ(2))       //
-      MRB_MT_ENTRY(bmp_shader_blt, MRB_SYM(_shader_blt), MRB_ARGS_REQ(4))   //
+      MRB_MT_ENTRY(bmp_shader_blt, MRB_SYM(_shader_blt), MRB_ARGS_REQ(5))   //
 #endif
       MRB_MT_ENTRY(bmp_stretch_blt, MRB_SYM(stretch_blt),
                    MRB_ARGS_REQ(3) | MRB_ARGS_OPT(1))                     //
