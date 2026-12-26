@@ -10,7 +10,7 @@ module Renpy
   module Stage
     IDENTITY = ColorMatrix::IDENTITY
     # Transform properties whose value is no single number.
-    VALUES = %w[orientation matrixanchor matrixtransform point_to perspective].freeze
+    VALUES = %w[orientation matrixanchor matrixtransform point_to perspective gl_depth gl_cull_face].freeze
     NUMBERS = %w[zpos xrotate yrotate zrotate].freeze
     MATRICES = %w[OffsetMatrix RotateMatrix ScaleMatrix].freeze
     CALLS = (MATRICES + ["Camera"]).freeze
@@ -67,7 +67,7 @@ module Renpy
     # What the script gave for one of VALUES as the player keeps it; :bad for
     # one it cannot take. A matrix is its factors [[constructor, arguments]].
     def self.value(name, v)
-      return nil if v.nil? || (v == false && name == "perspective")
+      return nil if v.nil? || (v == false && %w[perspective gl_depth].include?(name))
       case name
       when "orientation" then numbers?(v, 3) ? v : :bad
       when "matrixanchor" then numbers?(v, 2) ? v : :bad
@@ -75,6 +75,8 @@ module Renpy
       when "point_to"
         return :camera if v.is_a?(PyNative) && v.kind == :camera
         numbers?(v, 3) ? v : :bad
+      when "gl_depth" then v == true ? v : :bad
+      when "gl_cull_face" then %w[cw ccw].include?(v) ? v : :bad
       else
         ok = v == true || (v.is_a?(Numeric) && v > 0) || (numbers?(v, 3) && v[1] > 0)
         ok ? v : :bad
@@ -193,6 +195,104 @@ module Renpy
       out
     end
 
+    # A plane map's third row for a z that stays unprojected: [per u, per v,
+    # at 0, 0]. The nearer of two points has the greater one.
+    def self.heights(m, q)
+      [m[8] * q[0] + m[9] * q[3], m[8] * q[1] + m[9] * q[4], m[8] * q[2] + m[9] * q[5] + m[11]]
+    end
+
+    # Whether a picture shows the side culled away. Its corners run
+    # clockwise to the eye, which Ren'Py, reading y as if it went up, calls
+    # "ccw"; a map that turns it over changes that.
+    def self.culled?(face, map)
+      return false if face.nil?
+      d = map[0] * (map[4] * map[8] - map[5] * map[7]) - map[1] * (map[3] * map[8] - map[5] * map[6]) +
+          map[2] * (map[3] * map[7] - map[4] * map[6])
+      face == "ccw" ? d < 0 : d > 0
+    end
+
+    # What a depth buffer needs of a w x h picture: its outline on the
+    # screen (cut where it comes nearer than near), box and z.
+    def self.solid(map, heights, w, h, near)
+      pts = [[0, 0], [w, 0], [w, h], [0, h]].map { |u, v| point(map, u, v) }
+      pts = clip(pts) { |p| p[2] - near }.map { |x, y, k| [x / k, y / k] }
+      inv = inverse(map)
+      return nil if inv.nil? || pts.size < 3
+      xs = pts.map(&:first)
+      ys = pts.map { |p| p[1] }
+      { outline: pts, box: [xs.min, ys.min, xs.max, ys.max], inv: inv, z: heights }
+    end
+
+    # The part of a convex outline where the block's value, linear along
+    # each side, is not negative.
+    def self.clip(pts)
+      out = []
+      ds = pts.map { |p| yield p }
+      pts.each_with_index do |p, i|
+        q = pts[i - 1]
+        a = ds[i - 1]
+        b = ds[i]
+        out.push(q.each_with_index.map { |x, j| x + (p[j] - x) * a / (a - b) }) if (a < 0) != (b < 0)
+        out.push(p) if b >= 0
+      end
+      out
+    end
+
+    # Which of two solids is nearer where both are drawn: 1 for a, -1 for b,
+    # 0 when they do not meet on the screen or lie in one plane. One place
+    # tells for all of it unless they cut through each other.
+    def self.nearer(a, b)
+      p = a[:box]
+      q = b[:box]
+      return 0 if p[0] >= q[2] || q[0] >= p[2] || p[1] >= q[3] || q[1] >= p[3]
+      pts = a[:outline]
+      other = b[:outline]
+      turn = area(other) < 0 ? -1.0 : 1.0
+      other.each_with_index do |e, i|
+        s = other[i - 1]
+        pts = clip(pts) { |x, y| ((e[0] - s[0]) * (y - s[1]) - (e[1] - s[1]) * (x - s[0])) * turn }
+        return 0 if pts.size < 3
+      end
+      return 0 if area(pts).abs < 1.0
+      x = pts.map(&:first).sum / pts.size
+      y = pts.map { |c| c[1] }.sum / pts.size
+      d = height_at(a, x, y) - height_at(b, x, y)
+      d.abs < 0.01 ? 0 : (d > 0 ? 1 : -1)
+    end
+
+    def self.area(pts)
+      sum = 0.0
+      pts.each_with_index { |p, i| sum += pts[i - 1][0] * p[1] - p[0] * pts[i - 1][1] }
+      sum / 2.0
+    end
+
+    def self.height_at(s, x, y)
+      u, v, k = point(s[:inv], x, y)
+      (s[:z][0] * u + s[:z][1] * v) / k + s[:z][2]
+    end
+
+    # The indexes of solids in an order to draw them that leaves the nearer
+    # over the farther, and as given where that does not matter. Pictures
+    # that lie over each other in a ring keep their order.
+    def self.depth_order(solids)
+      left = (0...solids.size).to_a
+      under = left.map { [] }
+      left.each do |i|
+        (0...i).each do |j|
+          d = nearer(solids[i], solids[j])
+          under[i].push(j) if d > 0
+          under[j].push(i) if d < 0
+        end
+      end
+      out = []
+      until left.empty?
+        i = left.find { |k| under[k].none? { |j| left.include?(j) } } || left[0]
+        out.push(i)
+        left.delete(i)
+      end
+      out
+    end
+
     def self.point(h, u, v)
       w = h[6] * u + h[7] * v + h[8]
       [h[0] * u + h[1] * v + h[2], h[3] * u + h[4] * v + h[5], w]
@@ -228,6 +328,11 @@ module Renpy
     # Whether a step placed the image out of the plane (or is a camera).
     def staged?
       !@space.empty? || @flags["zzoom"] || Stage::NUMBERS.any? { |p| @state[p] != 0 }
+    end
+
+    # The value of one of Stage::VALUES, nil when unset.
+    def space(name)
+      @space[name]
     end
 
     # The camera's lens, nil unless `perspective` is on.
@@ -343,7 +448,8 @@ class RenpyVN
       stage = Renpy::Stage
       w = RGSS::Graphics.width.to_f
       h = RGSS::Graphics.height.to_f
-      sp = { alpha: 1.0, lens: nil, eye: nil }
+      sp = { alpha: 1.0, lens: nil, eye: nil, cull: nil }
+      sp[:solids] = [] if players.any? { |pl| pl.space("gl_depth") }
       cam = players.find { |pl| !pl.lens(@store).nil? }
       sp[:lens] = cam.lens(@store) unless cam.nil?
       sp[:eye] = cam.nil? ? [w / 2.0, h / 2.0, stage.lens(true, w, @store)[1]] : cam.eye(w, h, sp[:lens])
@@ -354,6 +460,7 @@ class RenpyVN
       off = [0.0, 0.0]
       players.each do |pl|
         sp[:alpha] *= pl.alpha
+        sp[:cull] ||= pl.space("gl_cull_face")
         lens = pl.lens(@store)
         if lens.nil?
           pd = pl.placed(cw, ch)
@@ -393,15 +500,27 @@ class RenpyVN
       out
     end
 
+    # The transform of a sprite of the master layer, nil for a `contains`
+    # child's and for one without.
+    def sprite_player(spr)
+      tag = @shown.keys.find { |t| @shown[t].equal?(spr) }
+      return @atl[tag] unless tag.nil?
+      e = @hiding.nil? ? nil : @hiding.values.find { |x| x[0].equal?(spr) }
+      e.nil? ? nil : e[1]
+    end
+
+    def sprite_cull(spr, sp)
+      pl = sprite_player(spr)
+      rec = pl.nil? ? (@atl_kids || []).find { |r| r[2].any? { |k, _| k.equal?(spr) } } : nil
+      own = pl.nil? ? nil : pl.space("gl_cull_face")
+      own = rec[2].find { |k, _| k.equal?(spr) }[1].space("gl_cull_face") || rec[1].space("gl_cull_face") unless rec.nil?
+      own || sp[:cull]
+    end
+
     # Where a sprite of the master layer stands in its space; the children
     # of a `contains` stand in their parent's screen-sized box.
     def sprite_stand(spr, sp)
-      tag = @shown.keys.find { |t| @shown[t].equal?(spr) }
-      pl = tag.nil? ? nil : @atl[tag]
-      if tag.nil? && !@hiding.nil?
-        e = @hiding.values.find { |x| x[0].equal?(spr) }
-        pl = e[1] unless e.nil?
-      end
+      pl = sprite_player(spr)
       unless pl.nil?
         return nil unless pl.staged?
         x, y, w, h = pl.box
@@ -432,14 +551,19 @@ class RenpyVN
       stand = live ? nil : sprite_stand(spr, sp)
       m = stand.nil? ? sp[:m] : Renpy::Stage.mul(sp[:m], stand)
       ox, oy = sprite_pivot(spr)
-      map = Renpy::Stage.plane(m, sprite_plane(spr, ox, oy, w))
+      flat = sprite_plane(spr, ox, oy, w)
+      map = Renpy::Stage.plane(m, flat)
       save_sprite(spr, ox, oy)
       fade_sprite(spr, sp[:alpha])
       ws = [[0, 0], [w, 0], [w, h], [0, h]].map { |u, v| Renpy::Stage.point(map, u, v)[2] }
       near, far = sp[:lens].nil? ? [0.001, 1000.0] : [sp[:lens][0] / sp[:lens][1].to_f, sp[:lens][2] / sp[:lens][1].to_f]
-      if ws.max < near || ws.min > far
+      if ws.max < near || ws.min > far || Renpy::Stage.culled?(live ? sp[:cull] : sprite_cull(spr, sp), map)
         spr.visible = false
         return
+      end
+      unless sp[:solids].nil?
+        solid = Renpy::Stage.solid(map, Renpy::Stage.heights(m, flat), w, h, near)
+        sp[:solids].push([spr, solid]) unless solid.nil?
       end
       up = ws.min < near || ws.max > far ? nil : Renpy::Stage.upright(map, w, h)
       return warp_sprite(spr, map, box, near, far, live) if up.nil?
@@ -450,6 +574,19 @@ class RenpyVN
       spr.zoom_y = up[1]
       spr.mirror = up[3] unless (spr.mirror ? true : false) == up[3]
       pin_sprite(spr, ox, oy, -up[2])
+    end
+
+    # gl_depth: the sprites drawn change places in the order they are drawn
+    # in, so that the nearer are over the farther. Whole pictures only: two
+    # that cut through each other do not.
+    def sort_depth(solids)
+      return if solids.nil? || solids.size < 2
+      shown = solids.each_with_index.sort_by { |q, i| [sprite_num(q[0].z, 0), i] }.map(&:first)
+      key = shown.map { |_, s| [s[:outline], s[:z]] }
+      @depth_order = [key, Renpy::Stage.depth_order(shown.map { |q| q[1] })] unless !@depth_order.nil? && @depth_order[0] == key
+      z = nil
+      zs = shown.map { |q| z = z.nil? ? sprite_num(q[0].z, 0) : [sprite_num(q[0].z, 0), z + 1].max }
+      @depth_order[1].each_with_index { |i, n| shown[i][0].z = zs[n] unless shown[i][0].z == zs[n] }
     end
 
     # The sprite's own placement as a plane map of its picture.

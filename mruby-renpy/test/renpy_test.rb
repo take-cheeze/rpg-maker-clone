@@ -2392,6 +2392,37 @@ assert "Renpy::ATL places in 3D and interpolates it" do
   assert_equal [-30.0, 0.0, -50.0], [m[3], m[7], m[11]]
 end
 
+assert "Renpy::Stage orders pictures by depth and culls the side turned away" do
+  st = Renpy::Stage
+  view = st.projection(1280, 720, [100, 834, 100_000])
+  solid = lambda do |m, x, y, w, h|
+    q = [1.0, 0.0, x.to_f, 0.0, 1.0, y.to_f]
+    all = st.mul(view, m)
+    st.solid(st.plane(all, q), st.heights(all, q), w, h, 0.12)
+  end
+  back = solid.call(st.offset(0, 0, -300), 300, 100, 600, 500)
+  front = solid.call(st.offset(0, 0, 100), 400, 100, 300, 500)
+  flat = solid.call(st::IDENTITY, 500, 100, 300, 500)
+  aside = solid.call(st.offset(0, 0, 200), 1000, 100, 50, 50)
+  assert_equal [1, -1, 0], [st.nearer(front, back), st.nearer(back, front), st.nearer(front, aside)]
+  assert_equal [1, 2, 0], st.depth_order([front, back, flat])
+  assert_equal [0, 1], st.depth_order([flat, flat])
+  # A floor whose middle is nearer than what stands on its far end, with an
+  # edge behind the camera.
+  floor = solid.call(st.mul(st.offset(0, 600, 0), st.rotate(90, 0, 0)), 0, -900, 1280, 1800)
+  far = solid.call(st.offset(0, 0, -500), 500, 100, 200, 499)
+  assert_true (floor[:box][3] - 2360).abs < 5
+  assert_equal [1, 0], st.depth_order([far, floor])
+  at = lambda { |m| st.plane(st.mul(view, m), [1.0, 0.0, -50.0, 0.0, 1.0, -50.0]) }
+  turned = at.call(st.mul(st.offset(640, 360, 0), st.rotate(0, 150, 0)))
+  shown = at.call(st.mul(st.offset(640, 360, 0), st.rotate(0, 30, 0)))
+  assert_equal [false, true, false], ["ccw", "cw", nil].map { |f| st.culled?(f, shown) }
+  assert_equal [true, false, false], ["ccw", "cw", nil].map { |f| st.culled?(f, turned) }
+  assert_equal [true, nil, "cw", :bad, :bad], [["gl_depth", true], ["gl_depth", false], ["gl_cull_face", "cw"], ["gl_cull_face", "left"], ["gl_depth", 2]].map { |n, v| st.value(n, v) }
+  pl = Renpy::ATL.new([Renpy::ATL.parse_line("gl_depth True gl_cull_face \"ccw\"")], "c", 1280, 720, 1280, 720).advance(0.0)
+  assert_equal [true, "ccw"], [pl.space("gl_depth"), pl.space("gl_cull_face")]
+end
+
 assert "Renpy::Script reads show layer and camera statements" do
   sc = Renpy::Script.parse("label s:\n    show layer master at t\n    camera:\n        xoffset 5\n" \
                            "    camera at t\n    show layer master\n", "c.rpy")

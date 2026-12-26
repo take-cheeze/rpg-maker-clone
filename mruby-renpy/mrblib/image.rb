@@ -1584,6 +1584,7 @@ class RenpyVN
           sprites.each { |spr| put_on_layer(spr, m) } unless m == LAYER_IDENTITY
         else
           sprites.each { |spr| stage_sprite(spr, sp, layer == "screens") }
+          sort_depth(sp[:solids])
           staged.concat(sprites)
         end
       end
@@ -1612,7 +1613,7 @@ class RenpyVN
     def save_sprite(spr, px, py)
       b = spr.bitmap
       box = b.nil? ? nil : spr.src_rect
-      @layer_saved.push([spr, { x: spr.x, y: spr.y, zoom_x: sprite_num(spr.zoom_x, 1.0), zoom_y: sprite_num(spr.zoom_y, 1.0),
+      @layer_saved.push([spr, { x: spr.x, y: spr.y, z: spr.z, zoom_x: sprite_num(spr.zoom_x, 1.0), zoom_y: sprite_num(spr.zoom_y, 1.0),
                                 ox: sprite_num(spr.ox, 0), oy: sprite_num(spr.oy, 0), px: px, py: py,
                                 angle: sprite_num(spr.angle, 0), opacity: sprite_num(spr.opacity, 255),
                                 mirror: spr.mirror ? true : false, visible: spr.visible ? true : false,
@@ -1661,6 +1662,7 @@ class RenpyVN
         spr.mirror = was[:mirror] unless (spr.mirror ? true : false) == was[:mirror]
         spr.x = was[:x]
         spr.y = was[:y]
+        spr.z = was[:z] unless spr.z == was[:z]
         unless spr.zoom_x == was[:zoom_x] && spr.zoom_y == was[:zoom_y] && spr.angle == was[:angle] && spr.ox == was[:ox] && spr.oy == was[:oy]
           spr.zoom_x = was[:zoom_x]
           spr.zoom_y = was[:zoom_y]

@@ -1141,11 +1141,13 @@
   a grid for vertex shaders, and `Model` and a Python `Render`'s
   `add_shader`, `add_uniform` and `add_property` work too. The result is cut
   to the picture's own box. Of the `gl_` properties only
-  `gl_texture_wrap`, `gl_texture_scaling` and `gl_color_mask` are applied;
+  `gl_texture_wrap`, `gl_texture_scaling` and `gl_color_mask` are applied there;
   3D meshes are not. The 3D stage works in ATL: `perspective` on a `camera`,
   `zpos`, `zzoom`, `xrotate`/`yrotate`/`zrotate`, `orientation`, `point_to`,
   `matrixanchor` and `matrixtransform` (`OffsetMatrix`, `RotateMatrix`,
-  `ScaleMatrix`). Images keep their show order (no `gl_depth`), and these
+  `ScaleMatrix`). `gl_depth True` on the camera draws the
+  nearer image over the farther (whole images: two that cut through each other
+  do not), `gl_cull_face` hides the side turned away. These
   properties do nothing on a `Transform(...)` object or inside a screen.
   ATL also takes `xysize`, `maxsize`, `fit`, `corner1`/`corner2`,
   `xtile`/`ytile`, `xpan`/`ypan`, `fps` and `additive` (all or nothing: from
