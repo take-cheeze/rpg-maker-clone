@@ -419,6 +419,7 @@ class RenpyVN
       end
       tick_movies unless @movies.nil? || @movies.empty?
       tick_shaders
+      tick_nests
       tick_cutscene unless @cutscene.nil?
       tick_hiding unless @hiding.nil? || @hiding.empty?
       tick_widgets unless @widgets.nil? || @widgets.empty?
@@ -427,6 +428,7 @@ class RenpyVN
       sync_ctc
       tick_audio
       tick_screens unless @screens_shown.empty?
+      tick_screen_transforms
       probe_drive if @probe
       if @trans
         update_transition
@@ -1734,7 +1736,7 @@ class RenpyVN
         refresh_choices
       elsif RGSS::Input.trigger?(RGSS::Input::C) || pointer_choice
         target = @choice_rows[@choice_index][1]
-        @choices_win.dispose
+        @choice_view.nil? ? @choices_win.dispose : retire_view(@choice_view)
         @choices_win = nil
         hide_caption
         if @py_task.nil?
@@ -2531,7 +2533,7 @@ class RenpyVN
         # A built-in position named beside an ATL transform, or over a show
         # block, is where that ATL starts.
         at = Renpy.show_at(desc.to_s)
-        base = at.select { |n| Renpy::TRANSFORMS.key?(n) }.last
+        base = at.take_while { |n| Renpy::TRANSFORMS.key?(n) }.last
         @shown_at[tag] = pick_transform(desc.to_s, prev, atl_key)
         base ||= prev if Renpy::TRANSFORMS.key?(prev)
         base ||= @shown_from[tag] if at.empty?
@@ -2577,8 +2579,8 @@ class RenpyVN
       return prev || "default" if names.empty? && !block
       known, unknown = names.partition { |n| transform_known?(n) }
       unknown.each { |n| $stderr.puts "[RENPY] at: unknown transform #{n.inspect}; not applied" }
-      # The caller starts the others from a built-in one's place.
-      moving = known.reject { |n| Renpy::TRANSFORMS.key?(n) }
+      # The caller starts the first ATL one from a built-in one's place.
+      moving = known.drop_while { |n| Renpy::TRANSFORMS.key?(n) }
       moving.push(atl_key) if block
       moving.empty? ? known.last || "default" : moving.join(", ")
     end
@@ -2593,9 +2595,18 @@ class RenpyVN
       @atl.delete(tag)
       drop_kids(spr)
       unless Renpy::TRANSFORMS.key?(t)
-        instrs = transform_instrs(t)
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
         from = Renpy::TRANSFORMS.key?(prev) ? prev : "default"
+        names = @project.transforms.key?(t) ? [t] : Renpy.transform_names(t)
+        if names.size > 1
+          player = nest_player(tag, names, w, h, b, from, event)
+          player.base_rotate(@turned[tag][0], @turned[tag][1]) unless (@turned || {})[tag].nil?
+          @atl[tag] = player
+          apply_atl(spr, player.advance(0.0))
+          $stderr.puts "[RENPY-AT] #{tag} #{t} #{spr.x},#{spr.y}"
+          return
+        end
+        instrs = transform_instrs(t)
         player = Renpy::ATL.new(instrs, label, w, h, b.width, b.height, from, event)
         player.base_rotate(@turned[tag][0], @turned[tag][1]) unless (@turned || {})[tag].nil?
         @atl[tag] = player
@@ -2614,6 +2625,7 @@ class RenpyVN
     end
 
     def apply_atl(spr, player)
+      return apply_nest(spr, player) if player.is_a?(Renpy::Nest)
       x, y, opacity, _, turned = player.sprite
       # The backend scales a sprite about its centre (RGSS._ignore_sprite_origin),
       # and player.sprite gives an unturned image's zoomed box.
@@ -2628,8 +2640,7 @@ class RenpyVN
       spr.zoom_x = player.zoom_x
       spr.zoom_y = player.zoom_y
       spr.mirror = player.mirror?
-      blend = player.additive? || added?(spr) ? 1 : 0
-      spr.blend_type = blend unless (spr.blend_type || 0) == blend
+      blend_sprite(spr, player)
       apply_atl_extra(spr, player)
     end
 

@@ -168,6 +168,69 @@ inline C32 blend32(Blend mode, C32 d, C32 s) {
   return mix32_32(res, d);
 }
 
+// The blends of Ren'Py's compositor, which weigh the picture's colour by its
+// alpha first. One channel, `d` below `s`: kShare hides `d` by the part of the
+// alpha that is not added.
+inline uint8_t weighed_channel(Blend mode,
+                               uint8_t share,
+                               uint32_t d,
+                               uint32_t s,
+                               uint32_t a) {
+  if (mode == Blend::kMin)
+    return static_cast<uint8_t>(std::min(d, udiv255(s * a + 127) + 0U));
+  if (mode == Blend::kMax)
+    return static_cast<uint8_t>(std::max(d, udiv255(s * a + 127) + 0U));
+  const uint32_t keep = 255 * 255 - a * (255 - share);
+  return static_cast<uint8_t>(
+      std::min<uint32_t>((d * keep + s * a * 255 + 32512) / 65025, 255));
+}
+
+inline bool weighed(Blend mode) {
+  return mode >= Blend::kShare;
+}
+
+inline uint16_t weighed16(Blend mode,
+                          uint8_t share,
+                          uint16_t d,
+                          const uint8_t* s,
+                          uint32_t a) {
+  if (a == 0)
+    return d;
+  const uint32_t dr = (d >> 11) & 0x1F, dg = (d >> 5) & 0x3F, db = d & 0x1F;
+  return static_cast<uint16_t>(
+      ((weighed_channel(mode, share, (dr << 3) | (dr >> 2), s[2], a) >> 3)
+       << 11) |
+      ((weighed_channel(mode, share, (dg << 2) | (dg >> 4), s[1], a) >> 2)
+       << 5) |
+      (weighed_channel(mode, share, (db << 3) | (db >> 2), s[0], a) >> 3));
+}
+
+inline C32 weighed32(Blend mode, uint8_t share, C32 d, C32 s) {
+  if (s.a == 0)
+    return d;
+  if (d.a == 255) {
+    d.r = weighed_channel(mode, share, d.r, s.r, s.a);
+    d.g = weighed_channel(mode, share, d.g, s.g, s.a);
+    d.b = weighed_channel(mode, share, d.b, s.b, s.a);
+    return d;
+  }
+  // Nothing to be darker than, or lighter: the picture itself. What is added
+  // to a clear pixel shows only by the share that covers.
+  if (mode != Blend::kShare)
+    return d.a == 0 ? (mode == Blend::kMin ? d : s) : mix32_32(s, d);
+  const uint32_t cover = udiv255(s.a * (255U - share) + 127);
+  const uint32_t under = udiv255(d.a * (255U - cover) + 127);
+  const uint32_t a = cover + under;
+  if (a == 0)
+    return d;
+  const auto channel = [&](uint32_t dc, uint32_t sc) {
+    return static_cast<uint8_t>(
+        std::min<uint32_t>((dc * under + sc * s.a + a / 2) / a, 255));
+  };
+  return C32{channel(d.b, s.b), channel(d.g, s.g), channel(d.r, s.r),
+             static_cast<uint8_t>(a)};
+}
+
 // BLEND_WORDS: mix24_16 on a whole source pixel loaded as one word (B, G, R
 // in bits 0-23). Red and blue share one multiply: each channel's
 // s * mix + d * inv is below 2^13, so the halves never carry into each
@@ -235,7 +298,8 @@ inline void row_to_565(uint16_t* d,
                        int32_t n,
                        PixelFormat f,
                        uint8_t opa,
-                       Blend mode) {
+                       Blend mode,
+                       uint8_t share = 0) {
   if (mode == Blend::kNormal) {
     if (f == kPixelARGB8888) {
       if (opa >= kOpaMax) {
@@ -262,6 +326,15 @@ inline void row_to_565(uint16_t* d,
     }
     return;
   }
+  if (weighed(mode)) {
+    const int32_t bpp = f == kPixelARGB8888 ? 4 : 3;
+    for (int32_t i = 0; i < n; ++i, s += bpp)
+      d[i] = weighed16(mode, share, d[i], s,
+                       bpp == 3         ? opa
+                       : opa >= kOpaMax ? s[3]
+                                        : mix2(opa, s[3]));
+    return;
+  }
   if (f == kPixelARGB8888) {
     for (int32_t i = 0; i < n; ++i, s += 4)
       d[i] = mix16(blend16(mode, d[i], s), d[i],
@@ -277,7 +350,18 @@ inline void row_to_8888(C32* d,
                         int32_t n,
                         PixelFormat f,
                         uint8_t opa,
-                        Blend mode) {
+                        Blend mode,
+                        uint8_t share = 0) {
+  if (weighed(mode)) {
+    const int32_t bpp = f == kPixelARGB8888 ? 4 : 3;
+    for (int32_t i = 0; i < n; ++i, s += bpp) {
+      const uint8_t a = bpp == 3         ? opa
+                        : opa >= kOpaMax ? s[3]
+                                         : mix2(opa, s[3]);
+      d[i] = weighed32(mode, share, d[i], C32{s[0], s[1], s[2], a});
+    }
+    return;
+  }
   if (f == kPixelARGB8888) {
     for (int32_t i = 0; i < n; ++i, s += 4) {
       C32 c{s[0], s[1], s[2], s[3]};
@@ -556,6 +640,45 @@ inline void sample_row(const uint8_t* src,
       c.a = static_cast<uint8_t>((c.a * (0x7F - ys_fract)) >> 7);
     }
     out[x] = c;
+  }
+}
+
+// As transform below, but each pixel is the source one its centre falls in,
+// found exactly: a picture zoomed by n has squares of n x n.
+inline void transform_nearest(const uint8_t* src,
+                              int32_t src_w,
+                              int32_t src_h,
+                              int32_t src_stride,
+                              PixelFormat f,
+                              const Xform& t,
+                              int32_t x1,
+                              int32_t y1,
+                              int32_t x2,
+                              int32_t y2,
+                              C32* out) {
+  const int32_t bpp = f == kPixelARGB8888 ? 4 : 3;
+  int32_t sinma, cosma;
+  sin_cos(-t.rotation, sinma, cosma);
+  const auto floor_div = [](int32_t a, int32_t b) {
+    return a >= 0 ? a / b : -((-a + b - 1) / b);
+  };
+  // The centre is counted in half pixels, the sines in 1/1024 and the scale
+  // in 1/256.
+  const int32_t div_x = 8 * t.scale_x, div_y = 8 * t.scale_y;
+  for (int32_t y = y1; y <= y2; ++y) {
+    const int32_t dy = 2 * (y - t.pivot_y) + 1;
+    const int32_t dx = 2 * (x1 - t.pivot_x) + 1;
+    int32_t u = cosma * dx - sinma * dy, v = sinma * dx + cosma * dy;
+    for (int32_t x = x1; x <= x2; ++x, u += 2 * cosma, v += 2 * sinma) {
+      const int32_t sx = t.pivot_x + floor_div(u, div_x);
+      const int32_t sy = t.pivot_y + floor_div(v, div_y);
+      if (sx < 0 || sx >= src_w || sy < 0 || sy >= src_h) {
+        *out++ = C32{0, 0, 0, 0};
+        continue;
+      }
+      const uint8_t* s = src + sy * src_stride + sx * bpp;
+      *out++ = C32{s[0], s[1], s[2], bpp == 4 ? s[3] : uint8_t{0xff}};
+    }
   }
 }
 

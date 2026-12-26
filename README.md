@@ -1050,8 +1050,8 @@
   draw their value (`AnimatedValue` moves to it over its delay; a `VariableValue`/`FieldValue`/`Preference` bar moves with left/right
   and the mouse, also in a `show screen` HUD over running dialogue), `button:`
   blocks, `imagemap` (`hotspot`s pick like buttons, `hotbar`s like bars, cut
-  from the state images or `auto`), `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
-  drawn at its end) work, and screen text wraps to its container. `input` and
+  from the state images or `auto`), `on "show"`/`"hide"` and `at` (ATL plays) work,
+  and screen text wraps to its container. `input` and
   `renpy.input()` take typed text (Backspace, Enter, a blinking caret moved by
   Left/Right/Home/End, Ctrl+Left/Right for word jumps, Delete, Shift+Enter for `multiline`,
   `length`/`allow`/`exclude`/`mask`/`pixel_width`,
@@ -1141,17 +1141,31 @@
   a grid for vertex shaders, and `Model` and a Python `Render`'s
   `add_shader`, `add_uniform` and `add_property` work too. The result is cut
   to the picture's own box. Of the `gl_` properties only
-  `gl_texture_wrap`, `gl_texture_scaling` and `gl_color_mask` are applied;
-  3D meshes are not. The 3D stage works in ATL: `perspective` on a `camera`,
+  `gl_texture_wrap`, `gl_texture_scaling` and `gl_color_mask` are applied there.
+  A `Render`'s `mesh` takes the rectangles `renpy.gl2.gl2mesh2.Mesh2` makes. The 3D stage works in ATL: `perspective` on a `camera`,
   `zpos`, `zzoom`, `xrotate`/`yrotate`/`zrotate`, `orientation`, `point_to`,
   `matrixanchor` and `matrixtransform` (`OffsetMatrix`, `RotateMatrix`,
-  `ScaleMatrix`). Images keep their show order (no `gl_depth`), and these
-  properties do nothing inside a screen. A `Transform(...)` object used as an
-  image takes them too, drawn on its own: it does not see the layer's camera,
-  what leaves its box is cut, and `additive` counts only on the outermost one.
+  `ScaleMatrix`, eased by `SplineMatrix`). `gl_depth True` on the camera draws the
+  nearer image over the farther (whole images: two that cut through each other
+  do not), `gl_cull_face` hides the side turned away.
+  `GLTFModel` shows a glTF 2.0 model (`.glb`, or `.gltf` with its files) on that
+  stage: node transforms, textures and base colours, drawn in software with a
+  depth buffer. `renpy.texture` shows the bare texture; the game's own model
+  shaders do not run, and a plain light stands in. Animations, skins, morph targets,
+  sparse accessors and Draco or meshopt compression are not supported, and
+  models do not work inside screens. A
+  `Transform(...)` object used as an image takes the 3D
+  properties too, drawn on its own: it does not see the layer's camera, what
+  leaves its box is cut, and `additive` and `blend` count only on the outermost one.
   ATL also takes `xysize`, `maxsize`, `fit`, `corner1`/`corner2`,
-  `xtile`/`ytile`, `xpan`/`ypan`, `fps` and `additive` (all or nothing: from
-  0.5 on an image is added). `nearest` is read but not applied.
+  `xtile`/`ytile`, `xpan`/`ypan`, `fps`, `additive`, `blend` ("normal", "add",
+  "multiply", "min", "max") and `nearest`, which a tilted image ignores.
+  Splines (`knot`) work; `clockwise` and `circles` do not. Several transforms
+  in one `at` clause wrap each other.
+  In a screen, `at` takes any of this on a displayable or the whole screen,
+  also as an `at transform:` block, with `on show`/`hide`/`hover`/`idle`; the
+  mouse hits a button where it is drawn. The 3D stage, `contains` and
+  displayable steps are not drawn there.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.

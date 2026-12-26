@@ -1,0 +1,1 @@
+- Ren'Py: `SplineMatrix` eases `matrixcolor` and `matrixtransform` along a curve.

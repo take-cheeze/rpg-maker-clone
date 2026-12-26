@@ -1410,8 +1410,8 @@ module Renpy
   # rotate turns the sprite showing it (image.rb); crop cuts the drawn child.
   IMAGE_PROPS = %w[zoom xzoom yzoom alpha xalign yalign rotate].freeze
   # Transform properties that need a displayable object to draw them.
-  DRAWN_PROPS = %w[xysize size xsize ysize maxsize fit corner1 corner2 crop_relative xtile ytile xpan ypan additive fps
-                   zpos zzoom xrotate yrotate zrotate orientation matrixanchor matrixtransform point_to perspective].freeze
+  DRAWN_PROPS = %w[xysize size xsize ysize maxsize fit corner1 corner2 crop_relative xtile ytile xpan ypan additive blend fps
+                   zpos zzoom xrotate yrotate zrotate orientation matrixanchor matrixtransform point_to perspective gl_cull_face].freeze
 
   # A string is a colour ("#..."), a file (has a dot) or another image's
   # name, as renpy.easy.displayable reads it. Project#merge stores literals
