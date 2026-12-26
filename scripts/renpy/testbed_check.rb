@@ -3251,7 +3251,7 @@ Dir.mktmpdir do |tmp|
   at_errors.push "several #{state.inspect}" unless state == [0.5, 2.0, 4.0, 30.0, false]
   c = atl["c"].placed(100, 100)
   at_errors.push "function #{c.inspect} #{atl['c'].alpha}" unless c["yoffset"] > 20 && c["xoffset"].round(3) == 30.0 && atl["c"].alpha == 0.25
-  at_errors.push "a Transform with a child" if atl.key?("d")
+  at_errors.push "a Transform with a child" unless atl.key?("d") && atl["d"].zoom_x == 2.0
   at_errors.push "missing not logged" unless log.include?('[RENPY] at: unknown transform "missing"; not applied')
   if at_errors.empty?
     puts "== transforms of an at clause"

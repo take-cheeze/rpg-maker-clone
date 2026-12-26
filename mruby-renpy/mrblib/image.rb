@@ -1315,14 +1315,14 @@ class RenpyVN
       !transform_object(t).nil?
     end
 
-    # The properties of the Transform the expression t makes or names; nil
-    # when it is none, or one with a child of its own.
+    # The properties of the Transform the expression t makes or names, nil
+    # when it is none. As in Ren'Py, the image shown replaces its child.
     def transform_object(t)
       src = t.start_with?("Position(") ? "Transform#{t[8..]}" : t
       name = Renpy.transform_call(src)[0]
       return nil unless name == "Transform" || @store.key?(name)
       v = Renpy::Expr.value(src, @store)
-      return nil unless v.is_a?(Renpy::PyNative) && v.kind == :disp && v.data[:type] == "Transform" && v.data[:child].nil?
+      return nil unless v.is_a?(Renpy::PyNative) && v.kind == :disp && v.data[:type] == "Transform"
       v.data[:props]
     rescue Renpy::ExprError => e
       $stderr.puts "[RENPY] at #{t}: #{e.message}"

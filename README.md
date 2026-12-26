@@ -1146,7 +1146,9 @@
   `zpos`, `zzoom`, `xrotate`/`yrotate`/`zrotate`, `orientation`, `point_to`,
   `matrixanchor` and `matrixtransform` (`OffsetMatrix`, `RotateMatrix`,
   `ScaleMatrix`). Images keep their show order (no `gl_depth`), and these
-  properties do nothing on a `Transform(...)` object or inside a screen.
+  properties do nothing inside a screen. A `Transform(...)` object used as an
+  image takes them too, drawn on its own: it does not see the layer's camera,
+  what leaves its box is cut, and `additive` counts only on the outermost one.
   ATL also takes `xysize`, `maxsize`, `fit`, `corner1`/`corner2`,
   `xtile`/`ytile`, `xpan`/`ypan`, `fps` and `additive` (all or nothing: from
   0.5 on an image is added). `nearest` is read but not applied.

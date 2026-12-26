@@ -210,6 +210,27 @@ module Renpy
        c, h[1] * h[6] - h[0] * h[7], h[0] * h[4] - h[1] * h[3]].map { |x| x / d }
     end
 
+    # The part [left, top, right, bottom] of a sw x sh picture that a w x h
+    # one drawn through the map covers; all of it when some of the drawn one
+    # is nearer than near.
+    def self.reach(map, w, h, near, sw, sh)
+      pts = [[0, 0], [w, 0], [w, h], [0, h]].map { |u, v| point(map, u, v) }
+      return [0, 0, sw, sh] unless pts.all? { |p| p[2] >= near }
+      xs = pts.map { |p| p[0] / p[2] }
+      ys = pts.map { |p| p[1] / p[2] }
+      [[xs.min.floor - 1, 0].max, [ys.min.floor - 1, 0].max, [xs.max.ceil + 1, sw].min, [ys.max.ceil + 1, sh].min]
+    end
+
+    # An inverse map read from (x, y) on, as Bitmap#_warp_blt takes it.
+    def self.from(inv, x, y)
+      [0, 3, 6].flat_map { |i| [inv[i], inv[i + 1], inv[i] * x + inv[i + 1] * y + inv[i + 2]] }
+    end
+
+    # The nearest and farthest distance drawn, over the unscaled plane's.
+    def self.range(lens)
+      lens.nil? ? [0.001, 1000.0] : [lens[0] / lens[1].to_f, lens[2] / lens[1].to_f]
+    end
+
     # [zoom x, zoom y, degrees clockwise, mirrored] when the map only scales,
     # turns and moves a w x h picture, which a sprite does itself; else nil.
     def self.upright(h, w, hh)
@@ -436,7 +457,7 @@ class RenpyVN
       save_sprite(spr, ox, oy)
       fade_sprite(spr, sp[:alpha])
       ws = [[0, 0], [w, 0], [w, h], [0, h]].map { |u, v| Renpy::Stage.point(map, u, v)[2] }
-      near, far = sp[:lens].nil? ? [0.001, 1000.0] : [sp[:lens][0] / sp[:lens][1].to_f, sp[:lens][2] / sp[:lens][1].to_f]
+      near, far = Renpy::Stage.range(sp[:lens])
       if ws.max < near || ws.min > far
         spr.visible = false
         return
@@ -472,18 +493,7 @@ class RenpyVN
     # part of the screen it covers. Kept while nothing about it changes; a
     # record is [sprite, key, bitmap, picture].
     def warp_sprite(spr, map, box, near, far, live)
-      sw = RGSS::Graphics.width
-      sh = RGSS::Graphics.height
-      l, t, r, b = [0, 0, sw, sh]
-      pts = [[0, 0], [box.width, 0], [box.width, box.height], [0, box.height]].map { |u, v| Renpy::Stage.point(map, u, v) }
-      if pts.all? { |p| p[2] >= near }
-        xs = pts.map { |p| p[0] / p[2] }
-        ys = pts.map { |p| p[1] / p[2] }
-        l = [xs.min.floor - 1, 0].max
-        t = [ys.min.floor - 1, 0].max
-        r = [xs.max.ceil + 1, sw].min
-        b = [ys.max.ceil + 1, sh].min
-      end
+      l, t, r, b = Renpy::Stage.reach(map, box.width, box.height, near, RGSS::Graphics.width, RGSS::Graphics.height)
       inv = r <= l || b <= t ? nil : Renpy::Stage.inverse(map)
       if inv.nil?
         spr.visible = false
@@ -506,9 +516,7 @@ class RenpyVN
           out = RGSS::Bitmap.new(r - l, b - t)
         end
         out._warp_blt(src, box.x, box.y, box.width, box.height,
-                      inv[0], inv[1], inv[0] * l + inv[1] * t + inv[2],
-                      inv[3], inv[4], inv[3] * l + inv[4] * t + inv[5],
-                      inv[6], inv[7], inv[6] * l + inv[7] * t + inv[8], near, far)
+                      *Renpy::Stage.from(inv, l, t), near, far)
         rec[1] = key
         rec[2] = out
         rec[3] = src

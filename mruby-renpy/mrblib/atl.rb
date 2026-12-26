@@ -1090,6 +1090,8 @@ module Renpy
       when false then "False"
       when Array then "(#{v.map { |x| literal(x) }.join(', ')})"
       when String then v.inspect
+      # A tiny Float would print with an exponent, which number does not read.
+      when Float then v.abs < 0.0001 ? "0.0" : v.to_s
       else v.to_s
       end
     end
@@ -1297,13 +1299,16 @@ module Renpy
       total = @late + dt
       fps = @state["fps"]
       left = total
-      unless fps.nil? || fps <= 0
-        step = 1.0 / fps
-        left = ((@elapsed + total) / step + 0.5).floor * step - @elapsed
-      end
+      left = ATL.frame_time(@elapsed + total, fps) - @elapsed unless fps.nil? || fps <= 0
       left = 0.0 if left < 0
       @late = total - left
       left
+    end
+
+    # t at the nearest of fps frames a second.
+    def self.frame_time(t, fps)
+      step = 1.0 / fps
+      (t / step + 0.5).floor * step
     end
 
     # Runs th through instrs for left seconds: the time left over when the

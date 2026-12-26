@@ -2628,7 +2628,7 @@ class RenpyVN
       spr.zoom_x = player.zoom_x
       spr.zoom_y = player.zoom_y
       spr.mirror = player.mirror?
-      blend = player.additive? ? 1 : 0
+      blend = player.additive? || added?(spr) ? 1 : 0
       spr.blend_type = blend unless (spr.blend_type || 0) == blend
       apply_atl_extra(spr, player)
     end
