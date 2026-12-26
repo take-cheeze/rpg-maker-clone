@@ -1269,7 +1269,7 @@ module RGSS
 
     # src/lib.cxx's bmp_mesh_blt, but for the halves a texture drawn smaller
     # is read from there.
-    def _mesh_blt(meshes, near, far)
+    def _mesh_blt(meshes, near, far, keep = false)
       depth = {}
       out = {}
       whole = true
@@ -1321,7 +1321,44 @@ module RGSS
         all = p[3] + under
         bmp_put(x, y, *[r, g, b].each_with_index.map { |v, k| ((p[k] * 255 + v * under) / all).round }, all.round)
       end
+      @mesh_depth = keep ? depth : nil
       whole
+    end
+
+    attr_reader :mesh_depth
+
+    # src/lib.cxx's bmp_depth_cut.
+    def _depth_cut(left, top, solids)
+      at = solids.each_with_index.map do |s, n|
+        if s.size == 3
+          raise ArgumentError, "_depth_cut: no depths kept" if s[0].mesh_depth.nil?
+          next ->(x, y) { [s[0].mesh_depth[[x - s[1], y - s[2]]]] * 2 }
+        end
+        b, bx, by, w, h, m, z, near, far = s
+        seen = (by...by + h).to_a.product((bx...bx + w).to_a).select { |y, x| b.bmp_read(x, y)[3] > 0 }
+        ys, xs = seen.transpose.map(&:minmax)
+        next ->(_x, _y) { [nil, nil] } if xs.nil? && n > 0
+        lambda do |x, y|
+          q = (0..2).map { |i| m[i * 3] * (x + 0.5) + m[i * 3 + 1] * (y + 0.5) + m[i * 3 + 2] }
+          d = q.zip(z).sum { |a, c| a * c }
+          u, v = q.first(2).map { |c| c / q[2] }
+          inside = n.zero? || (q[2].between?(1.0 / far, 1.0 / near) && u >= [xs[0] - 8 - bx, 0].max && v >= [ys[0] - 8 - by, 0].max &&
+                               u < [xs[1] + 9 - bx, w].min && v < [ys[1] + 9 - by, h].min)
+          [d, inside ? d : nil]
+        end
+      end
+      @height.times do |y|
+        @width.times do |x|
+          own = at[0].call(left + x, top + y)[0]
+          next if own.nil?
+          hidden = at.drop(1).any? do |f|
+            d = f.call(left + x, top + y)[1]
+            !d.nil? && d > own + 0.01
+          end
+          bmp_put(x, y, 0, 0, 0, 0) if hidden
+        end
+      end
+      self
     end
 
     def mesh_face(face, tex, color, lit, repeat, front, far, depth, out)

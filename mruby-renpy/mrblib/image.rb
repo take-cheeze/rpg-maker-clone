@@ -1717,8 +1717,8 @@ class RenpyVN
           m = layer_map(layer)
           sprites.each { |spr| put_on_layer(spr, m) } unless m == LAYER_IDENTITY
         else
-          sprites.each { |spr| stage_sprite(spr, sp, layer == "screens") }
-          sort_depth(sp[:solids])
+          drawn = sp[:solids].nil? ? sprites : sprites.each_with_index.sort_by { |spr, i| [sprite_num(spr.z, 0), i] }.map(&:first)
+          drawn.each { |spr| stage_sprite(spr, sp, layer == "screens") }
           staged.concat(sprites)
         end
       end

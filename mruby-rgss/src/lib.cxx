@@ -542,6 +542,9 @@ struct Bitmap {
   std::vector<uint64_t> band_sig;
   int32_t chg_y0 = 0, chg_y1 = 0;
   bool chg_known = false;
+  // How near what _mesh_blt drew at each pixel is, for _depth_cut; null unless
+  // it was asked to keep it.
+  std::unique_ptr<std::vector<float>> depth;
   // Which of g_bitmap_bytes_decoded/_blank this instance's buffer counts
   // against -- fixed at construction (see the constructor's own `decoded`
   // parameter) and never changed afterward, including across a
@@ -3320,12 +3323,14 @@ struct MeshTexture {
 // and y in pixels, z greater when nearer and w the distance, of which only
 // near to far is drawn. The light comes from the viewer. Like Ren'Py's, a
 // clear pixel hides what is drawn behind it later. False if a mesh does not
-// hold what it claims to; the others are drawn.
+// hold what it claims to; the others are drawn. With a true fourth argument
+// the bitmap keeps the depths for _depth_cut.
 mrb_value bmp_mesh_blt(mrb_state* M, V self) {
   Bitmap& dst = bmp_raw(M, self);
   V meshes;
   mrb_float nearest, farthest;
-  mrb_get_args(M, "Aff", &meshes, &nearest, &farthest);
+  mrb_bool keep = false;
+  mrb_get_args(M, "Aff|b", &meshes, &nearest, &farthest, &keep);
   settle_for_access(dst);
   const int width = dst.width, height = dst.height;
   const float lo = static_cast<float>(nearest);
@@ -3566,7 +3571,143 @@ mrb_value bmp_mesh_blt(mrb_state* M, V self) {
               std::min(255, static_cast<int>(a + 0.5f)));
     }
   }
+  if (keep)
+    dst.depth = std::make_unique<std::vector<float>>(std::move(depth));
+  else
+    dst.depth.reset();
   return mrb_bool_value(whole);
+}
+
+// What _depth_cut compares: a flat picture on the screen or a bitmap
+// _mesh_blt drew with its depths kept.
+struct DepthSolid {
+  // A flat one: the map from the screen to the picture as _warp_blt has it,
+  // the part [x0, y0, x1, y1) that is there, and one over the distance's
+  // bounds. The depth is z . (map * [x, y, 1]).
+  float m[9] = {}, z[3] = {}, x0 = 0, y0 = 0, x1 = 0, y1 = 0, lo = 0, hi = 0;
+  const Bitmap* drawn = nullptr;
+  int left = 0, top = 0;
+
+  // The depth at a pixel's middle, false where it is not drawn.
+  bool at(int x, int y, float& out) const {
+    if (drawn) {
+      const int i = x - left, j = y - top;
+      if (i < 0 || j < 0 || i >= drawn->width || j >= drawn->height)
+        return false;
+      out = (*drawn->depth)[static_cast<size_t>(j) * drawn->width + i];
+      return out > -std::numeric_limits<float>::infinity();
+    }
+    const float px = x + 0.5f, py = y + 0.5f;
+    const float u = m[0] * px + m[1] * py + m[2];
+    const float v = m[3] * px + m[4] * py + m[5];
+    const float k = m[6] * px + m[7] * py + m[8];
+    out = z[0] * u + z[1] * v + z[2] * k;
+    return k >= lo && k <= hi && u >= x0 * k && v >= y0 * k && u < x1 * k &&
+           v < y1 * k;
+  }
+};
+
+// The part of (x, y, w, h) of a picture that is not clear and
+// config.expand_texture_bounds around it: all Ren'Py puts in a texture, and so
+// all that hides what is behind.
+void seen_part(Bitmap& b, int x, int y, int w, int h, DepthSolid& out) {
+  constexpr int kAround = 8;
+  const int x1 = std::min<int>(x + w, b.width);
+  const int y1 = std::min<int>(y + h, b.height);
+  int l = x1, t = y1, r = x, d = y;
+  for (int j = std::max<int>(y, 0); j < y1; ++j) {
+    for (int i = std::max<int>(x, 0); i < x1; ++i) {
+      if (i >= l && i < r && j >= t && j < d)
+        continue;
+      int c[4];
+      bmp_read(b, i, j, c[0], c[1], c[2], c[3]);
+      if (c[3] == 0)
+        continue;
+      l = std::min<int>(l, i);
+      t = std::min<int>(t, j);
+      r = std::max<int>(r, i + 1);
+      d = std::max<int>(d, j + 1);
+    }
+  }
+  out.x0 = static_cast<float>(std::max<int>(l - kAround - x, 0));
+  out.y0 = static_cast<float>(std::max<int>(t - kAround - y, 0));
+  out.x1 = static_cast<float>(std::min<int>(r + kAround - x, w));
+  out.y1 = static_cast<float>(std::min<int>(d + kAround - y, h));
+}
+
+// Bitmap#_depth_cut(x, y, solids): clear the pixels of this bitmap, whose
+// corner is the screen's (x, y), that lie behind one of the solids after the
+// first, which is what the bitmap itself shows. A solid is [bitmap, left, top]
+// for one drawn by _mesh_blt with its depths kept, or [picture, x, y, w, h,
+// map, z, near, far] for a flat one: the map as _warp_blt takes it, but from
+// the screen, and z the depth it gives per u, per v and at 0, 0.
+mrb_value bmp_depth_cut(mrb_state* M, V self) {
+  Bitmap& dst = bmp_raw(M, self);
+  mrb_int left, top;
+  V list;
+  mrb_get_args(M, "iiA", &left, &top, &list);
+  std::vector<DepthSolid> solids;
+  for (mrb_int n = 0; n < ary_size(list); ++n) {
+    const V v = mrb_ary_ref(M, list, n);
+    if (!mrb_array_p(v) || (ary_size(v) != 3 && ary_size(v) != 9))
+      mrb_raise(M, E_ARGUMENT_ERROR, "_depth_cut: not a solid");
+    DepthSolid s;
+    Bitmap& b = DataType<Bitmap>::get(M, mrb_ary_ref(M, v, 0));
+    const auto whole = [&](int at) {
+      return static_cast<int>(mrb_as_int(M, mrb_ary_ref(M, v, at)));
+    };
+    if (ary_size(v) == 3) {
+      // Nothing to compare with where nothing was drawn.
+      if (!b.depth ||
+          b.depth->size() != static_cast<size_t>(b.width) * b.height) {
+        if (n == 0)
+          return self;
+        continue;
+      }
+      s.drawn = &b;
+      s.left = whole(1);
+      s.top = whole(2);
+    } else {
+      const auto numbers = [&](int at, float* to, int count) {
+        const V a = mrb_ary_ref(M, v, at);
+        if (!mrb_array_p(a) || ary_size(a) != count)
+          mrb_raise(M, E_ARGUMENT_ERROR, "_depth_cut: not a map");
+        for (int i = 0; i < count; ++i)
+          to[i] = static_cast<float>(mrb_as_float(M, mrb_ary_ref(M, a, i)));
+      };
+      numbers(5, s.m, 9);
+      numbers(6, s.z, 3);
+      s.lo = static_cast<float>(1 / mrb_as_float(M, mrb_ary_ref(M, v, 8)));
+      s.hi = static_cast<float>(1 / mrb_as_float(M, mrb_ary_ref(M, v, 7)));
+      // The first need not be measured: its edges are not looked at.
+      if (n > 0)
+        seen_part(b, whole(1), whole(2), whole(3), whole(4), s);
+    }
+    solids.push_back(s);
+  }
+  if (solids.size() < 2)
+    return self;
+  // The first is compared past its own edges too, which are drawn soft.
+  DepthSolid& own = solids[0];
+  settle_for_access(dst);
+  dst.dirty = true;
+  for (int y = 0; y < dst.height; ++y) {
+    for (int x = 0; x < dst.width; ++x) {
+      const int sx = static_cast<int>(left) + x;
+      const int sy = static_cast<int>(top) + y;
+      float z, other;
+      if (!own.at(sx, sy, z) && own.drawn)
+        continue;
+      for (size_t i = 1; i < solids.size(); ++i) {
+        // Pictures in one plane, whatever the rounding, do not hide the later.
+        if (solids[i].at(sx, sy, other) && other > z + 0.01f) {
+          bmp_put(dst, x, y, 0, 0, 0, 0);
+          break;
+        }
+      }
+    }
+  }
+  return self;
 }
 #endif  // !defined(WIO_TERMINAL)
 
@@ -14608,7 +14749,8 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(bmp_blur_blt, MRB_SYM(_blur_blt), MRB_ARGS_REQ(2))       //
       MRB_MT_ENTRY(bmp_shader_blt, MRB_SYM(_shader_blt), MRB_ARGS_REQ(5))   //
       MRB_MT_ENTRY(bmp_warp_blt, MRB_SYM(_warp_blt), MRB_ARGS_ARG(16, 4))   //
-      MRB_MT_ENTRY(bmp_mesh_blt, MRB_SYM(_mesh_blt), MRB_ARGS_REQ(3))       //
+      MRB_MT_ENTRY(bmp_mesh_blt, MRB_SYM(_mesh_blt), MRB_ARGS_ARG(3, 1))    //
+      MRB_MT_ENTRY(bmp_depth_cut, MRB_SYM(_depth_cut), MRB_ARGS_REQ(3))     //
 #endif
       MRB_MT_ENTRY(bmp_stretch_blt, MRB_SYM(stretch_blt),
                    MRB_ARGS_REQ(3) | MRB_ARGS_OPT(1))                     //
