@@ -1963,6 +1963,22 @@ assert "screen text wraps to its room through ctx[:wrap]" do
   assert_equal ["aaaa bbbb\ncccc", 90, 56], [items[1].text, items[1].w, items[1].h]
 end
 
+assert "screen add shows colours, and a Solid takes the size its line gives" do
+  sc = Renpy::Script.parse("screen s():\n    add \"#234\"\n    add \"#0a0\" xysize (100, 50) xpos 400\n    add Solid(\"#a00\") xsize 0.5\n")
+  ctx = { measure: SCREEN_CTX[:measure], image: SCREEN_CTX[:image], store: {}, screens: sc.screens, timers: [], keys: [] }
+  items = Renpy.screen_layout(sc.screens["s"], Renpy::ScreenScope.new({}, {}, {}), ctx, 1280, 720)
+  assert_equal [[:cdd, 0, 1280, 720], [:cdd, 400, 100, 50], [:cdd, 0, 640, 720]], items.map { |it| [it.kind, it.x, it.w, it.h] }
+end
+
+assert "screen text is measured in its own face" do
+  sc = Renpy::Script.parse("screen s():\n    text \"plain\"\n    text \"fat\" bold True\n    textbutton \"b\" text_italic True action Return()\n")
+  asked = []
+  ctx = { measure: SCREEN_CTX[:measure], image: SCREEN_CTX[:image], store: {}, screens: sc.screens, timers: [], keys: [],
+          face: ->(props, pre, scope, blk) { asked.push(Renpy.screen_weight(props, pre, scope)); blk.call } }
+  Renpy.screen_layout(sc.screens["s"], Renpy::ScreenScope.new({}, {}, {}), ctx, 1280, 720)
+  assert_equal [[true, false], [false, true]], asked
+end
+
 assert "FileLoad slots and renpy.input" do
   assert_equal Renpy::AUTO_SLOT, Renpy.file_slot("auto-1")
   assert_equal 2, Renpy.file_slot(2)

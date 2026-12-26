@@ -27,7 +27,7 @@ module Renpy
   # Properties the layout or the drawing reads; others are logged once.
   STYLE_KNOWN = (%w[xpos ypos pos xalign yalign align xanchor yanchor anchor xoffset yoffset xcenter ycenter
                     xsize ysize xysize xfill yfill xmaximum ymaximum area spacing background color size
-                    font text_align idle_color hover_color selected_color insensitive_color
+                    font bold italic text_align idle_color hover_color selected_color insensitive_color
                     left_bar right_bar top_bar bottom_bar base_bar thumb outlines hover_underline
                     size_group] + PADDING_KEYS).freeze
   # gui.* and translation calls Expr reaches through Renpy.gui_call.
@@ -520,6 +520,15 @@ module Renpy
     @font_paths[key] = ok ? path : nil
   end
 
+  # Whether a text's style makes it [bold, italic]; pre: "text_" for a
+  # button's.
+  def self.screen_weight(props, pre, scope)
+    %w[bold italic].map do |k|
+      src = props["#{pre}#{k}"]
+      !src.nil? && Expr.truthy?(Expr.value(src, scope))
+    end
+  end
+
   # `outlines [(size, color, xoffset, yoffset), ...]` as RGSS's single
   # outline: false for none, the first one's [r, g, b, a], nil if unread.
   def self.style_outline(v)
@@ -745,10 +754,29 @@ class RenpyVN
         f.outline = ol != false
         f.out_color = RGSS::Color.new(ol[0], ol[1], ol[2], ol[3]) if ol.is_a?(Array)
       end
-      RenpyVN.with_font(path) { yield }
+      with_face(f, path, *Renpy.screen_weight(it.props, pre, it.scope)) { yield }
       return if ol.nil?
       f.outline = old[0]
       f.out_color = old[1]
+    end
+
+    # Runs the block with f in a font file (nil: the current one), bold and
+    # italic as told, and gives what it returns.
+    def with_face(f, path, bold, italic)
+      old = [f.bold, f.italic]
+      f.bold = bold
+      f.italic = italic
+      r = RenpyVN.with_font(path) { yield }
+      f.bold = old[0]
+      f.italic = old[1]
+      r
+    end
+
+    # The block's result with the text of a node measured in its own face.
+    def measured_in(props, pre, scope)
+      src = props["#{pre}font"]
+      path = src.nil? ? nil : Renpy.font_path(@project, Renpy::Expr.value(src, scope))
+      with_face(@scratch.font, path, *Renpy.screen_weight(props, pre, scope)) { yield }
     end
 
     # One text row; a selected button with hover_underline is underlined.

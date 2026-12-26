@@ -472,12 +472,14 @@ module Renpy
     case node.kind
     when :text
       s = screen_text(node.arg, scope)
-      w, h = ctx[:measure].call(s, screen_size_prop(node, scope))
-      s, w, h = screen_wrap(node, scope, ctx, s, w, h, aw)
+      s, w, h = screen_in_face(node, "", scope, ctx) do
+        mw, mh = ctx[:measure].call(s, screen_size_prop(node, scope))
+        screen_wrap(node, scope, ctx, s, mw, mh, aw)
+      end
       box = ScreenBox.new(w, h, [ScreenItem.new(:text, 0, 0, w, h, s, nil, scope, node.props, nil)])
     when :textbutton
       s = screen_text(node.arg, scope)
-      w, h = ctx[:measure].call(s, screen_size_prop(node, scope))
+      w, h = screen_in_face(node, "text_", scope, ctx) { ctx[:measure].call(s, screen_size_prop(node, scope)) }
       pl, pt, pr, pb = screen_button_padding(node.props, scope)
       w = screen_group_w(node, scope, ctx, w + pl + pr)
       h += pt + pb
@@ -835,6 +837,12 @@ module Renpy
 
   def self.screen_note(ctx, msg)
     (ctx[:notes] ||= []).push(msg)
+  end
+
+  # Runs the block with ctx[:face], which has it measure in node's font.
+  def self.screen_in_face(node, pre, scope, ctx, &blk)
+    return yield if ctx[:face].nil? || %w[font bold italic].none? { |k| node.props.key?("#{pre}#{k}") }
+    ctx[:face].call(node.props, pre, scope, blk)
   end
 
   # A text wider than its room (xmaximum, else xsize, else what its
@@ -1768,6 +1776,7 @@ class RenpyVN
       ctx[:ons] = []
       ctx[:notes] = []
       ctx[:wrap] = lambda { |s, size, w| wrap(s, size, w) }
+      ctx[:face] = lambda { |props, pre, scope, blk| measured_in(props, pre, scope) { blk.call } }
       ctx[:has_image] = lambda { |n| image_known?(n) }
     end
 
