@@ -870,12 +870,12 @@
 
 ### NScripter
 
-- An **NScripter** visual novel (a folder with `0.txt` .. `99.txt`,
+- An **NScripter** visual novel (a folder with `0.txt` .. `9999.txt`,
   `nscr_sec.dat`, `nscript.dat`, or `nscript.___` beside its EXE) plays its script (`mruby-nscr`): text with click waits and
   page breaks, `bg` / `ld` / `cl` / `print`, `select` / `selgosub` / `selnum`,
   the script's own choices (`csel`),
   variables, arrays and aliases, `if` / `for` / `goto` / `gosub` / `defsub`,
-  picture and text sprites (`lsp` / `csp` / `msp` / `vsp` / `cell`), buttons
+  picture and text sprites (`lsp` / `csp` / `msp` / `vsp` / `cell`), scaled and turned ones (`lsp2` ..), buttons
   (`spbtn` / `btn` / `btnwait`, `bsp` / `bexec`), the script's own click
   waits (`textgosub`), `trap`, music and sound, and files from `arc.sar` /
   `arc.nsa` (stored, LZSS, SPB and NBZ) and `00.ns2` .. . Confirm or a click

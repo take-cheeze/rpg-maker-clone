@@ -7,6 +7,8 @@ class NScripter
   TEXT_Z = 20_000
   # sprites stand above the standing pictures, a lower number in front
   SPRITE_Z = 2_000
+  # and lsp2's before all of those
+  SPRITE2_Z = 4_000
 
   def initialize(_args)
     @dir = GAME_DIR
@@ -365,7 +367,8 @@ class NScripter
     end
     keys = @interp.button_keys
     BUTTON_KEYS.each do |vk, value, name, asked|
-      wanted = keys[asked] || (bexec && BEXEC_KEYS.include?(asked))
+      wanted = keys[asked] ||
+               (bexec && (BEXEC_KEYS.include?(asked) || (@interp.bcursor && asked == "getcursor")))
       return [value, name] if wanted && hit?(vk)
     end
     if bexec || keys["getfunction"]
@@ -396,7 +399,7 @@ class NScripter
   # name. The auto test presses the lowest-numbered button.
   def update_bexec(clicked, cancel)
     sprites = @wait[1]
-    hover = @screen.sprite_at(sprites, RGSS::Input.mouse_x, RGSS::Input.mouse_y)
+    hover = @screen.sprite_at(sprites, RGSS::Input.mouse_x, RGSS::Input.mouse_y, @interp.btrans)
     @interp.bexec_hover(hover)
     unless @interp.ops.empty?
       apply_ops
@@ -507,6 +510,7 @@ class NScripter
       @bg.bitmap.fill_rect(0, 0, width, height, RGSS::Color.new(0, 0, 0, 255))
       @standing = {}
       @sprites = {}
+      @sprites2 = {}
       # the [:char] ops of the page on show, and of the pages before it
       @page = []
       @history = []
@@ -668,7 +672,7 @@ class NScripter
       if @fade_left > 0
         @fade_left -= 1
         step_effect(@fade_total - @fade_left)
-        drop_overlay if @fade_left == 0
+        finish_effect if @fade_left == 0
       end
       unless @reveal.empty?
         @reveal_ms += 1000 / FRAME_RATE
@@ -741,6 +745,24 @@ class NScripter
       when :msp
         hold_screen
         move_sprite(op[1], op[2], op[3], op[4], op[5])
+      when :lsp2
+        hold_screen
+        set_sprite2(op[1], op[2, 9])
+      when :msp2
+        hold_screen
+        entry = @sprites2[op[1]]
+        place_sprite2(entry, op[2, 6]) unless entry.nil?
+      when :csp2
+        hold_screen
+        clear_sprite2(op[1])
+      when :vsp2
+        hold_screen
+        entry = @sprites2[op[1]]
+        entry.visible = op[2] unless entry.nil?
+      when :mosaic
+        run_mosaic(op[1], op[2], op[3], op[4])
+      when :pointer
+        RGSS._show_cursor(op[1]) if RGSS.respond_to?(:_show_cursor)
       when :cell
         hold_screen
         show_cell(op[1], op[2])
@@ -798,6 +820,7 @@ class NScripter
         hold_screen
         set_background("#000000")
         clear_sprite(-1)
+        clear_sprite2(-1)
         drop_overlay
       end
     end
@@ -828,14 +851,16 @@ class NScripter
 
     # The lowest-numbered (front) of the sprites that covers a point, shown or
     # not: a bexec button may hide itself for another sprite while hovered.
-    def sprite_at(numbers, x, y)
+    # solid: only where its picture is not transparent.
+    def sprite_at(numbers, x, y, solid)
       return nil if x.nil? || y.nil?
       numbers.sort.each do |no|
         entry = @sprites[no]
         next if entry.nil?
         sprite = entry[0]
         rect = sprite.src_rect
-        return no if x >= sprite.x && x < sprite.x + rect.width && y >= sprite.y && y < sprite.y + rect.height
+        next if x < sprite.x || x >= sprite.x + rect.width || y < sprite.y || y >= sprite.y + rect.height
+        return no if !solid || sprite.bitmap.get_pixel(rect.x + x - sprite.x, rect.y + y - sprite.y).alpha > 0
       end
       nil
     end
@@ -981,8 +1006,7 @@ class NScripter
       @viewport.oy = 0
       @mask.dispose unless @mask.nil?
       @mask = nil
-      @mosaic.dispose unless @mosaic.nil?
-      @mosaic = nil
+      drop_mosaic
     end
 
     def run_effect(number, ms, mask)
@@ -1010,11 +1034,58 @@ class NScripter
         @mosaic_level = -1
       when 17
         @mosaic_level = -1
-        @overlay.visible = false
-        @mosaic = RGSS::Graphics.snap_to_bitmap
-        @overlay.visible = true
+        drop_mosaic
+        @mosaic = snap_without([@overlay])
         @effect = 10 if @mosaic.nil?
       end
+    end
+
+    # effect numbers of its own for mosaicout and mosaicin
+    MOSAIC_OUT = -1
+    MOSAIC_IN = -2
+
+    def run_mosaic(open, size, steps, ms)
+      clear_blt
+      refresh_layers
+      refresh_filter
+      hold_screen
+      frames = ms * FRAME_RATE / 1000
+      if !@holding || (open && frames < 1)
+        drop_overlay
+        return
+      end
+      drop_mosaic
+      @mosaic = open ? snap_without([@overlay]) : RGSS::Graphics.snap_to_bitmap
+      if @mosaic.nil?
+        $stderr.puts "[NSCR] mosaic: the screen cannot be read here"
+        drop_overlay
+        return
+      end
+      @effect = open ? MOSAIC_IN : MOSAIC_OUT
+      @mosaic_level = -1
+      @mosaic_size = size
+      @mosaic_steps = steps
+      if frames < 1
+        mosaic(@mosaic, size)
+        finish_effect
+        return
+      end
+      @fade_total = frames
+      @fade_left = frames
+    end
+
+    # A mosaicout stays on the screen for the next effect to start from.
+    def finish_effect
+      if @effect == MOSAIC_OUT
+        drop_mosaic
+      else
+        drop_overlay
+      end
+    end
+
+    def drop_mosaic
+      @mosaic.dispose unless @mosaic.nil?
+      @mosaic = nil
     end
 
     # The screen as it is without these sprites, or nil.
@@ -1070,6 +1141,7 @@ class NScripter
         sprite, layer = @layers[no]
         next unless sprite.visible
         above = [@text, @back, @overlay, @blt, @filter, @btn_hover]
+        @sprites2.each { |_other, sprite2| above << sprite2 }
         @sprites.each { |other, entry| above << entry[0] if other <= no || other >= NScr::Interpreter::OWN_SPRITES }
         snap = snap_without(above)
         if snap.nil?
@@ -1249,9 +1321,13 @@ class NScripter
       when 18
         dissolve(RGSS.fraction(done * 2 - @fade_total, @fade_total), RGSS.unit)
       when 16
-        mosaic(o.bitmap, 5 - 6 * done / (@fade_total + 1))
+        mosaic(o.bitmap, 160 >> (5 - 6 * done / (@fade_total + 1)))
       when 17
-        mosaic(@mosaic, 6 * done / (@fade_total + 1))
+        mosaic(@mosaic, 160 >> (6 * done / (@fade_total + 1)))
+      when MOSAIC_OUT
+        mosaic(@mosaic, @mosaic_size * (@mosaic_steps * done / @fade_total) / @mosaic_steps)
+      when MOSAIC_IN
+        mosaic(@mosaic, @mosaic_size * (@mosaic_steps - @mosaic_steps * done / @fade_total) / @mosaic_steps)
       else
         o.opacity = 255 * @fade_left / @fade_total
       end
@@ -1282,12 +1358,12 @@ class NScripter
       @effect = 10
     end
 
-    # Blocks of 160 >> level pixels, from the screen's bottom left, each in the
+    # Blocks of `size` pixels, from the screen's bottom left, each in the
     # colour of its bottom-left pixel.
-    def mosaic(from, level)
-      return if level == @mosaic_level
-      @mosaic_level = level
-      size = 160 >> level
+    def mosaic(from, size)
+      return if size == @mosaic_level
+      @mosaic_level = size
+      return if size < 2
       to = @overlay.bitmap
       bottom = @h - 1
       while bottom >= 0
@@ -1343,11 +1419,55 @@ class NScripter
       sprite.x = x
       sprite.y = y
       # the engine's own sprites (cselbtn, bar, prnum) stand before the script's
-      sprite.z = no >= NScr::Interpreter::OWN_SPRITES ? SPRITE_Z + 1 : SPRITE_Z - no
+      sprite.z = no >= NScr::Interpreter::OWN_SPRITES ? SPRITE2_Z + 1 : SPRITE_Z - no
       sprite.opacity = alpha
       sprite.visible = visible
       @sprites[no] = [sprite, cells]
       $stderr.puts "[NSCR-LSP] #{no} #{spec} #{image.width / cells}x#{image.height} at #{x},#{y}"
+    end
+
+    # v: [spec, x, y, scale x, scale y, angle, alpha, blend, shown] of lsp2.
+    def set_sprite2(no, v)
+      clear_sprite2(no)
+      image = load_image(v[0], nil, "lsp2 #{no}")
+      return if image.nil?
+      sprite = RGSS::Sprite.new(@viewport)
+      sprite.bitmap = image
+      width = image.width / Screen.split_spec(v[0])[1]
+      sprite.src_rect = RGSS::Rect.new(0, 0, width, image.height)
+      sprite.ox = width / 2
+      sprite.oy = image.height / 2
+      sprite.z = SPRITE2_Z - no
+      sprite.blend_type = v[7]
+      sprite.visible = v[8]
+      @sprites2[no] = sprite
+      place_sprite2(sprite, v[1, 6])
+      $stderr.puts "[NSCR-LSP2] #{no} #{v[0]} #{width}x#{image.height} at #{v[1]},#{v[2]} " \
+                   "scale #{v[3]},#{v[4]} angle #{v[5]}"
+    end
+
+    # A negative scale turns the picture over; upside down is half a turn of
+    # the mirrored one.
+    def place_sprite2(sprite, v)
+      sprite.x = v[0]
+      sprite.y = v[1]
+      sprite.zoom_x = RGSS.fraction(v[2].abs, 100)
+      sprite.zoom_y = RGSS.fraction(v[3].abs, 100)
+      sprite.mirror = (v[2] < 0) != (v[3] < 0)
+      sprite.angle = v[3] < 0 ? v[4] + 180 : v[4]
+      sprite.opacity = v[5]
+    end
+
+    # -1 clears every one.
+    def clear_sprite2(no)
+      numbers = no < 0 ? @sprites2.keys : [no]
+      numbers.each do |n|
+        sprite = @sprites2.delete(n)
+        next if sprite.nil?
+        image = sprite.bitmap
+        sprite.dispose
+        image.dispose unless image.nil?
+      end
     end
 
     # -1 clears every sprite.
@@ -1412,7 +1532,7 @@ class NScripter
       return box_image(tag, spec) if !tag.nil? && tag.start_with?("t/")
       return bar_image(tag, file) if !tag.nil? && tag.start_with?("b/")
       mode = Screen.trans_mode(tag, @transmode, file) if mode.nil?
-      image = RGSS::Bitmap.new(asset_path(file))
+      image = file.start_with?(">") ? Screen.filled(file) : RGSS::Bitmap.new(asset_path(file))
       return image if mode == "copy"
       out = Screen.cut_out(image.width, image.height, RGSS.bitmap_rgba(image), mode)
       image.dispose
@@ -1485,6 +1605,22 @@ class NScripter
           out.draw_text(x, 0, fw * 2, fh + 4, ch)
           x += NScr.cell_width(ch) * (fw + pitch) / 2
         end
+      end
+      out
+    end
+
+    # The picture `>width,height,#rrggbb[#rrggbb..]` names: one column of equal
+    # width for each colour.
+    def self.filled(file)
+      w, h, colours = file[1, file.size - 1].split(",")
+      list = (colours || "").split("#").reject { |c| c.empty? }
+      w = w.to_i
+      h = h.to_i
+      raise NScr::Error, "bad fill" if w < 1 || h < 1 || list.empty?
+      out = RGSS::Bitmap.new(w, h)
+      list.each_with_index do |c, i|
+        from = w * i / list.size
+        out.fill_rect(from, 0, w * (i + 1) / list.size - from, h, color("##{c}"))
       end
       out
     end
