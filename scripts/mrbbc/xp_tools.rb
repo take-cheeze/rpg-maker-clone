@@ -2,7 +2,7 @@
 # frozen_string_literal: true
 
 # The browser's XP / VX script compiler (the run-time compile of scripts/mrbbc/xp_world.cxx, which the desktop runs as
-# programs): nfcxx's mrbc_rb, lowered and compiled with emcc as its native build is with QBE (its Ruby, the gem's Prism
+# programs): nfcxx's mrbc_rb, lowered and compiled with emcc as its native build is with pathb-cg (its Ruby, the gem's Prism
 # and its C parser), and mrbbc_lower, in one Emscripten module (xp-tools.js and xp-tools.wasm) that the page loads before
 # an XP or VX game starts. src/xp_tools_post.js is its JavaScript side: compile(source, ...) runs the two in turn.
 #

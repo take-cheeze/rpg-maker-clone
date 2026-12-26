@@ -22982,6 +22982,120 @@ check 'battle: auto_battle_attack_target_rank includes the RPG2003 attacker ' \
      "identical back-row one, got front=#{rank_front} back=#{rank_back}"
 end
 
+# -- RPG2003 rows (default-battle rows sweep) --------------------------------
+# The scene pins Row through the command menu; these pin the model underneath
+# it directly: Battle#toggle_row / #can_leave_front_row?, the battle-start
+# front-row safety net in #initialize, and #row_adjusted?'s edition / side /
+# row gates (the real swing's +25% / -25% already rides on the last of these).
+
+check 'Battle#toggle_row flips a front-row ally back and forth when another front-row member remains' do
+  front1 = combatant('Front1', 0, 0, 5, 100)
+  front2 = combatant('Front2', 0, 0, 5, 100)
+  bat = Game::Battle.new([front1, front2], [combatant('Foe', 0, 0, 5, 100)], Game::Rng.new(1))
+  eq true, bat.toggle_row(front1), 'moving one of two front-row allies back is allowed'
+  eq Game::Battle::ROW_BACK, front1.row, 'the ally is now in the back row'
+  eq true, bat.toggle_row(front1), 'toggling a back-row ally forward is always allowed'
+  eq Game::Battle::ROW_FRONT, front1.row, 'the ally is front row again'
+end
+
+check 'Battle#toggle_row refuses to empty the front row, counting only live members' do
+  front = combatant('Front', 0, 0, 5, 100)
+  back = combatant('Back', 0, 0, 5, 100)
+  back.row = Game::Battle::ROW_BACK
+  bat = Game::Battle.new([front, back], [combatant('Foe', 0, 0, 5, 100)], Game::Rng.new(1))
+  eq false, bat.toggle_row(front), 'the last front-row ally cannot move back'
+  eq Game::Battle::ROW_FRONT, front.row, 'a refused toggle leaves the row untouched'
+  # A front-row ally who has left the live party (#member false) does not
+  # count as front-row cover either.
+  departed = combatant('Departed', 0, 0, 5, 100)
+  departed.member = false
+  bat2 = Game::Battle.new([front, departed, back], [combatant('Foe', 0, 0, 5, 100)], Game::Rng.new(1))
+  eq false, bat2.toggle_row(front), 'a departed front-row ally is not cover for leaving the front'
+end
+
+check 'Battle#row_adjusted? keys the offense bonus to front-row actors only, the defence penalty to the back row' do
+  st = party_state
+  front_ally = Game::Battle.from_actor(st.party.actor_by_id(1))
+  back_ally = Game::Battle.from_actor(st.party.actor_by_id(2))
+  back_ally.row = Game::Battle::ROW_BACK
+  back_foe = combatant('BackFoe', 0, 0, 5, 100)
+  back_foe.row = Game::Battle::ROW_BACK
+  bat = Game::Battle.new([front_ally, back_ally], [back_foe], Game::Rng.new(1),
+                         nil, false, false, false, false, nil, nil, rpg2003: true)
+  eq true, bat.send(:row_adjusted?, front_ally, true), 'a front-row actor attacks row-adjusted'
+  eq false, bat.send(:row_adjusted?, back_ally, true), 'a back-row actor does not'
+  eq false, bat.send(:row_adjusted?, back_foe, true), 'an enemy attacker is never row-adjusted'
+  eq false, bat.send(:row_adjusted?, front_ally, false), 'a front-row defender is not'
+  eq true, bat.send(:row_adjusted?, back_ally, false), 'a back-row defender is'
+  eq true, bat.send(:row_adjusted?, back_foe, false), 'the defence penalty applies to a back-row enemy too'
+  # RPG2000 has no rows: the edition gate makes both branches inert even
+  # for a fixture that happens to carry ROW_BACK.
+  bat2000 = Game::Battle.new([front_ally, back_ally], [back_foe], Game::Rng.new(1))
+  eq false, bat2000.send(:row_adjusted?, front_ally, true), 'RPG2000: no front-row offense bonus'
+  eq false, bat2000.send(:row_adjusted?, back_ally, false), 'RPG2000: no back-row defence penalty'
+end
+
+check 'Battle#initialize snaps every ally to the front row when none can act from there (RPG2003)' do
+  st = party_state
+  a1 = Game::Battle.from_actor(st.party.actor_by_id(1))
+  a2 = Game::Battle.from_actor(st.party.actor_by_id(2))
+  a1.row = Game::Battle::ROW_BACK
+  a2.row = Game::Battle::ROW_BACK
+  Game::Battle.new([a1, a2], [combatant('Foe', 0, 0, 5, 100)], Game::Rng.new(1),
+                   nil, false, false, false, false, nil, nil, rpg2003: true)
+  eq Game::Battle::ROW_FRONT, a1.row, 'all-back start: the first ally snaps front'
+  eq Game::Battle::ROW_FRONT, a2.row, 'all-back start: the second ally snaps front too'
+  eq Game::Battle::ROW_FRONT, st.party.actor_by_id(1).battle_row,
+     'the snap writes through to the persistent actor'
+  # One capable front-row ally leaves the back-row ally exactly where it is.
+  st2 = party_state
+  b1 = Game::Battle.from_actor(st2.party.actor_by_id(1))
+  b2 = Game::Battle.from_actor(st2.party.actor_by_id(2))
+  b2.row = Game::Battle::ROW_BACK
+  Game::Battle.new([b1, b2], [combatant('Foe', 0, 0, 5, 100)], Game::Rng.new(1),
+                   nil, false, false, false, false, nil, nil, rpg2003: true)
+  eq Game::Battle::ROW_BACK, b2.row, 'a capable front-row ally means no snap'
+  # A dead front-row ally is incapacitated, so it does not count either.
+  st3 = party_state
+  c1 = Game::Battle.from_actor(st3.party.actor_by_id(1))
+  c1.hp = 0
+  c2 = Game::Battle.from_actor(st3.party.actor_by_id(2))
+  c2.row = Game::Battle::ROW_BACK
+  Game::Battle.new([c1, c2], [combatant('Foe', 0, 0, 5, 100)], Game::Rng.new(1),
+                   nil, false, false, false, false, nil, nil, rpg2003: true)
+  eq Game::Battle::ROW_FRONT, c2.row, 'only an incapacitated ally up front still snaps the back row'
+  # RPG2000 never snaps: rows do not exist there.
+  st4 = party_state
+  d1 = Game::Battle.from_actor(st4.party.actor_by_id(1))
+  d1.row = Game::Battle::ROW_BACK
+  Game::Battle.new([d1], [combatant('Foe', 0, 0, 5, 100)], Game::Rng.new(1))
+  eq Game::Battle::ROW_BACK, d1.row, 'RPG2000: no battle-start row snap'
+end
+
+check 'battle: a front-row attack deals +25% and a back-row defender takes -25% in a real swing' do
+  st = party_state
+  front = Game::Battle.from_actor(st.party.actor_by_id(1)) # atk 10, def 8
+  back = Game::Battle.from_actor(st.party.actor_by_id(2))  # atk 6, def 5
+  back.row = Game::Battle::ROW_BACK
+  # Base swing against def 0: 10/2 = 5; +25% -> 6 (125*5/100 truncates to 6).
+  foe_front = combatant('Foe', 0, 0, 5, 1000)
+  bat = Game::Battle.new([front], [foe_front], Game::Rng.new(1),
+                         nil, false, false, false, false, nil, nil, rpg2003: true)
+  eq 6, bat.send(:deal_attack, front, foe_front)[:damage], 'front-row attacker: 5 -> 6'
+  # Back-row attacker against the same foe: no bonus, 6/2 = 3.
+  bat2 = Game::Battle.new([front, back], [foe_front], Game::Rng.new(1),
+                          nil, false, false, false, false, nil, nil, rpg2003: true)
+  eq 3, bat2.send(:deal_attack, back, foe_front)[:damage], 'back-row attacker: no bonus'
+  # Front-row attacker against a back-row defender: the offense bonus
+  # applies first (5 -> 6), then the defender penalty (75*6/100 = 4) --
+  # the order #deal_attack_with_current_weapon documents, not 5*75/100.
+  foe_back = combatant('Foe', 0, 0, 5, 1000)
+  foe_back.row = Game::Battle::ROW_BACK
+  bat3 = Game::Battle.new([front], [foe_back], Game::Rng.new(1),
+                          nil, false, false, false, false, nil, nil, rpg2003: true)
+  eq 4, bat3.send(:deal_attack, front, foe_back)[:damage], 'front bonus then back penalty: 5 -> 6 -> 4'
+end
+
 check 'battle: auto_battle_attack_target_rank reads the target\'s ' \
       'state-adjusted Defence, not its raw base stat' do
   # Same source as the row check above (a reference implementation's, NOT independently

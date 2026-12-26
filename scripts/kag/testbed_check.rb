@@ -355,9 +355,19 @@ check.call('cr-only normalization nodes/lines',
            cr_only.map { |n| [n[0], n.last] },
            [[:label, 1], [:tag, 2], [:tag, 3]])
 
+# --- real in-repo sample.ks (parse-only probe, no TJS2/eval) ----------------
+sample_path = File.expand_path('../../data/tyrano-sample/data/scenario/first.ks', __dir__)
+sample_src = File.open(sample_path, 'rb') { |f| f.read }
+sample_nodes = KagScenario.parse(sample_src)
+check.call('real sample.ks parses without error', sample_nodes.is_a?(Array), true)
+sample_kinds = {}
+sample_nodes.each { |n| sample_kinds[n[0]] = (sample_kinds[n[0]] || 0) + 1 }
+check.call('real sample.ks has tags/labels/text', (sample_kinds[:tag] || 0) >= 1 && (sample_kinds[:label] || 0) >= 1 && (sample_kinds[:text] || 0) >= 1, true)
+check.call('real sample.ks line numbers positive ints', sample_nodes.all? { |n| n.last.is_a?(Integer) && n.last >= 1 }, true)
+
 # --- result -----------------------------------------------------------------
 if errors.empty?
-  puts "ok: KAG .ks parser coverage (sample.ks: #{nodes.size} nodes; coverage.ks: #{cov_nodes.size} nodes; comments, labels, tags/attrs/flags, &/* refs, structural control/macro/eval, mixed text, CRLF/CR)"
+  puts "ok: KAG .ks parser coverage (sample.ks: #{nodes.size} nodes; coverage.ks: #{cov_nodes.size} nodes; real tyrano-sample: #{sample_nodes.size} nodes; comments, labels, tags/attrs/flags, &/* refs, structural control/macro/eval, mixed text, CRLF/CR)"
   exit 0
 else
   warn "#{errors.size} KAG parser check(s) failed"

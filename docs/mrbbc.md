@@ -17,12 +17,12 @@ nonblocking IO, fiber identity across resumes and GC, and hosted file mapping:
 
 ```sh
 bash 3rd/nfcxx/scripts/setup-mrbbc.sh
-bash 3rd/nfcxx/scripts/setup-qbe.sh
+ruby 3rd/nfcxx/scripts/pathb-cg.rb --quiet
 bundle exec ruby scripts/mrbbc/engine_check.rb
 ```
 
-Initialize `3rd/nfcxx`, `3rd/uni-algo`, `3rd/mruby-stringio`, and nfcxx's `3rd/qbe` and
-`3rd/naraku` submodules first. The check needs a native C11/C++17 compiler
+Initialize `3rd/nfcxx`, `3rd/uni-algo`, `3rd/mruby-stringio`, and nfcxx's `3rd/naraku`
+submodule first. The check needs a native C11/C++17 compiler
 and make, plus libuv development files and pkg-config. It tests 8-, 4- and 16-byte values under GC stress; `MRBBC_VALUES=8`
 selects one layout. Four-byte values on a 64-bit host do not validate a 32-bit target.
 
@@ -52,6 +52,7 @@ window/input and VOICEVOX TTS backends for real; it needs SDL2, SDL2_mixer, Xvfb
 
 `app/wio/mrbbc/build.sh [--arduino] [--elf] PROGRAM.rb OUTDIR` lowers a Ruby program with nfcxx's mrbbc for the Wio
 Terminal's Cortex-M4F (value 4 by default, `MRBBC_VALUE`) and leaves `NAME.o`, `mrbrt.o` and `libnaraku.a` in OUTDIR.
+`mrbrt.o` is the runtime trimmed to the builtins that this program reaches, so it is for this `NAME.o` only.
 `--arduino` adds the Arduino binding, `mrbbc_arduino.o`: `pinMode`, `digitalWrite`, `digitalRead`, `analogRead`,
 `analogWrite`, `delay`, `millis`, `micros`, the pin constants and `Serial` (the Ruby API is described at the top of
 `app/wio/mrbbc/mrbbc_arduino.c`). The Regexp engine (Naraku) is linked only when the program names `Regexp`, `URI` or

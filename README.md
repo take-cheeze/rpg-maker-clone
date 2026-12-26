@@ -874,12 +874,22 @@
   `nscript.dat`) plays its script (`mruby-nscr`): text with click waits and
   page breaks, `bg` / `ld` / `cl` / `print`, `select` / `selgosub` / `selnum`,
   variables, arrays and aliases, `if` / `for` / `goto` / `gosub` / `defsub`,
-  music and sound, and pictures from `arc.sar` / `arc.nsa` (stored, LZSS and
-  SPB). Confirm or a click advances; holding Ctrl skips.
-- Not yet: sprites (`lsp`) and buttons, saves and the right-click menu, text
-  shown at a speed, `nscript.___` / `nscr_sec.dat` scripts, NBZ sound and
-  plugin DLLs. Every effect but the instant one is a cross-fade. A command
-  the engine does not know is logged once as `[NSCR] line N: ...` and skipped.
+  picture and text sprites (`lsp` / `csp` / `msp` / `vsp` / `cell`), buttons
+  (`spbtn` / `btn` / `btnwait`, `bsp` / `bexec`), the script's own click
+  waits (`textgosub`), `trap`, music and sound, and files from `arc.sar` /
+  `arc.nsa` (stored, LZSS and SPB) and `00.ns2` .. . Confirm or a click
+  advances; holding Ctrl skips.
+- A right click (or Cancel) opens the game's `rmenu`: save and load slots,
+  the pages already read, the picture without its text window, skip and
+  reset. `savegame` / `loadgame` / `systemcall` use the same saves, written
+  to the game folder as `nscr_save<N>.sav`, with the global variables in
+  `nscr_global.sav`. NScripter's own `save*.dat` are neither read nor
+  overwritten.
+- Not yet: sprite choices (`csel`), `!s` speed changes inside text,
+  `nscript.___` / `nscr_sec.dat` scripts, NBZ sound and plugin DLLs. Effects
+  2-9 wipe and 11-14 scroll the old picture away; the mask and mosaic ones
+  cross-fade. A command the engine does not know is logged once as
+  `[NSCR] line N: ...` and skipped.
 
 ### Ren'Py
 
@@ -945,8 +955,8 @@
   `renpy.Render` has `blit`, `place`, `fill`, `zoom`, `subsurface` and
   `canvas()` (rectangles, polygons, circles, ellipses, lines), and Python can
   make `Text`, `Transform`, `Composite`, `Fixed`, `HBox`/`VBox`, `Crop`,
-  `Tile`, `Frame` and `DynamicDisplayable`; shaders and pygame surfaces are
-  not supported. Sets support `add`, `discard`,
+  `Tile`, `Frame` and `DynamicDisplayable`; shaders other than `matrixcolor`
+  and `blur`, and pygame surfaces, are not supported. Sets support `add`, `discard`,
   `remove`, `update`, `clear`, `copy` and `pop`. Class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
@@ -962,7 +972,10 @@
   In `.rpy`, `renpy.register_statement` supports `parse` and `execute` for
   single lines and inline `block="script"` bodies. The lexer supports `word`,
   `keyword`, `integer`, `string`, `rest`, `require`, `eol` and `expect_eol`.
-  Custom block parsers and `next` callbacks are unsupported.
+  A `block="atl"` statement's block is handed to `execute` as `atl=`.
+  `renpy.show(name, at_list=, tag=, zorder=, behind=, what=, atl=)`,
+  `renpy.hide(name)` and `renpy.scene()` work from Python (`layer=` is not
+  read).
 - Saves go to `save/<n>.rpysave` in the project: slot 1 is an autosave at
   every line (title **Continue**), cancel at a line saves to slots 2–4, and
   title **Load** resumes any slot.
@@ -1110,7 +1123,13 @@
   `radius` and `alignaround` place by polar coordinates, `function` calls a
   Python function with the transform, and `contains` blocks draw as children
   of their own (the parent's position and alpha apply to them, its zoom and
-  rotation do not).
+  rotation do not). `matrixcolor` recolours the image through `TintMatrix`,
+  `SaturationMatrix`, `BrightnessMatrix`, `ContrastMatrix`, `HueMatrix`,
+  `InvertMatrix`, `OpacityMatrix`, `ColorizeMatrix`, `SepiaMatrix` or
+  `Matrix([...])`, joined by `*` and interpolated by ATL; it is also read on
+  `Transform(...)`, and `im.Grayscale` / `im.Sepia` work. `blur` softens the image (three
+  box passes, close to Ren'Py's Gaussian but not the same pixels). Both apply
+  to a `Movie` too. Other shader effects (`shader`, `mesh`) are not supported.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.
@@ -1121,8 +1140,10 @@
   on the SE channel, its alpha from `mask=`, `side_mask=True` or the WebM's own alpha plane) and
   `renpy.movie_cutscene(file, delay, loops)`, full screen with its sound,
   ended by confirm. A file inside an archive is copied under `save/` first;
-  `channel=` is not read. Every other build, and a file that does not
-  decode, shows the Movie's `image` or `start_image`, or logs it. A shown
+  its sound follows the volume of its `channel=`'s mixer. The browser page plays WebM, MP4 and Ogg Theora
+  through the browser's own `<video>`, with its sound. Every other build,
+  and a file that does not decode, shows the Movie's `image` or
+  `start_image`, or logs it. A shown
   displayable object (`show
   expression Widget()`) comes back from a save or rollback with its
   attributes.

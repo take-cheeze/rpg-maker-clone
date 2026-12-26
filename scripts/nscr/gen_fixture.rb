@@ -39,6 +39,9 @@ SCRIPT = <<~NSCR
   *fin
   cl a,2
   おわり。\\
+  savegame 1
+  inc %200
+  if %200<2 loadgame 1
   end
   *greet
   getparam $0

@@ -33,6 +33,9 @@
 #include "sdl_display.hxx"
 #include "sixel.hxx"
 #include "terminal.hxx"
+#ifdef __EMSCRIPTEN__
+#include "wasm_video.hxx"
+#endif
 #include "window_title.hxx"
 
 #ifdef __EMSCRIPTEN__
@@ -1912,8 +1915,13 @@ int main(int argc, char** argv) {
   // subsystem itself, so this works under the terminal backends too).
   rgss_audio_init();
 
-  // The video decoder behind RGSS.video_* (a no-op without FFmpeg).
+  // The video decoder behind RGSS.video_*: the browser's <video>, else FFmpeg
+  // (a no-op in a build without it).
+#ifdef __EMSCRIPTEN__
+  wasm_video_install();
+#else
   ffmpeg_video_install();
+#endif
 
   // Zundamon message-window narration, opt-in: loading the VOICEVOX CORE
   // stack costs real disk IO and an ONNX Runtime session, so it only happens

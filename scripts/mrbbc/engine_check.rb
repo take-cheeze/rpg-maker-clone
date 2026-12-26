@@ -11,9 +11,9 @@ root = File.expand_path('../..', __dir__)
 nfcxx = File.join(root, '3rd/nfcxx')
 runtime = File.join(nfcxx, 'tests/mrbbc/runtime')
 lower = ENV.fetch('BC2CPP_MRBBC_LOWER', File.join(nfcxx, 'build/mrbbc/mrbbc_lower'))
-qbe = ENV.fetch('QBE', File.join(nfcxx, 'build/qbe/qbe'))
+qbe = ENV.fetch('QBE', File.join(nfcxx, 'build/pathb-cg/pathb-cg'))
 abort 'run bash 3rd/nfcxx/scripts/setup-mrbbc.sh first' unless File.executable?(lower)
-abort 'run bash 3rd/nfcxx/scripts/setup-qbe.sh first' unless File.executable?(qbe)
+abort 'run ruby 3rd/nfcxx/scripts/pathb-cg.rb first' unless File.executable?(qbe)
 values = ENV.fetch('MRBBC_VALUES', '8 4 16').split
 abort 'MRBBC_VALUES must contain 8, 4 or 16' if values.empty? || (values - %w[8 4 16]).any?
 

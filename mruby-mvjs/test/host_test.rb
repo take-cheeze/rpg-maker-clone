@@ -9,6 +9,12 @@ assert 'MV host aliases window/self/global to the global object' do
   assert_equal true, MV::JS.eval("global === globalThis")
 end
 
+assert 'MV host page is not in a frame, and has the focus' do
+  assert_equal true, MV::JS.eval("window.top === window")
+  assert_equal true, MV::JS.eval("window.parent === window")
+  assert_equal true, MV::JS.eval("window.top.document.hasFocus()")
+end
+
 assert 'MV host provides a console that does not throw' do
   assert_nil MV::JS.eval("console.log('mv host log'); console.warn('w'); undefined")
 end

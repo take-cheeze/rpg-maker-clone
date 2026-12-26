@@ -20,8 +20,164 @@
 # [:contains, [body, ...]] replaces the child by transforms of their own,
 # which the runtime draws (PlayScene#take_contains).
 module Renpy
+  # Ren'Py's colour matrices (matrixcolor): 16 numbers in row order over
+  # premultiplied red, green, blue and alpha. Bitmap#_matrix_blt applies one.
+  module ColorMatrix
+    IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0].freeze
+    NAMES = %w[Matrix IdentityMatrix SaturationMatrix TintMatrix BrightnessMatrix OpacityMatrix ContrastMatrix
+               ColorizeMatrix HueMatrix InvertMatrix SepiaMatrix].freeze
+    DESAT = [0.2126, 0.7152, 0.0722].freeze
+
+    # a * b: b's change first, then a's.
+    def self.mul(a, b)
+      out = []
+      4.times do |r|
+        4.times do |c|
+          out.push(a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + a[r * 4 + 3] * b[12 + c])
+        end
+      end
+      out
+    end
+
+    def self.lerp(a, b, k)
+      (0...16).map { |i| a[i] + (b[i] - a[i]) * k }
+    end
+
+    # A colour as [r, g, b, a] over 0..1; nil if it is none.
+    def self.rgba(v)
+      q = v.is_a?(Array) ? v : Renpy.style_rgba(v)
+      return nil if q.nil? || q.size < 3 || q.any? { |c| !c.is_a?(Numeric) }
+      [q[0] / 255.0, q[1] / 255.0, q[2] / 255.0, (q[3] || 255) / 255.0]
+    end
+
+    def self.scale(r, g, b, a)
+      [r, 0.0, 0.0, 0.0, 0.0, g, 0.0, 0.0, 0.0, 0.0, b, 0.0, 0.0, 0.0, 0.0, a]
+    end
+
+    # d on each colour's own channel, v of the alpha added to it.
+    def self.level(d, v)
+      [d, 0.0, 0.0, v, 0.0, d, 0.0, v, 0.0, 0.0, d, v, 0.0, 0.0, 0.0, 1.0]
+    end
+
+    def self.saturation(v, desat)
+      d = desat.is_a?(Array) && desat.size == 3 ? desat : DESAT
+      out = []
+      3.times do |row|
+        3.times { |c| out.push(d[c] + ((row == c ? 1.0 : 0.0) - d[c]) * v) }
+        out.push(0.0)
+      end
+      out + [0.0, 0.0, 0.0, 1.0]
+    end
+
+    def self.hue(deg)
+      h = Math::PI * deg / 180.0
+      c = Math.cos(h)
+      s = Math.sin(h)
+      r = 0.213
+      g = 0.715
+      b = 0.072
+      [r + c * (1 - r) - s * r, g - c * g - s * g, b - c * b + s * (1 - b), 0.0,
+       r - c * r + s * 0.143, g + c * (1 - g) + s * 0.140, b - c * b - s * 0.283, 0.0,
+       r - c * r - s * (1 - r), g - c * g + s * g, b + c * (1 - b) + s * b, 0.0,
+       0.0, 0.0, 0.0, 1.0]
+    end
+
+    # The matrix a constructor call makes, nil for arguments it cannot take.
+    def self.build(name, args, kw)
+      v = args[0].nil? ? kw["value"] : args[0]
+      v = 1.0 if v.nil?
+      case name
+      when "IdentityMatrix" then IDENTITY.dup
+      when "Matrix"
+        v.is_a?(Array) && v.size == 16 && v.all? { |n| n.is_a?(Numeric) } ? v.map(&:to_f) : nil
+      when "TintMatrix", "SepiaMatrix"
+        tint = args[0] || kw["color"] || kw["tint"] || (name == "SepiaMatrix" ? "#ffeec2" : nil)
+        q = rgba(tint)
+        return nil if q.nil?
+        m = scale(1 - (1 - q[0]) * q[3], 1 - (1 - q[1]) * q[3], 1 - (1 - q[2]) * q[3], 1.0)
+        name == "SepiaMatrix" ? mul(m, saturation(0.0, args[1] || kw["desat"])) : m
+      when "ColorizeMatrix"
+        k = rgba(args[0] || kw["black_color"])
+        w = rgba(args[1] || kw["white_color"])
+        return nil if k.nil? || w.nil?
+        [w[0] - k[0], 0.0, 0.0, k[0], 0.0, w[1] - k[1], 0.0, k[1], 0.0, 0.0, w[2] - k[2], k[2], 0.0, 0.0, 0.0, 1.0]
+      else
+        return nil unless v.is_a?(Numeric)
+        case name
+        when "SaturationMatrix" then saturation(v, args[1] || kw["desat"])
+        when "BrightnessMatrix" then level(1.0, v.to_f)
+        when "OpacityMatrix" then scale(v.to_f, v.to_f, v.to_f, v.to_f)
+        when "ContrastMatrix" then level(v.to_f, v / -2.0 + 0.5)
+        when "HueMatrix" then hue(v)
+        when "InvertMatrix" then level(1.0 - 2 * v, v.to_f)
+        end
+      end
+    end
+
+    # An argument written out in a script: a number, a quoted colour or a
+    # tuple of those. :bad for anything else (a name, a call).
+    def self.literal(s)
+      t = s.strip
+      n = ATL.number(t)
+      return n unless n.nil?
+      return t[1...-1] if t.size >= 2 && (t[0] == '"' || t[0] == "'") && t[-1] == t[0]
+      if (t.start_with?("(") && t.end_with?(")")) || (t.start_with?("[") && t.end_with?("]"))
+        items = Renpy.split_args(t[1...-1]).map { |x| literal(x) }
+        return items.include?(:bad) ? :bad : items
+      end
+      t == "None" ? nil : :bad
+    end
+
+    # A matrixcolor written in ATL, as `A(...) * B(...)`; nil if it is not
+    # constructor calls over written-out arguments.
+    def self.parse(src)
+      out = nil
+      split_factors(src).each do |f|
+        m = f.strip.match(/\A(\w+)\((.*)\)\z/m)
+        return nil if m.nil? || !NAMES.include?(m[1])
+        args = []
+        kw = {}
+        Renpy.split_args(m[2]).each do |a|
+          k = a.match(/\A\s*(\w+)\s*=(?!=)(.*)\z/m)
+          v = literal(k.nil? ? a : k[2])
+          return nil if v == :bad
+          k.nil? ? args.push(v) : kw[k[1]] = v
+        end
+        one = build(m[1], args, kw)
+        return nil if one.nil?
+        out = out.nil? ? one : mul(out, one)
+      end
+      out
+    end
+
+    # src cut at each `*` outside brackets and quotes.
+    def self.split_factors(src)
+      out = []
+      buf = ""
+      depth = 0
+      quote = nil
+      src.each_char do |c|
+        if !quote.nil?
+          quote = nil if c == quote
+        elsif c == '"' || c == "'"
+          quote = c
+        elsif c == "(" || c == "["
+          depth += 1
+        elsif c == ")" || c == "]"
+          depth -= 1
+        elsif c == "*" && depth == 0
+          out.push(buf)
+          buf = ""
+          next
+        end
+        buf += c
+      end
+      out.push(buf)
+    end
+  end
+
   class ATL
-    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate angle radius].freeze
+    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate angle radius blur].freeze
     CHILD_CALLS = %w[Solid Image Composite LiveComposite Transform im\.Scale im\.Flip].freeze
     # Polar placement: the position is radius from the around point, angle
     # degrees clockwise from straight up.
@@ -243,7 +399,16 @@ module Renpy
         end
         arg = words[i + 1]
         return nil if arg.nil?
-        if name == "crop"
+        if name == "matrixcolor"
+          # The value runs on over each `*`.
+          while words[i + 2] == "*" && !words[i + 3].nil?
+            arg = "#{arg} * #{words[i + 3]}"
+            i += 2
+          end
+          # Arguments that are not written out wait for the store and the
+          # transform's own arguments (Player#matrix_of).
+          pairs.push(["matrixcolor", ColorMatrix.parse(arg) || [:mexpr, arg]])
+        elsif name == "crop"
           m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
           return nil if m.nil?
           q = [m[1], m[2], m[3], m[4]].map { |c| number(c) }
@@ -340,13 +505,26 @@ module Renpy
           env[m[1]] = 0
         end
       end
-      # Only numbers reach the player's properties and timings.
+      # Only numbers reach the player's properties and timings; a matrix
+      # expression keeps the arguments as they were given.
+      raw = env.dup
       env.keys.each do |k|
         next if env[k].is_a?(Numeric)
+        if matrix_words(instrs).include?(k)
+          env[k] = 0
+          next
+        end
         $stderr.puts "[RENPY-ATL] #{label}: parameter #{k} = #{env[k].inspect} is not a number; 0"
         env[k] = 0
       end
-      instrs[1..].map { |ins| bind_value(ins, env) }
+      instrs[1..].map { |ins| bind_value(ins, env, raw) }
+    end
+
+    # The names the instructions' unevaluated matrix expressions mention.
+    def self.matrix_words(v)
+      return [] unless v.is_a?(Array)
+      return v[1].scan(/[A-Za-z_]\w*/) if v.size >= 2 && v[0] == :mexpr && v[1].is_a?(String)
+      v.flat_map { |x| matrix_words(x) }
     end
 
     # A block statement with fn applied to each of its bodies; any other
@@ -459,19 +637,20 @@ module Renpy
       { pc: 0, t: 0.0, to: nil, counts: {}, clock: 0.0 }
     end
 
-    def self.bind_value(v, env)
+    def self.bind_value(v, env, raw = nil)
       if v.is_a?(Hash)
         h = {}
-        v.each { |k, x| h[k] = bind_value(x, env) }
+        v.each { |k, x| h[k] = bind_value(x, env, raw) }
         return h
       end
       return v unless v.is_a?(Array)
+      return [:mexpr, v[1], raw || env] if v.size == 2 && v[0] == :mexpr
       return env[v[1]] if v.size == 2 && v[0] == :var
       if v.size == 2 && v[0] == :expr
         r = Expr.value(v[1], env)
         return r.is_a?(Numeric) ? r : 0
       end
-      v.map { |x| bind_value(x, env) }
+      v.map { |x| bind_value(x, env, raw) }
     end
 
     # Warped progress for t in 0..1 (Ren'Py's warpers.py).
@@ -529,7 +708,7 @@ module Renpy
                  "ypos" => scr_h * b[2] / 2.0, "yanchor" => img_h * b[3] / 2.0,
                  "xoffset" => 0.0, "yoffset" => 0.0, "alpha" => 1.0, "zoom" => 1.0,
                  "xzoom" => 1.0, "yzoom" => 1.0, "rotate" => 0.0,
-                 "xaround" => 0.0, "yaround" => 0.0, "angle" => 0.0, "radius" => 0.0 }
+                 "xaround" => 0.0, "yaround" => 0.0, "angle" => 0.0, "radius" => 0.0, "blur" => 0.0 }
       # angle and radius hold the position (a step that sets xpos or ypos
       # ends that), and the `contains` blocks a step put in the child's place.
       @polar = false
@@ -540,6 +719,8 @@ module Renpy
       # a plain transform leaves the sprite's own angle and src_rect alone.
       @rotates = false
       @crop = nil
+      # matrixcolor: nil until a step sets one.
+      @matrix = nil
       @flags = { "rotate_pad" => true, "transform_anchor" => false }
       # The rotated image's own [degrees, rotate_pad] (base_rotate), nil: none.
       @base = nil
@@ -577,7 +758,7 @@ module Renpy
       @done
     end
 
-    attr_reader :child, :children, :elapsed
+    attr_reader :child, :children, :elapsed, :matrix
 
     # The bodies of the `contains` blocks a step ran since the last call.
     def take_contains
@@ -671,6 +852,8 @@ module Renpy
           ins[1].each do |p, v|
             if p == "crop"
               @crop = crop_px(v)
+            elsif p == "matrixcolor"
+              @matrix = matrix_of(v)
             elsif FLAGS.include?(p)
               @flags[p] = v
             else
@@ -722,12 +905,14 @@ module Renpy
             to.each { |p, v| @state[p] = from[p] + (v - from[p]) * k }
             polar_pos if th[:polar]
             lerp_crop(th[:crop], k)
+            @matrix = ColorMatrix.lerp(th[:matrix][0], th[:matrix][1], k) unless th[:matrix].nil?
             return nil
           end
           left -= need
           to.each { |p, v| @state[p] = v }
           polar_pos if th[:polar]
           lerp_crop(th[:crop], 1.0)
+          @matrix = th[:matrix][1] unless th[:matrix].nil?
           next_step(th)
         when :repeat
           n = (th[:counts][th[:pc]] || 0) + 1
@@ -777,6 +962,10 @@ module Renpy
       [(cx - hw).round, (cy - hh).round,
        [[(@state["alpha"] * 255).round, 0].max, 255].min, z,
        turned ? deg + (flip ? 180.0 : 0.0) : nil, @crop]
+    end
+
+    def blur
+      @state["blur"]
     end
 
     # The scale per axis, zoom times xzoom / yzoom, without its sign.
@@ -930,6 +1119,21 @@ module Renpy
       nil
     end
 
+    # A matrixcolor value: the matrix itself, or an expression over the
+    # store and the transform's arguments, read when the step runs.
+    def matrix_of(v)
+      return v unless v[0] == :mexpr
+      scope = (PyRef.store || {}).dup
+      (v[2] || {}).each { |k, x| scope[k] = x }
+      r = Expr.value(v[1], scope)
+      return r.data[:m] if r.is_a?(PyNative) && r.kind == :matrix
+      $stderr.puts "[RENPY-ATL] #{@label}: matrixcolor #{v[1]} is no colour matrix; not applied"
+      ColorMatrix::IDENTITY
+    rescue ExprError => e
+      $stderr.puts "[RENPY-ATL] #{@label}: matrixcolor #{v[1]}: #{e.message}"
+      ColorMatrix::IDENTITY
+    end
+
     def note_set(p, v)
       @polar = false if p == "xpos" || p == "ypos"
       @rotates = true if p == "rotate"
@@ -953,12 +1157,17 @@ module Renpy
     # Only the properties the step names move, so parallel bodies each
     # interpolate their own.
     def start_interp(ins, th)
-      keys = ins[3].map { |p, _| p }.uniq - ["crop"]
+      keys = ins[3].map { |p, _| p }.uniq - %w[crop matrixcolor]
       th[:polar] = keys.any? { |p| POLAR.include?(p) }
       sync_polar if th[:polar] && !@polar
       before = @state.dup
       th[:crop] = nil
+      th[:matrix] = nil
       ins[3].each do |p, v|
+        if p == "matrixcolor"
+          th[:matrix] = [@matrix || ColorMatrix::IDENTITY, matrix_of(v)]
+          next
+        end
         if p == "crop"
           # From the last crop, else the whole image.
           th[:crop] = [@crop || [0, 0, @img[0], @img[1]], crop_px(v)]

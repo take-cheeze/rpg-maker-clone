@@ -1,0 +1,1 @@
+- The engines build against a newer nfcxx: its own code generator in place of QBE (no `3rd/qbe` checkout or `setup-qbe.sh` step any more), and the RPG Maker 2000/2003 engine's compiled Ruby gets the compiler's wider type inference, method inlining and faster native calls.

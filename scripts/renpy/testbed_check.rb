@@ -5148,6 +5148,156 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# renpy.show / hide / scene from Python, and a creator-defined statement
+# whose block is ATL (block="atl"), handed to its execute as atl=.
+PY_SHOW_SRC = <<~'RPY'
+  image bg a = Solid("#400")
+  image dot = Solid("#0f0")
+  image star = Solid("#ff0")
+  transform slide:
+      xpos 100
+      linear 1.0 xpos 300
+  python early:
+      def parse_fly(l):
+          name = l.word()
+          l.require(":")
+          l.expect_eol()
+          return name
+      def exec_fly(name, atl=None):
+          renpy.show(name, at_list=[atl], tag="flyer")
+      renpy.register_statement("fly", parse=parse_fly, execute=exec_fly, block="atl")
+  label start:
+      $ renpy.scene()
+      $ renpy.show("bg a")
+      $ renpy.show("dot", at_list=[slide], zorder=5)
+      $ renpy.show("star", at_list=[left], tag="s2", behind=["dot"])
+      "shown"
+      $ renpy.hide("dot")
+      fly star:
+          ypos 50
+          linear 0.5 ypos 200
+      "flown"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", PY_SHOW_SRC)
+  proj = Renpy::Project.new(tmp)
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    3.times do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+      scene.update
+    end
+  end
+  errs = []
+  ["[RENPY] scene: cleared layer, no image", "[RENPY-SHOW] bg a -> image:bg a", "[RENPY-SHOW] zorder 5",
+   "[RENPY-AT] dot slide 100,720", "[RENPY-SHOW] behind dot", "[RENPY-AT] s2 left 0,720", "[RENPY-HIDE] dot",
+   "[RENPY-ATL] flyer (show block): linear 0.5 ypos 200 (640,50 -> 640,200)",
+   "[RENPY-DIALOGUE] flown"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
+  if errs.empty?
+    puts "== Python image calls"
+    puts "  ok: renpy.show with at_list, tag, zorder and behind; renpy.hide and renpy.scene; a statement's ATL block"
+  else
+    errs.each { |m| warn "  FAIL #{m}" }
+    warn log
+    exit 1
+  end
+end
+
+# Colour matrices: matrixcolor in a transform and a show block, on a
+# Transform image, and im.Sepia.
+MATRIX_SRC = <<~'RPY'
+  image bg a = Solid("#888")
+  image bars = Composite((300, 300), (0, 0), Transform(Solid("#f00"), crop=(0, 0, 100, 300)), (100, 0), Transform(Solid("#0f0"), crop=(0, 0, 100, 300)), (200, 0), Transform(Solid("#00f"), crop=(0, 0, 100, 300)))
+  image grey bars = Transform("bars", matrixcolor=SaturationMatrix(0.0))
+  image old bars = im.Sepia("bars")
+  transform inverted:
+      matrixcolor InvertMatrix(1.0)
+  label start:
+      scene bg a
+      show bars at topleft
+      show grey bars at top as g
+      show bars at topright, inverted as inv
+      show old bars at left as o
+      show bars at right as fade:
+          matrixcolor IdentityMatrix()
+          linear 1.0 matrixcolor TintMatrix("#f00") * BrightnessMatrix(-0.2)
+      "tinted"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", MATRIX_SRC)
+  proj = Renpy::Project.new(tmp)
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    3.times { scene.update }
+  end
+  errs = []
+  ["[RENPY-IMAGE] grey bars: transform matrixcolor of composite", "[RENPY-IMAGE] old bars: transform matrixcolor of composite",
+   "[RENPY-ATL] matrixcolor: a picture drawn through its matrix",
+   '[RENPY-ATL] fade (show block): linear 1.0 matrixcolor TintMatrix("#f00") * BrightnessMatrix(-0.2)',
+   # An ATL transform starts from the built-in position named with it.
+   "[RENPY-AT] inv inverted 1280,0", "BrightnessMatrix(-0.2) (1280,720 -> 1280,720)",
+   "[RENPY-DIALOGUE] tinted"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
+  errs.push "something was left out: #{log[/^.*(ignored|not read|not applied).*$/]}" if log.match?(/ignored|not read|not applied/)
+  if errs.empty?
+    puts "== Colour matrices"
+    puts "  ok: matrixcolor in a transform, a show block and a Transform image; im.Sepia"
+  else
+    errs.each { |m| warn "  FAIL #{m}" }
+    warn log
+    exit 1
+  end
+end
+
+# blur, and matrixcolor arguments from a transform's own and the store.
+EFFECTS_SRC = <<~'RPY'
+  image bg a = Solid("#888")
+  image bars = Composite((300, 300), (0, 0), Transform(Solid("#f00"), crop=(0, 0, 100, 300)), (100, 0), Transform(Solid("#0f0"), crop=(0, 0, 100, 300)), (200, 0), Transform(Solid("#00f"), crop=(0, 0, 100, 300)))
+  image soft bars = Transform("bars", blur=30)
+  define night = "#4060c0"
+  transform tinted(c):
+      matrixcolor TintMatrix(c)
+  transform dusk:
+      matrixcolor TintMatrix(night) * SaturationMatrix(0.5)
+  label start:
+      scene bg a
+      show soft bars at topleft
+      show bars at top, tinted("#ff0") as t
+      show bars at topright, dusk as d
+      show bars at left as b:
+          linear 0.5 blur 16
+      "effects"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", EFFECTS_SRC)
+  proj = Renpy::Project.new(tmp)
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    3.times { scene.update }
+  end
+  errs = []
+  ["[RENPY-IMAGE] soft bars: transform blur=30.0 of composite", '[RENPY-AT] t tinted("#ff0") 640,0', "[RENPY-AT] d dusk 1280,0",
+   "[RENPY-ATL] b (show block): linear 0.5 blur 16", "[RENPY-ATL] blur: a picture drawn blurred",
+   "[RENPY-DIALOGUE] effects"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
+  errs.push "two matrices expected: #{log.scan('matrixcolor: a picture drawn').size}" unless log.scan("matrixcolor: a picture drawn").size == 2
+  errs.push "something was left out: #{log[/^.*(ignored|not read|not applied|not a number).*$/]}" if log.match?(/ignored|not read|not applied|not a number/)
+  if errs.empty?
+    puts "== Blur and matrix arguments"
+    puts "  ok: blur on a Transform image and in ATL; matrixcolor from a transform argument and a store name"
+  else
+    errs.each { |m| warn "  FAIL #{m}" }
+    warn log
+    exit 1
+  end
+end
+
 # Video: Movie images and renpy.movie_cutscene over a stand-in for the
 # decoder (RGSS.video_*), which gives 12 frames a pass.
 VIDEO_SRC = <<~RPY
@@ -5245,11 +5395,11 @@ Dir.mktmpdir do |tmp|
         voice "b.ogg"
         e "Deuxieme."
         e "Et encore."
-    translate french #{id.call(['"Pick one" nointeract'])}:
-        "Choisissez"
     translate french strings:
         old "Yes"
         new "Oui"
+        old "Pick one"
+        new "Choisissez"
         old "Eileen"
         new "Eliane"
     translate french python:

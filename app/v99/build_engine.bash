@@ -24,7 +24,7 @@ def sub(pattern, repl, count=1):
         sys.exit(f"{source}: {pattern!r} matched {n} times")
 
 sub(r'^root="\$\(cd .*?$', f'root="{root}"')
-# The code merger of nfcxx's QBE fork cuts about a fifth of the world's code and a tenth of the runtime's: those two are
+# nfcxx's code merger cuts about a fifth of the world's code and a tenth of the runtime's: those two are
 # compiled to assembly, their repeated instruction runs merged, and then assembled.
 sub(r'^CPU="[^"]*"$', r'''CPU="-mcpu=ck803"
 v99_cc() { # COMPILER ARGS...
@@ -35,7 +35,7 @@ v99_cc() { # COMPILER ARGS...
     prev="$a"
   done
   case "$obj" in */world.o | */mrbrt.o) ;; *) "$cc" "$@"; return ;; esac
-  local outline="${CSKY_OUTLINE:-$nfcxx/3rd/qbe/tools/csky-outline.py}"
+  local outline="${CSKY_OUTLINE:-$nfcxx/scripts/csky-outline.py}"
   if [ ! -f "$outline" ]; then
     echo "v99: no code merger at $outline; building a larger engine (set CSKY_OUTLINE)" >&2
     "$cc" "$@"

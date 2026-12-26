@@ -875,10 +875,58 @@ class RenpyVN
     def apply_atl_extra(spr, player)
       _, _, _, _, rot, crop = player.sprite
       turn(spr, rot) unless rot.nil?
+      tint_sprite(spr, player.matrix, player.blur)
       spr.src_rect = RGSS::Rect.new(crop[0], crop[1], crop[2], crop[3]) unless crop.nil?
       src = player.take_child
       swap_child(spr, src, "transform", player.children) unless src.nil?
       take_contains(spr, player)
+    end
+
+    # matrixcolor and blur: the sprite shows a copy of its picture, blurred
+    # and then put through the matrix. A record is [sprite, picture,
+    # [matrix, blur], copy].
+    def tint_sprite(spr, matrix, blur)
+      m = matrix.nil? && blur <= 0 ? nil : [matrix, blur]
+      @tinted ||= []
+      return if m.nil? && @tinted.empty?
+      @tinted.reject! do |r|
+        r[3].dispose if r[0].disposed?
+        r[0].disposed?
+      end
+      rec = @tinted.find { |r| r[0].equal?(spr) }
+      src = !rec.nil? && spr.bitmap.equal?(rec[3]) ? rec[1] : spr.bitmap
+      movie = src.nil? || @movies.nil? ? nil : @movies.find { |r| src.equal?(r[:bitmap]) }
+      if m.nil? || src.nil?
+        return if rec.nil?
+        spr.bitmap = src if spr.bitmap.equal?(rec[3])
+        rec[3].dispose
+        @tinted.delete(rec)
+        movie[:tint] = nil unless movie.nil?
+        return
+      end
+      return if !rec.nil? && rec[1].equal?(src) && rec[2] == m
+      copy = rec.nil? ? nil : rec[3]
+      if copy.nil? || copy.width != src.width || copy.height != src.height
+        copy.dispose unless copy.nil?
+        copy = RGSS::Bitmap.new(src.width, src.height)
+      end
+      recolour(copy, src, m)
+      # A movie's frames change under the copy: tick_movies redoes it.
+      movie[:tint] = [copy, m] unless movie.nil?
+      $stderr.puts "[RENPY-ATL] #{matrix.nil? ? 'blur: a picture drawn blurred' : 'matrixcolor: a picture drawn through its matrix'}" if rec.nil?
+      @tinted.delete(rec) unless rec.nil?
+      @tinted.push([spr, src, m, copy])
+      # Assigning a bitmap resets the sprite's source rectangle.
+      box = spr.src_rect
+      keep = [box.x, box.y, box.width, box.height]
+      spr.bitmap = copy
+      spr.src_rect = RGSS::Rect.new(keep[0], keep[1], keep[2], keep[3])
+    end
+
+    # src into copy, blurred by m[1] and then through the matrix m[0].
+    def recolour(copy, src, m)
+      copy._blur_blt(src, m[1]) if m[1] > 0
+      copy._matrix_blt(m[1] > 0 ? copy : src, *m[0]) unless m[0].nil?
     end
 
     # `contains` blocks: each is a transform of its own on a sprite of its
@@ -958,6 +1006,7 @@ class RenpyVN
         return spec[2].nil? ? RGSS::Bitmap.new(1, 1) : build_image(spec[2], w, h)
       end
       rec[:loop] = spec[3]["loop"]
+      rec[:channel] = spec[3]["channel"] || "movie"
       rec[:sound] = movie_sprite_sound(rec)
       (@movies ||= []).push(rec)
       rec[:bitmap]
@@ -1032,7 +1081,7 @@ class RenpyVN
     def rewind_movie(rec)
       return false unless RGSS.video_rewind(rec[:handle])
       RGSS.video_rewind(rec[:mask]) if rec[:mask].is_a?(Integer)
-      RGSS::Audio.se_play(rec[:sound], movie_volume) if rec[:sound].is_a?(String)
+      RGSS::Audio.se_play(rec[:sound], movie_volume(rec[:channel])) if rec[:sound].is_a?(String)
       true
     end
 
@@ -1041,8 +1090,11 @@ class RenpyVN
       RGSS.video_close(rec[:mask]) if rec[:mask].is_a?(Integer)
     end
 
-    def movie_volume
-      (Renpy.mixer_gain(@store, "sfx") * 100).round
+    # A Movie's sound follows its channel's mixer: the one the channel was
+    # registered with, and music for Ren'Py's own "movie" channel.
+    def movie_volume(channel)
+      mixer = (@channel_mixers || {})[channel] || (channel == "movie" ? "music" : Renpy.mixer_of(channel))
+      (Renpy.mixer_gain(@store, mixer) * 100).round
     end
 
     # A Movie image's sound, on the SE channel at each pass: the WAV's path,
@@ -1056,7 +1108,7 @@ class RenpyVN
         @movie_wavs[rec[:path]] = RGSS.video_audio(rec[:path], wav) ? wav : nil
       end
       wav = @movie_wavs[rec[:path]]
-      RGSS::Audio.se_play(wav, movie_volume) unless wav.nil?
+      RGSS::Audio.se_play(wav, movie_volume(rec[:channel])) unless wav.nil?
       wav
     # StandardError: this mruby build defines no SystemCallError (CI).
     rescue StandardError => e
@@ -1076,15 +1128,19 @@ class RenpyVN
       @movies.dup.each do |rec|
         spr = rec[:spr]
         rec[:idle] = spr.nil? ? rec[:idle].to_i + 1 : 0
-        if rec[:idle] > 1 || (!spr.nil? && (spr.disposed? || !spr.bitmap.equal?(rec[:bitmap])))
+        tint = rec[:tint]
+        shows = spr.nil? || spr.disposed? ? false : (spr.bitmap.equal?(rec[:bitmap]) || (!tint.nil? && spr.bitmap.equal?(tint[0])))
+        if rec[:idle] > 1 || (!spr.nil? && !shows)
           close_movie(rec)
           rec[:bitmap].dispose
           @movies.delete(rec)
           $stderr.puts "[RENPY-MOVIE] #{rec[:file]}: closed"
+          next
         elsif !rec[:done] && !advance_movie(rec, rec[:loop])
           rec[:done] = true
           $stderr.puts "[RENPY-MOVIE] #{rec[:file]}: ended on its last frame"
         end
+        recolour(tint[0], rec[:bitmap], tint[1]) unless tint.nil? || tint[0].disposed?
       end
     end
 

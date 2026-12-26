@@ -295,7 +295,10 @@ module Renpy
       group = []
       @stmts.each_with_index do |s, i|
         label = close_tl_group(group, label, taken) if !group.empty? && s.indent != @stmts[group[0]].indent
-        if s.kind == :say
+        if s.kind == :say && s.who.nil? && menu_caption?(i)
+          # A menu's bare caption is no say: its translation is a string.
+          close_tl_group(group, label, taken)
+        elsif s.kind == :say
           group.push(i)
           close_tl_group(group, label, taken)
         elsif s.kind == :voice
@@ -1398,7 +1401,7 @@ module Renpy
 
   # Displayable classes drawn here; LayeredImage, Movie and the rest are
   # reported as unsupported.
-  IMAGE_CALLS = %w[Solid Composite LiveComposite Transform Image im.Scale im.Flip].freeze
+  IMAGE_CALLS = %w[Solid Composite LiveComposite Transform Image im.Scale im.Flip im.Grayscale im.Sepia].freeze
   # Transform properties applied to the image; others are logged as ignored.
   # rotate turns the sprite showing it (image.rb); crop cuts the drawn child.
   IMAGE_PROPS = %w[zoom xzoom yzoom alpha xalign yalign rotate].freeze
@@ -1412,7 +1415,8 @@ module Renpy
     m = s.match(/\A([A-Za-z_][\w.]*)\s*\((.*)\)\z/m)
     if !m.nil? && m[1] == "Movie"
       # [:movie, file, the still shown where it cannot play (or nil),
-      # {"loop", "size", "mask" (a second file, or true for side_mask)}];
+      # {"loop", "size", "mask" (a second file, or true for side_mask),
+      # "channel"}];
       # PlayScene#movie_bitmap opens it.
       _, kw = transition_args(m[2])
       still = [kw["image"], kw["start_image"]].find { |v| !v.nil? && v != "None" }
@@ -1421,7 +1425,8 @@ module Renpy
       return still || [:unsupported, "Movie"] if play.nil?
       size = Expr.value(kw["size"] || "None", {})
       return [:movie, play, still, { "loop" => kw["loop"] != "False", "size" => int_pair?(size) ? size : nil,
-                                     "mask" => kw["side_mask"] == "True" ? true : literal_of(kw["mask"].to_s) }]
+                                     "mask" => kw["side_mask"] == "True" ? true : literal_of(kw["mask"].to_s),
+                                     "channel" => literal_of(kw["channel"].to_s) }]
     end
     unless m.nil?
       spec = IMAGE_CALLS.include?(m[1]) ? call_spec(project, m[1], split_args(m[2]), depth) : nil
@@ -1477,6 +1482,16 @@ module Renpy
       ignored = []
       kw.each do |k, v|
         next if k == "child"
+        if k == "matrixcolor"
+          m = ColorMatrix.parse(v)
+          m.nil? ? ignored.push(k) : props[k] = m
+          next
+        end
+        if k == "blur"
+          n = Expr.value(v, {})
+          n.is_a?(Numeric) ? props[k] = n.to_f : ignored.push(k)
+          next
+        end
         n = Expr.value(v, {})
         if IMAGE_PROPS.include?(k) && n.is_a?(Numeric)
           props[k] = n.to_f
@@ -1489,6 +1504,9 @@ module Renpy
         end
       end
       [:transform, child.call(pos[0] || kw["child"]), props, ignored]
+    when "im.Grayscale", "im.Sepia"
+      m = ColorMatrix.parse(fn == "im.Sepia" ? "SepiaMatrix()" : "SaturationMatrix(0.0)")
+      [:transform, child.call(pos[0] || kw["im"]), { "matrixcolor" => m }, []]
     when "im.Scale"
       w = Expr.value(pos[1] || kw["width"] || "None", {})
       h = Expr.value(pos[2] || kw["height"] || "None", {})
@@ -1528,7 +1546,7 @@ module Renpy
     when :solid then "solid #{spec[1]}"
     when :composite then "composite #{spec[1]}x#{spec[2]} of #{spec[3].map { |p| describe_image(p[2]) }.join(', ')}"
     when :transform
-      props = spec[2].keys.sort.map { |k| "#{k}=#{spec[2][k]}" }.join(" ")
+      props = spec[2].keys.sort.map { |k| k == "matrixcolor" ? k : "#{k}=#{spec[2][k]}" }.join(" ")
       "transform #{props} of #{describe_image(spec[1])}"
     when :scale then "scale #{spec[2]}x#{spec[3]} of #{describe_image(spec[1])}"
     when :python then "displayable #{PyLib.native_name(spec[1])}"
@@ -1615,6 +1633,10 @@ module Renpy
         when "at"
           tag, name = v.split(":", 2)
           state["at"].push([tag, name])
+        when "from"
+          # The built-in position a tag's ATL transform started from.
+          tag, name = v.split(":", 2)
+          (state["from"] ||= []).push([tag, name])
         when "layer"
           # kind|frames|block key|statement text (see layer_rows).
           row = v.split("|", 4)
@@ -1651,7 +1673,7 @@ module Renpy
       args = text[at...j - 1]
       m = args.match(/\A\s*(?:name\s*=\s*)?["']([^"']+)["']/)
       next if m.nil?
-      b = args.match(/\bblock\s*=\s*(["']?)(\w+)\1/)
+      b = args.match(/\bblock\s*=\s*(["']?)([\w-]+)\1/)
       cds[m[1].strip.split.join(" ")] = b.nil? || b[2] == "False" ? nil : b[2]
     end
     cds

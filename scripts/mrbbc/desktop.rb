@@ -79,7 +79,7 @@ closed_srcs += %w[wolf data_wolf data vars save_data interpreter runtime].map { 
 closed_srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image statement pylib displayable]
                .map { |name| "#{ROOT}/mruby-renpy/mrblib/#{name}.rb" } + ["#{ROOT}/mruby-renpy/mrblib_mrbbc/native_py_off.rb"]
 # NScripter: Ruby only, in mrbgem.rake's load order
-closed_srcs += %w[nscr archive interpreter runtime].map { |f| "#{ROOT}/mruby-nscr/mrblib/#{f}.rb" }
+closed_srcs += %w[nscr archive save interpreter runtime menu].map { |f| "#{ROOT}/mruby-nscr/mrblib/#{f}.rb" }
 # RPG Tsukuru Dante98 / Dante98 II: OpenDT's engines are native; this is their frame loop
 closed_srcs << "#{ROOT}/mruby-dante98/mrblib/dante98.rb"
 # the XP module: rgss_library.rb without the fill-ins for mruby (Errno, Module, Time, String, Dir): the runtime has its
@@ -525,10 +525,10 @@ if WASM
 end
 
 # 4. The programs the engine runs on a game's scripts (xp_world.cxx), native so that the host needs no Ruby. Put next
-# to the executable (RPGMAKER_XP_TOOLS): mrbc_rb compiled by mrbbc itself (nfcxx's native/build.rb, with QBE), and the
+# to the executable (RPGMAKER_XP_TOOLS): mrbc_rb compiled by mrbbc itself (nfcxx's native/build.rb, with its pathb-cg), and the
 # lowerer.
 # XP_TOOLS_QBE_TARGET (a cross build): they are the target's, built with CC and CXX (XP_TOOLS_LDFLAGS added to the
-# lowerer's link), mrbc_rb's assembly QBE's for that target.
+# lowerer's link), mrbc_rb's assembly pathb-cg's for that target.
 tools_out = ENV.fetch('RPGMAKER_XP_TOOLS', File.join(out, 'xp-tools'))
 qbe_target = ENV['XP_TOOLS_QBE_TARGET'].to_s
 FileUtils.mkdir_p(tools_out)
@@ -542,18 +542,20 @@ compiler = File.join(tools_out, 'mrbc_rb')
 inputs = Dir[File.join(NFCXX, '{bc2cpp/tools/{mrbc_rb,bc2cpp,script_world},tests/mrbbc/runtime}/**/*.{rb,c,h}'),
              File.join(NFCXX, 'scripts/pathb-qbe-emit.rb')] + [lower]
 if !File.executable?(compiler) || inputs.any? { |f| File.mtime(f) > File.mtime(compiler) }
-  # QBE built in a copy, so the submodule stays clean (as nfcxx's scripts/setup-qbe.sh does)
-  qbe = File.join(work, 'qbe')
-  abort 'run: git -C 3rd/nfcxx submodule update --init 3rd/qbe' unless File.exist?(File.join(NFCXX, '3rd/qbe/Makefile'))
-  FileUtils.rm_rf(qbe)
-  FileUtils.cp_r(File.join(NFCXX, '3rd/qbe'), qbe)
-  FileUtils.rm_f([File.join(qbe, '.git'), File.join(qbe, 'config.h')])
-  run!('make', '-C', qbe)
-  qbe_cmd = File.join(qbe, 'qbe')
+  # nfcxx's own code generator (tools/pathb-cg, which takes QBE's command line), built in the work directory so the
+  # submodule stays clean. A host tool: the host's C++ compiler also in a cross build (HOST_CXX, default c++).
+  qbe_cmd = File.join(work, 'pathb-cg')
+  cg_srcs = Dir[File.join(NFCXX, 'tools/pathb-cg/*.cpp')].sort
+  abort 'nfcxx has no tools/pathb-cg: is 3rd/nfcxx checked out?' if cg_srcs.empty?
+  cg_deps = cg_srcs + Dir[File.join(NFCXX, 'tools/pathb-cg/*.h')]
+  if !File.executable?(qbe_cmd) || cg_deps.any? { |f| File.mtime(f) > File.mtime(qbe_cmd) }
+    run!(*Shellwords.split(ENV.fetch('HOST_CXX', 'c++')), '-O2', '-std=c++17', *cg_srcs, '-o', qbe_cmd)
+  end
   unless qbe_target.empty?
-    # build.rb runs QBE with no target option
+    # build.rb runs the generator with no target option
+    host_cmd = qbe_cmd
     qbe_cmd = File.join(work, 'qbe-target')
-    File.write(qbe_cmd, "#!/bin/sh\nexec #{Shellwords.escape(File.join(qbe, 'qbe'))} -t #{Shellwords.escape(qbe_target)} \"$@\"\n")
+    File.write(qbe_cmd, "#!/bin/sh\nexec #{Shellwords.escape(host_cmd)} -t #{Shellwords.escape(qbe_target)} \"$@\"\n")
     File.chmod(0o755, qbe_cmd)
   end
   env = { 'QBE' => qbe_cmd, 'BC2CPP_MRBBC_LOWER' => lower }
