@@ -986,6 +986,44 @@ assert "RGSS::Bitmap _mesh_blt draws triangles by their depth" do
   assert_true (at.call(dst, 6, 1)[0] - 77).abs < 2
 end
 
+assert "RGSS::Bitmap _depth_cut clears what lies behind what was drawn before" do
+  flat = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+  full = lambda do
+    b = RGSS::Bitmap.new(8, 4)
+    b.fill_rect(0, 0, 8, 4, RGSS::Color.new(255, 0, 0, 255))
+    b
+  end
+  row = lambda { |b, y| (0...8).map { |x| b.get_pixel(x, y).alpha.to_i > 0 ? 1 : 0 } }
+  pic = full.call
+  # A picture on the screen from (10, 20) whose depth is dz * x + z.
+  at = lambda { |b, dz, z| [b, 0, 0, 8, 4, flat[0, 2] + [-10.0, 0.0, 1.0, -20.0] + flat[6, 3], [dz, 0.0, z], 0.5, 2.0] }
+  dst = full.call
+  dst._depth_cut(10, 20, [at.call(pic, 0.0, 0.0), at.call(pic, 1.0, -4.0)])
+  assert_equal [1, 1, 1, 1, 0, 0, 0, 0], row.call(dst, 2)
+  # In one plane, neither hides the other.
+  dst = full.call
+  dst._depth_cut(10, 20, [at.call(pic, 0.5, 1.0), at.call(pic, 0.5, 1.0)])
+  assert_equal [1] * 8, row.call(dst, 0)
+  # Clear pixels hide as well, but for those further than 8 from the rest.
+  ring = RGSS::Bitmap.new(30, 30)
+  ring.fill_rect(15, 12, 1, 1, RGSS::Color.new(0, 0, 255, 255))
+  ring.fill_rect(17, 14, 1, 1, RGSS::Color.new(0, 0, 255, 255))
+  dst = full.call
+  dst._depth_cut(10, 20, [at.call(pic, 0.0, 0.0), [ring, 0, 0, 30, 30, [1.0, 0.0, -7.0, 0.0, 1.0, -17.0, 0.0, 0.0, 1.0], [0.0, 0.0, 5.0], 0.5, 2.0]])
+  assert_equal [1] * 8, row.call(dst, 0)
+  assert_equal [1, 1, 1, 1, 0, 0, 0, 0], row.call(dst, 1)
+  # A mesh keeps its own depths: none where it did not draw.
+  floats = lambda { |*n| [n.pack("e*"), 0, 0, 5126, 3, n.size / 3] }
+  eye = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+  mesh = RGSS::Bitmap.new(8, 4)
+  mesh._mesh_blt([[nil, [0.0, 1.0, 0.0, 1.0], nil, false, 0, eye, 2, floats.call(0, 0, 3, 3, 0, 3, 3, 4, 3, 0, 4, 3), nil, nil, nil]], 0.5, 2.0, true)
+  dst = full.call
+  dst._depth_cut(10, 20, [at.call(pic, 0.0, 0.0), [mesh, 10, 20]])
+  assert_equal [0, 0, 0, 1, 1, 1, 1, 1], row.call(dst, 1)
+  mesh._depth_cut(10, 20, [[mesh, 10, 20], at.call(pic, 2.0, 0.0)])
+  assert_equal [1, 1, 0, 0, 0, 0, 0, 0], row.call(mesh, 1)
+end
+
 assert "RGSS::Bitmap wave_blt" do
   src = RGSS::Bitmap.new(4, 4)
   src.fill_rect(0, 0, 4, 4, RGSS::Color.new(0, 128, 0, 255))

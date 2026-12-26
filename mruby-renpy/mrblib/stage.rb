@@ -256,26 +256,22 @@ module Renpy
       out
     end
 
-    # Which of two solids is nearer where both are drawn: 1 for a, -1 for b,
-    # 0 when they do not meet on the screen or lie in one plane. One place
-    # tells for all of it unless they cut through each other.
-    def self.nearer(a, b)
+    # Whether solid b may hide a part of a, drawn after it: how near they are
+    # is linear on the screen, so a corner of where they meet tells.
+    def self.hides?(b, a)
       p = a[:box]
       q = b[:box]
-      return 0 if p[0] >= q[2] || q[0] >= p[2] || p[1] >= q[3] || q[1] >= p[3]
+      return false if p[0] >= q[2] || q[0] >= p[2] || p[1] >= q[3] || q[1] >= p[3]
       pts = a[:outline]
       other = b[:outline]
       turn = area(other) < 0 ? -1.0 : 1.0
       other.each_with_index do |e, i|
         s = other[i - 1]
         pts = clip(pts) { |x, y| ((e[0] - s[0]) * (y - s[1]) - (e[1] - s[1]) * (x - s[0])) * turn }
-        return 0 if pts.size < 3
+        return false if pts.size < 3
       end
-      return 0 if area(pts).abs < 1.0
-      x = pts.map(&:first).sum / pts.size
-      y = pts.map { |c| c[1] }.sum / pts.size
-      d = height_at(a, x, y) - height_at(b, x, y)
-      d.abs < 0.01 ? 0 : (d > 0 ? 1 : -1)
+      return false if area(pts).abs < 1.0
+      pts.any? { |x, y| depths(b, x, y)[1] > depths(a, x, y)[0] + 0.01 }
     end
 
     def self.area(pts)
@@ -284,31 +280,13 @@ module Renpy
       sum / 2.0
     end
 
-    def self.height_at(s, x, y)
+    # The least and greatest a solid's depth can be at a point: a picture's
+    # own, or a model's `span`.
+    def self.depths(s, x, y)
+      return s[:span] unless s[:span].nil?
       u, v, k = point(s[:inv], x, y)
-      (s[:z][0] * u + s[:z][1] * v) / k + s[:z][2]
-    end
-
-    # The indexes of solids in an order to draw them that leaves the nearer
-    # over the farther, and as given where that does not matter. Pictures
-    # that lie over each other in a ring keep their order.
-    def self.depth_order(solids)
-      left = (0...solids.size).to_a
-      under = left.map { [] }
-      left.each do |i|
-        (0...i).each do |j|
-          d = nearer(solids[i], solids[j])
-          under[i].push(j) if d > 0
-          under[j].push(i) if d < 0
-        end
-      end
-      out = []
-      until left.empty?
-        i = left.find { |k| under[k].none? { |j| left.include?(j) } } || left[0]
-        out.push(i)
-        left.delete(i)
-      end
-      out
+      z = s[:z][0] * u + s[:z][1] * v + s[:z][2] * k
+      [z, z]
     end
 
     def self.point(h, u, v)
@@ -608,9 +586,12 @@ class RenpyVN
         spr.visible = false
         return
       end
-      unless sp[:solids].nil?
-        solid = Renpy::Stage.solid(map, Renpy::Stage.heights(m, flat), w, h, near)
-        sp[:solids].push([spr, solid]) unless solid.nil?
+      solid = sp[:solids].nil? ? nil : Renpy::Stage.solid(map, Renpy::Stage.heights(m, flat), w, h, near)
+      unless solid.nil?
+        solid[:cuts] = depth_cuts(sp[:solids], solid)
+        solid[:picture] = [spr.bitmap, box.x, box.y, w, h, solid[:inv], solid[:z], near, far]
+        sp[:solids].push(solid)
+        return warp_sprite(spr, map, box, near, far, live, solid) unless solid[:cuts].empty?
       end
       up = ws.min < near || ws.max > far ? nil : Renpy::Stage.upright(map, w, h)
       return warp_sprite(spr, map, box, near, far, live) if up.nil?
@@ -628,17 +609,20 @@ class RenpyVN
       !@models.nil? && !@models.empty? && layer_sprites("master").any? { |s| !model_of(s).nil? }
     end
 
-    # gl_depth: the sprites drawn change places in the order they are drawn
-    # in, so that the nearer are over the farther. Whole pictures only: two
-    # that cut through each other do not.
-    def sort_depth(solids)
-      return if solids.nil? || solids.size < 2
-      shown = solids.each_with_index.sort_by { |q, i| [sprite_num(q[0].z, 0), i] }.map(&:first)
-      key = shown.map { |_, s| [s[:outline], s[:z]] }
-      @depth_order = [key, Renpy::Stage.depth_order(shown.map { |q| q[1] })] unless !@depth_order.nil? && @depth_order[0] == key
-      z = nil
-      zs = shown.map { |q| z = z.nil? ? sprite_num(q[0].z, 0) : [sprite_num(q[0].z, 0), z + 1].max }
-      @depth_order[1].each_with_index { |i, n| shown[i][0].z = zs[n] unless shown[i][0].z == zs[n] }
+    # gl_depth: the solids drawn before that may hide a part of solid. As in
+    # Ren'Py the order drawn in stays, and what is clear in a nearer picture
+    # still hides what is drawn after it.
+    def depth_cuts(solids, solid)
+      solids.select { |s| Renpy::Stage.hides?(s, solid) }
+    end
+
+    # What is kept to tell whether a cut picture is still right.
+    def cuts_key(cuts)
+      cuts.map { |s| [s[:picture], s[:m]] }
+    end
+
+    def cut_depth(out, x, y, picture, cuts)
+      out._depth_cut(x, y, [picture] + cuts.map { |s| s[:picture] }) unless cuts.empty?
     end
 
     # The sprite's own placement as a plane map of its picture.
@@ -691,7 +675,7 @@ class RenpyVN
 
     # The sprite shows its picture as the map draws it on a bitmap of the
     # part of the screen it covers. Kept while nothing about it changes.
-    def warp_sprite(spr, map, box, near, far, live)
+    def warp_sprite(spr, map, box, near, far, live, solid = nil)
       l, t, r, b = Renpy::Stage.reach(map, box.width, box.height, near, RGSS::Graphics.width, RGSS::Graphics.height)
       inv = r <= l || b <= t ? nil : Renpy::Stage.inverse(map)
       if inv.nil?
@@ -700,12 +684,14 @@ class RenpyVN
       end
       src = spr.bitmap
       tint = (@tinted || []).find { |q| q[0].equal?(spr) }
-      key = [map, tint.nil? ? nil : tint[2], [box.x, box.y, box.width, box.height], [l, t, r, b]]
+      cuts = solid.nil? ? [] : solid[:cuts]
+      key = [map, tint.nil? ? nil : tint[2], [box.x, box.y, box.width, box.height], [l, t, r, b], cuts_key(cuts)]
       rec = warped(spr)
       if rec[1] != key || !src.equal?(rec[3]) || live || redrawn_in_place?(spr, src, tint)
         out = warped_bitmap(rec, r - l, b - t)
         out._warp_blt(src, box.x, box.y, box.width, box.height,
                       *Renpy::Stage.from(inv, l, t), near, far)
+        cut_depth(out, l, t, solid[:picture], cuts) unless solid.nil?
         rec[1] = key
         rec[3] = src
       end

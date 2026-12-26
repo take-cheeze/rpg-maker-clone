@@ -2453,7 +2453,7 @@ assert "Renpy::ATL places in 3D and interpolates it" do
   assert_equal [-30.0, 0.0, -50.0], [m[3], m[7], m[11]]
 end
 
-assert "Renpy::Stage orders pictures by depth and culls the side turned away" do
+assert "Renpy::Stage tells which pictures hide others and culls the side turned away" do
   st = Renpy::Stage
   view = st.projection(1280, 720, [100, 834, 100_000])
   solid = lambda do |m, x, y, w, h|
@@ -2465,15 +2465,18 @@ assert "Renpy::Stage orders pictures by depth and culls the side turned away" do
   front = solid.call(st.offset(0, 0, 100), 400, 100, 300, 500)
   flat = solid.call(st::IDENTITY, 500, 100, 300, 500)
   aside = solid.call(st.offset(0, 0, 200), 1000, 100, 50, 50)
-  assert_equal [1, -1, 0], [st.nearer(front, back), st.nearer(back, front), st.nearer(front, aside)]
-  assert_equal [1, 2, 0], st.depth_order([front, back, flat])
-  assert_equal [0, 1], st.depth_order([flat, flat])
+  assert_equal [true, false, false, false], [[front, back], [back, front], [front, aside], [flat, flat]].map { |b, a| st.hides?(b, a) }
+  # Two that cross hide a part of each other.
+  across = solid.call(st.mul(st.offset(650, 0, 0), st.rotate(0, 40, 0)), -100, 100, 200, 500)
+  assert_equal [true, true], [st.hides?(across, flat), st.hides?(flat, across)]
+  span = front.merge(span: [-50.0, 50.0])
+  assert_equal [true, true, false], [st.hides?(span, flat), st.hides?(flat, span), st.hides?(back, span)]
   # A floor whose middle is nearer than what stands on its far end, with an
   # edge behind the camera.
   floor = solid.call(st.mul(st.offset(0, 600, 0), st.rotate(90, 0, 0)), 0, -900, 1280, 1800)
   far = solid.call(st.offset(0, 0, -500), 500, 100, 200, 499)
   assert_true (floor[:box][3] - 2360).abs < 5
-  assert_equal [1, 0], st.depth_order([far, floor])
+  assert_equal [false, true], [st.hides?(floor, far), st.hides?(far, floor)]
   at = lambda { |m| st.plane(st.mul(view, m), [1.0, 0.0, -50.0, 0.0, 1.0, -50.0]) }
   turned = at.call(st.mul(st.offset(640, 360, 0), st.rotate(0, 150, 0)))
   shown = at.call(st.mul(st.offset(640, 360, 0), st.rotate(0, 30, 0)))

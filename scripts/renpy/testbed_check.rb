@@ -3234,7 +3234,7 @@ Dir.mktmpdir do |tmp|
      "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}]}
   JSON
   drawn = []
-  RGSS::Bitmap.define_method(:_mesh_blt) do |meshes, near, far|
+  RGSS::Bitmap.define_method(:_mesh_blt) do |meshes, near, far, _keep = false|
     drawn.push([meshes, near, far])
     true
   end

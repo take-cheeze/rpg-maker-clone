@@ -458,11 +458,12 @@ class RenpyVN
       @bases[d[:base]] = b
     end
 
-    # d drawn on b, whose top left corner is the screen's (x, y).
-    def model_onto(b, d, m, view, x, y, near, far)
+    # d drawn on b, whose top left corner is the screen's (x, y). keep: b
+    # keeps how near it is at each pixel.
+    def model_onto(b, d, m, view, x, y, near, far, keep = false)
       list = Renpy::Model.meshes(d, Renpy::Stage.mul([1.0, 0.0, 0.0, -x.to_f, 0.0, 1.0, 0.0, -y.to_f, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0], m),
                                  view, model_base(d))
-      $stderr.puts "[RENPY-MODEL] #{d[:file]}: a mesh reaches past the file's end" unless b._mesh_blt(list, near, far) || list.empty?
+      $stderr.puts "[RENPY-MODEL] #{d[:file]}: a mesh reaches past the file's end" unless b._mesh_blt(list, near, far, keep) || list.empty?
     end
 
     private
@@ -524,19 +525,24 @@ class RenpyVN
         spr.visible = false
         return
       end
-      unless sp[:solids].nil?
-        z = pts.map { |p| p[2] }.sum / 8
-        sp[:solids].push([spr, { outline: [[l, t], [r, t], [r, b], [l, b]], box: [l, t, r, b], inv: [1, 0, 0, 0, 1, 0, 0, 0, 1], z: [0, 0, z] }])
-      end
       rec = warped(spr)
-      key = [m, [l, t, r, b]]
+      cuts = []
+      unless sp[:solids].nil?
+        span = pts.map { |p| p[2] / [p[3], near].max }.minmax
+        solid = { outline: [[l, t], [r, t], [r, b], [l, b]], box: [l, t, r, b], span: span, m: m }
+        cuts = depth_cuts(sp[:solids], solid)
+        sp[:solids].push(solid)
+      end
+      key = [m, [l, t, r, b], cuts_key(cuts)]
       if rec[1] != key || !rec[3].equal?(d)
         out = warped_bitmap(rec, r - l, b - t)
         out.clear
-        painter.model_onto(out, d, m, stage.mul(sp[:view], own), l, t, near, far)
+        painter.model_onto(out, d, m, stage.mul(sp[:view], own), l, t, near, far, !solid.nil?)
+        cut_depth(out, l, t, [out, l, t], cuts)
         rec[1] = key
         rec[3] = d
       end
+      solid[:picture] = [rec[2], l, t] unless solid.nil?
       show_warped(spr, rec, l, t)
     end
   end
