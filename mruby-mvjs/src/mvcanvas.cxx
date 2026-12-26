@@ -640,6 +640,38 @@ JSValue js_draw_image(JSContext* ctx,
   x1 = std::min(x1, dst->w);
   y1 = std::min(y1, dst->h);
 
+  // Without rotation or skew the source column depends on the device column
+  // alone and the source row on the device row, so each is worked out once.
+  if (mb == 0 && mc == 0) {
+    static std::vector<int> columns;
+    columns.clear();
+    for (int px = x0; px < x1; ++px) {
+      const double u = md * (px - me) * invdet;
+      const int sxx = u < dx || u >= dx + dw
+                          ? -1
+                          : static_cast<int>(sx + (u - dx) * sw / dw);
+      columns.push_back(sxx < src->w ? sxx : -1);
+    }
+    for (int py = y0; py < y1; ++py) {
+      const double v = ma * (py - mf) * invdet;
+      if (v < dy || v >= dy + dh)
+        continue;
+      const int syy = static_cast<int>(sy + (v - dy) * sh / dh);
+      if (syy < 0 || syy >= src->h)
+        continue;
+      const uint8_t* row = &src->px[static_cast<size_t>(syy) * src->w * 4];
+      uint8_t* d = &dst->px[(static_cast<size_t>(py) * dst->w + x0) * 4];
+      for (const int sxx : columns) {
+        if (sxx >= 0) {
+          const uint8_t* sp = row + static_cast<size_t>(sxx) * 4;
+          blend_mode(d, sp[0], sp[1], sp[2], sp[3] * ga / 255, mode);
+        }
+        d += 4;
+      }
+    }
+    return JS_UNDEFINED;
+  }
+
   for (int py = y0; py < y1; ++py) {
     for (int px = x0; px < x1; ++px) {
       // Inverse-transform the device pixel back to user space.
@@ -838,6 +870,25 @@ std::vector<double> js_num_array(JSContext* ctx, JSValueConst v) {
     out.push_back(d);
   }
   return out;
+}
+
+// The bytes of a view of bytes (Uint8Array, Uint8ClampedArray), borrowed: valid
+// while the view is and no script runs. Null, with nothing pending, for
+// anything else.
+uint8_t* js_byte_view(JSContext* ctx, JSValueConst v, size_t* len) {
+  size_t off = 0, bpe = 0, size = 0;
+  JSValue ab = JS_GetTypedArrayBuffer(ctx, v, &off, len, &bpe);
+  if (JS_IsException(ab)) {
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    return nullptr;
+  }
+  uint8_t* p = JS_GetArrayBuffer(ctx, &size, ab);
+  JS_FreeValue(ctx, ab);
+  if (!p) {
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    return nullptr;
+  }
+  return bpe == 1 && off + *len <= size ? p + off : nullptr;
 }
 
 // Sample a sorted gradient (parallel offset/channel arrays) at position t in
@@ -1055,8 +1106,8 @@ JSValue js_fill_polygon(JSContext* ctx,
   return JS_UNDEFINED;
 }
 
-// __mv_canvasGetPixel(handle, x, y) -> [r, g, b, a] (used by tests and by the
-// getImageData path). Out-of-range reads return transparent black.
+// __mv_canvasGetPixel(handle, x, y) -> [r, g, b, a] (used by tests).
+// Out-of-range reads return transparent black.
 JSValue js_get_pixel(JSContext* ctx,
                      JSValueConst,
                      int argc,
@@ -1072,7 +1123,35 @@ JSValue js_get_pixel(JSContext* ctx,
   return arr;
 }
 
-// __mv_canvasPutData(handle, dx, dy, w, h, data)
+// __mv_canvasGetData(handle, x, y, w, h, bytes): the w*h block at (x, y) into
+// `bytes`, a zeroed Uint8ClampedArray, which what lies outside the canvas
+// stays.
+JSValue js_get_data(JSContext* ctx,
+                    JSValueConst,
+                    int argc,
+                    JSValueConst* argv) {
+  Canvas* c = canvas_get(ai(ctx, argc, argv, 0));
+  if (!c || argc < 6)
+    return JS_UNDEFINED;
+  const int64_t x = ai(ctx, argc, argv, 1), y = ai(ctx, argc, argv, 2);
+  const int64_t w = ai(ctx, argc, argv, 3), h = ai(ctx, argc, argv, 4);
+  size_t len = 0;
+  uint8_t* out = js_byte_view(ctx, argv[5], &len);
+  if (w <= 0 || h <= 0 || !out || len < static_cast<size_t>(w * h) * 4)
+    return JS_UNDEFINED;
+  const int64_t xa = std::max<int64_t>(x, 0);
+  const int64_t xb = std::min<int64_t>(x + w, c->w);
+  const int64_t ya = std::max<int64_t>(y, 0);
+  const int64_t yb = std::min<int64_t>(y + h, c->h);
+  if (xa >= xb)
+    return JS_UNDEFINED;
+  for (int64_t r = ya; r < yb; ++r)
+    std::memcpy(out + ((r - y) * w + (xa - x)) * 4, &c->px[(r * c->w + xa) * 4],
+                static_cast<size_t>(xb - xa) * 4);
+  return JS_UNDEFINED;
+}
+
+// __mv_canvasPutData(handle, dx, dy, w, h, data, clamped)
 // Write a w*h block of RGBA bytes (a flat [r,g,b,a,...] array-like, as
 // produced by getImageData or handed in raw) into the canvas at (dx, dy). Per
 // the canvas spec putImageData *replaces* pixels (no source-over blend) and
@@ -1084,6 +1163,7 @@ JSValue js_get_pixel(JSContext* ctx,
 // (js_num_array, by .length and index) so a caller handing in a plain array
 // or object literal directly -- as a synthetic ImageData, or a value read
 // back out of range some other way -- still gets a spec-correct result.
+// `clamped` says `data` is a Uint8ClampedArray, whose rows are copied whole.
 JSValue js_put_data(JSContext* ctx,
                     JSValueConst,
                     int argc,
@@ -1095,6 +1175,23 @@ JSValue js_put_data(JSContext* ctx,
   const int w = ai(ctx, argc, argv, 3), h = ai(ctx, argc, argv, 4);
   if (w <= 0 || h <= 0)
     return JS_UNDEFINED;
+  if (ai(ctx, argc, argv, 6)) {
+    size_t len = 0;
+    const uint8_t* in = js_byte_view(ctx, argv[5], &len);
+    if (!in || len < static_cast<size_t>(w) * h * 4)
+      return JS_UNDEFINED;
+    const int64_t xa = std::max(dx, 0);
+    const int64_t xb = std::min<int64_t>(int64_t{dx} + w, c->w);
+    const int64_t ya = std::max(dy, 0);
+    const int64_t yb = std::min<int64_t>(int64_t{dy} + h, c->h);
+    if (xa >= xb)
+      return JS_UNDEFINED;
+    for (int64_t r = ya; r < yb; ++r)
+      std::memcpy(&c->px[(r * c->w + xa) * 4],
+                  in + ((r - dy) * w + (xa - dx)) * 4,
+                  static_cast<size_t>(xb - xa) * 4);
+    return JS_UNDEFINED;
+  }
   const std::vector<double> data = js_num_array(ctx, argv[5]);
   if (data.size() < static_cast<size_t>(w) * h * 4)
     return JS_UNDEFINED;
@@ -1459,13 +1556,7 @@ const char* kCanvasPreamble = R"MVJS(
     // not have -- see the TypeError this used to throw, caught booting a real
     // MV game (Lunatic-Core) into its title-screen snapshot transition.
     var data = new Uint8ClampedArray(w * h * 4);
-    var idx = 0;
-    for (var j = 0; j < h; j++) {
-      for (var i = 0; i < w; i++) {
-        var p = g.__mv_canvasGetPixel(this.__h, (x | 0) + i, (y | 0) + j);
-        data[idx++] = p[0]; data[idx++] = p[1]; data[idx++] = p[2]; data[idx++] = p[3];
-      }
-    }
+    g.__mv_canvasGetData(this.__h, x | 0, y | 0, w, h, data);
     return { width: w, height: h, data: data };
   };
   // putImageData(imageData, dx, dy): write pixels straight back (no blend, no
@@ -1476,7 +1567,8 @@ const char* kCanvasPreamble = R"MVJS(
     if (!imageData || !imageData.data) return;
     g.__mv_canvasPutData(this.__h, dx | 0, dy | 0,
                          imageData.width | 0, imageData.height | 0,
-                         imageData.data);
+                         imageData.data,
+                         imageData.data instanceof Uint8ClampedArray ? 1 : 0);
   };
   // Pixel (em) size from a CSS font shorthand, e.g. '28px GameFont' -> 28.
   function fontPx(s) {
@@ -2009,6 +2101,7 @@ void mv_install_canvas(JSContext* ctx) {
   install(ctx, global, "__mv_canvasClearRect", js_clear_rect, 5);
   install(ctx, global, "__mv_canvasDrawImage", js_draw_image, 18);
   install(ctx, global, "__mv_canvasGetPixel", js_get_pixel, 3);
+  install(ctx, global, "__mv_canvasGetData", js_get_data, 6);
   install(ctx, global, "__mv_canvasPutData", js_put_data, 6);
   install(ctx, global, "__mv_canvasDrawText", js_draw_text, 17);
   install(ctx, global, "__mv_canvasFillGradient", js_fill_gradient, 15);
