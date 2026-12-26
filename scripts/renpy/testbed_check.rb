@@ -3140,7 +3140,7 @@ Dir.mktmpdir do |tmp|
       3.times { scene.update }
     end
   end
-  want = [[true, nil], [false, [100, 720]], [false, [30, 40]], [true, nil], [false, nil]]
+  want = [[true, nil], [false, [100, 0]], [false, [30, 40]], [true, nil], [false, nil]]
   at_errors.push "backgrounds #{got.inspect}" unless got == want
   at_errors.push "unread lines" if log.include?("not understood")
   if at_errors.empty?
@@ -3160,7 +3160,7 @@ STAGE_SRC = <<~RPY
       camera:
           perspective (1, 500, 9000)
           linear 1.0 xpos 100
-      show card:
+      show card at center:
           zpos 250
           matrixtransform RotateMatrix(0, 0, 0)
           linear 1.0 matrixtransform RotateMatrix(0, 0, 90)
@@ -3354,7 +3354,7 @@ Dir.mktmpdir do |tmp|
   look = lambda do |sc|
     nest = sc.instance_variable_get(:@atl)["card"]
     next nil if nest.nil?
-    # The stand-in image has no size, so its foot is where it stands.
+    # The stand-in image has no size of its own.
     m = nest.passes(100, 80).last[:m]
     [nest.class, nest.alpha, [m[0], m[5], m[3], m[7]].map { |v| v.round(3) }]
   end
@@ -3371,7 +3371,7 @@ Dir.mktmpdir do |tmp|
     20.times { scene.update }
   end
   want = look.call(scene)
-  ns_errors.push "shown #{want.inspect}" unless want == [Renpy::Nest, 0.5, [1.5, 1.5, 0.0, 720.0]]
+  ns_errors.push "shown #{want.inspect}" unless want == [Renpy::Nest, 0.5, [1.5, 1.5, 0.0, 600.0]]
   press.call(RGSS::Input::C)
   saved = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
   loaded = nil
@@ -3389,6 +3389,74 @@ Dir.mktmpdir do |tmp|
     puts "  ok: shown, from a save slot and across rollback"
   else
     ns_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# A transform shown on an image that has one goes on from what that set; with
+# neither a position nor an image before it, it stands in the top left corner.
+KEPT_STATE_SRC = <<~RPY
+  image card = "a.png"
+  transform small:
+      zoom 0.25 xpos 200 matrixcolor TintMatrix("#f00")
+  transform low:
+      ypos 300
+  label start:
+      show card at small
+      "One."
+      show card at low
+      "Two."
+      show card at right
+      "Three."
+      hide card
+      show card
+      show card at low
+      "Four."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", KEPT_STATE_SRC)
+  File.write("#{tmp}/game/a.png", "")
+  kept_errors = []
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  look = lambda do |sc|
+    pl = sc.instance_variable_get(:@atl)["card"]
+    spr = sc.instance_variable_get(:@shown)["card"]
+    [spr.x, spr.y, pl.nil? ? nil : [pl.zoom, pl.matrix.nil?]]
+  end
+  press = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+      3.times { scene.update }
+    end
+  end
+  quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    20.times { scene.update }
+  end
+  want = [[200, 0, [0.25, false]], [200, 300, [0.25, false]], [1280, 720, [0.25, false]], [640, 300, [1.0, true]]]
+  want.each_with_index do |w, i|
+    press.call(RGSS::Input::C) if i > 0
+    kept_errors.push "line #{i + 1}: #{look.call(scene).inspect}, want #{w.inspect}" unless look.call(scene) == w
+    saved = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
+    loaded = nil
+    quietly do
+      loaded = RenpyVN::PlayScene.new(proj, proj.stmts, saved["pc"].to_i, -> {}, saved)
+      3.times { loaded.update }
+    end
+    kept_errors.push "line #{i + 1} loaded #{look.call(loaded).inspect}, want #{w.inspect}" unless look.call(loaded) == w
+  end
+  2.times { press.call(RGSS::Input::L) }
+  kept_errors.push "rolled back #{look.call(scene).inspect}, want #{want[1].inspect}" unless look.call(scene) == want[1]
+  if kept_errors.empty?
+    puts "== kept transforms"
+    puts "  ok: carried to the next transform, from a save slot and across rollback"
+  else
+    kept_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end
@@ -5603,8 +5671,8 @@ Dir.mktmpdir do |tmp|
   end
   errs = []
   ["[RENPY] scene: cleared layer, no image", "[RENPY-SHOW] bg a -> image:bg a", "[RENPY-SHOW] zorder 5",
-   "[RENPY-AT] dot slide 100,720", "[RENPY-SHOW] behind dot", "[RENPY-AT] s2 left 0,720", "[RENPY-HIDE] dot",
-   "[RENPY-ATL] flyer (show block): linear 0.5 ypos 200 (640,50 -> 640,200)",
+   "[RENPY-AT] dot slide 100,0", "[RENPY-SHOW] behind dot", "[RENPY-AT] s2 left 0,720", "[RENPY-HIDE] dot",
+   "[RENPY-ATL] flyer (show block): linear 0.5 ypos 200 (0,50 -> 0,200)",
    "[RENPY-DIALOGUE] flown"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
   if errs.empty?
     puts "== Python image calls"

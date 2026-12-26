@@ -873,11 +873,11 @@ class RenpyVN
     end
 
     # The player of an image under several transforms (pick_transform's list).
-    def nest_player(tag, names, w, h, b, from, event)
+    def nest_player(tag, names, w, h, b, event)
       $stderr.puts "[RENPY-ATL] #{tag}: #{names.size} transforms, one in another"
-      Renpy::Nest.new(names.each_with_index.map do |n, i|
+      Renpy::Nest.new(names.map do |n|
         label = n.include?(":") ? "#{tag} (show block)" : "#{tag} #{n}"
-        Renpy::ATL.new(layer_instrs(n), label, w, h, b.width, b.height, i == 0 ? from : "default", event)
+        Renpy::ATL.new(layer_instrs(n), label, w, h, b.width, b.height, "topleft", event)
       end)
     end
 
