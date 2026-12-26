@@ -614,7 +614,7 @@ module Renpy
     SHAPE_PROPS = (%w[crop_relative xtile ytile xpan ypan xysize size xsize ysize maxsize fit corner1 corner2 crop
                       zoom xzoom yzoom zzoom] + Renpy::Stage::NUMBERS + Renpy::Stage::VALUES).freeze
     # Transform properties read here; others are logged once.
-    TRANSFORM_PROPS = (SHAPE_PROPS + %w[rotate rotate_pad alpha subpixel function transform_anchor additive blend fps
+    TRANSFORM_PROPS = (SHAPE_PROPS + %w[rotate rotate_pad alpha subpixel function transform_anchor additive blend fps nearest
                                         matrixcolor blur shader mesh mesh_pad events show_cancels_hide]).freeze
 
     # The ATL player that holds a Transform's shape properties, over a child
@@ -634,10 +634,12 @@ module Renpy
       ATL.new([[:set, pairs]], nil, w, h, cw, ch, "topleft").advance(0.0)
     end
 
-    # A Transform's Render r seen on the 3D stage: through its own
-    # `perspective`, else flat, as nothing here knows the layer's camera.
-    # The box stays as large; what leaves it still draws.
-    def self.staged_render(v, pl, r, w, h, store)
+    # A Transform's Render r stood in 3D: the box stays as large, and what
+    # leaves it still draws. The painter puts it through the matrices around
+    # it, the layer's camera with them (Painter#put_space). ox, oy: where a
+    # flip or a turn put the child's corner, which Ren'Py adds after the
+    # matrices.
+    def self.staged_render(v, pl, r, w, h, store, ox, oy)
       stage = Renpy::Stage
       rw = r.data[:w].to_f
       rh = r.data[:h].to_f
@@ -649,10 +651,8 @@ module Renpy
       else
         m = stage.mul(stage.projection(rw, rh, lens), pl.view(rw, rh, lens))
       end
-      map = stage.plane(m, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
-      return new_render(rw, rh) if stage.culled?(pl.space("gl_cull_face"), map)
-      note_once("GLTFModel in a Transform with 3D properties: not drawn; use them in ATL") unless r.data[:model].nil?
-      new_render(rw, rh, warp: [map, *stage.range(lens)], blits: [[r, 0, 0]])
+      m = stage.mul(stage.offset(ox, oy, 0), stage.mul(m, stage.offset(-ox, -oy, 0)))
+      new_render(rw, rh, stand: [m, lens], cull: pl.space("gl_cull_face"), blits: [[r, 0, 0]])
     end
 
     # How a displayable is drawn over what is under it, [ATL#blend_mode,
@@ -696,12 +696,18 @@ module Renpy
         zx = pl.mirror? == pl.mirror_y ? pl.zoom_x : -pl.zoom_x
         zy = pl.mirror_y ? -pl.zoom_y : pl.zoom_y
       end
+      ox = oy = 0.0
       if zx != 1 || zy != 1
+        ox = r.data[:w] * -zx if zx < 0
+        oy = r.data[:h] * -zy if zy < 0
         r = new_render(r.data[:w] * zx.abs, r.data[:h] * zy.abs, zoom: [zx, zy], blits: [[r, 0, 0]])
       end
       deg = p["rotate"]
       if deg.is_a?(Numeric) && !p["perspective"]
         bw, bh = Renpy.rotate_extent(r.data[:w], r.data[:h], deg, p["rotate_pad"] != false)
+        ox, oy = Renpy::Model.moved(Renpy::Stage.rotate(0, 0, deg), [ox - r.data[:w] / 2.0, oy - r.data[:h] / 2.0, 0])
+        ox += bw / 2.0
+        oy += bh / 2.0
         r = new_render(bw, bh, rotate: deg, blits: [[r, (bw - r.data[:w]) / 2.0, (bh - r.data[:h]) / 2.0]]) if deg % 360 != 0
       end
       mc = p["matrixcolor"]
@@ -711,11 +717,13 @@ module Renpy
       sh = shader_effect(p)
       note_redraw(v, 0) if !sh.nil? && sh[3]
       r = new_render(r.data[:w], r.data[:h], matrix: [mc, blur, sh], blits: [[r, 0, 0]]) unless mc.nil? && blur <= 0 && sh.nil?
-      r = staged_render(v, pl, r, w, h, store) if pl&.staged?
-      unless blending(v).nil?
-        added = r.data.dup
-        added[:add] = true
-        r = PyNative.new(:render, added)
+      r = staged_render(v, pl, r, w, h, store, ox, oy) if pl&.staged?
+      add = !blending(v).nil?
+      if add || !p["nearest"].nil?
+        more = r.data.dup
+        more[:add] = true if add
+        more[:nearest] = Expr.truthy?(p["nearest"]) unless p["nearest"].nil?
+        r = PyNative.new(:render, more)
       end
       alpha = p["alpha"]
       return r if !alpha.is_a?(Numeric) && r.data[:alpha].nil?
@@ -1122,6 +1130,13 @@ module Renpy
 end
 
 class RenpyVN
+  # b scaled to w x h onto out, a clear bitmap of that size: smoothly, as
+  # Ren'Py does, or by whole pixels.
+  def self.scale_onto(out, b, w, h, crisp)
+    out._warp_blt(b, 0, 0, b.width, b.height, b.width / w.to_f, 0.0, 0.0, 0.0, b.height / h.to_f, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0, crisp)
+    out
+  end
+
   # Draws Renders and whole-picture transitions onto bitmaps. load turns an
   # image's source text (a file, an image name) into a bitmap or nil; the
   # painter keeps those, and gives their sizes to renpy.render.
@@ -1139,7 +1154,6 @@ class RenpyVN
       @turned = {}
       @plates = {}
       @temps = []
-      @warps = {}
     end
 
     def dispose
@@ -1166,8 +1180,93 @@ class RenpyVN
     # r onto dst with its top-left at x, y.
     def paint(dst, r, x = 0, y = 0)
       @whole = r
-      put(dst, r, x, y, 1.0, 1.0, 255, nil)
+      crisp = crisp_default
+      if crisp || Painter.space?(r)
+        put_space(dst, r, View.new(Renpy::Stage.offset(x, y, 0), nil, crisp), 255, nil)
+      else
+        put(dst, r, x, y, 1.0, 1.0, 255, nil)
+      end
       drop_temps
+    end
+
+    # r, stood in the space of a layer, onto a screen-sized dst less the
+    # (x, y) of its corner: m and lens as layer_space has them.
+    def paint_space(dst, r, m, view, lens, cull, x, y)
+      @whole = r
+      v = View.new(m, lens, crisp_default)
+      v.view = view
+      v.cull = cull
+      v.shift(-x, -y)
+      put_space(dst, r, v, 255, nil)
+      drop_temps
+    end
+
+    # Whether r holds what put_space draws: a picture stood in 3D or one
+    # scaled by its nearest pixels.
+    def self.space?(r)
+      d = r.data
+      !d[:stand].nil? || !d[:nearest].nil? || d[:blits].any? { |b| space?(b[0]) }
+    end
+
+    def self.stands?(r)
+      !r.data[:stand].nil? || r.data[:blits].any? { |b| stands?(b[0]) }
+    end
+
+    # What a Render draws besides the Renders put into it.
+    DRAWN = %i[fill image bitmap text canvas frame transition mesh].freeze
+
+    # Where r's pictures land through m, [x * w, y * w, w] each.
+    def self.spread(r, m, out = [])
+      d = r.data
+      stage = Renpy::Stage
+      if !d[:model].nil?
+        box = Renpy::Model.box(d[:model])
+        Renpy::Model.corners(box).each { |c| q = Renpy::Model.moved(m, c); out.push([q[0], q[1], q[3]]) } unless box.nil?
+      elsif d[:blits].empty? || DRAWN.any? { |k| !d[k].nil? }
+        [[0, 0], [d[:w], 0], [d[:w], d[:h]], [0, d[:h]]].each { |x, y| q = Renpy::Model.moved(m, [x, y, 0]); out.push([q[0], q[1], q[3]]) }
+      end
+      own = inner(d)
+      m = stage.mul(m, own) unless own.nil?
+      d[:blits].each { |child, x, y| spread(child, stage.mul(m, stage.offset(x, y, 0)), out) }
+      out
+    end
+
+    # The matrix a Render puts its children through, nil for none.
+    def self.inner(d)
+      stage = Renpy::Stage
+      return d[:stand][0] unless d[:stand].nil?
+      return stage.about(stage.rotate(0, 0, d[:rotate]), d[:w] / 2.0, d[:h] / 2.0) unless d[:rotate].nil?
+      z = d[:zoom]
+      return nil if z.nil?
+      stage.mul(stage.offset(z[0] < 0 ? d[:w] : 0, z[1] < 0 ? d[:h] : 0, 0), stage.scale(z[0], z[1], 1))
+    end
+
+    # What put_space draws through: the matrix to [x * w, y * w, z, w], the
+    # same before the projection, the lens (nil: none, so only what lies
+    # within a pixel of the screen's plane shows), the side culled away and
+    # whether pixels are taken whole.
+    class View
+      attr_reader :m, :lens
+      attr_accessor :view, :cull, :crisp
+
+      def initialize(m, lens, crisp)
+        @m = m
+        @view = m
+        @lens = lens
+        @cull = nil
+        @crisp = crisp
+      end
+
+      def shift(x, y)
+        @m = Renpy::Stage.mul(Renpy::Stage.offset(x, y, 0), @m)
+      end
+
+      def through(own, lens = nil)
+        out = View.new(own.nil? ? @m : Renpy::Stage.mul(@m, own), lens || @lens, @crisp)
+        out.view = own.nil? ? @view : Renpy::Stage.mul(@view, own)
+        out.cull = @cull
+        out
+      end
     end
 
     # from into dst, the same size, through sh (Shader.effect); false, and
@@ -1183,6 +1282,11 @@ class RenpyVN
       b = RGSS::Bitmap.new(w < 1 ? 1 : w, h < 1 ? 1 : h)
       paint(b, r)
       b
+    end
+
+    # config.nearest_neighbor: pictures are scaled by whole pixels.
+    def crisp_default
+      Renpy::Expr.truthy?((Renpy::PyRef.store || {})["config.nearest_neighbor"])
     end
 
     private
@@ -1204,7 +1308,7 @@ class RenpyVN
       d = r.data
       alpha = alpha * d[:alpha] / 255 unless d[:alpha].nil?
       return if alpha <= 0
-      Renpy::PyLib.note_once("Transform additive= or blend=: covers, as it is inside another picture") if d[:add] && !r.equal?(@whole)
+      note_covering(r)
       if d[:clip]
         box = [x.round, y.round, (x + d[:w] * zx).round, (y + d[:h] * zy).round]
         clip = clip.nil? ? box : [greater(clip[0], box[0]), greater(clip[1], box[1]), lesser(clip[2], box[2]), lesser(clip[3], box[3])]
@@ -1225,7 +1329,10 @@ class RenpyVN
       return put_mesh(dst, d, x, y, zx, zy, alpha, clip) unless d[:mesh].nil? && d[:model].nil?
       return put_turned(dst, d, x, y, zx, zy, alpha, clip) unless d[:rotate].nil?
       return put_matrixed(dst, d, x, y, zx, zy, alpha, clip) unless d[:matrix].nil?
-      return put_warped(dst, d, x, y, zx, zy, alpha, clip) unless d[:warp].nil?
+      unless d[:stand].nil?
+        m = Renpy::Stage.mul(Renpy::Stage.offset(x, y, 0), Renpy::Stage.scale(zx, zy, 1))
+        return put_space(dst, Renpy::PyNative.new(:render, d.reject { |k, _| k == :alpha }), View.new(m, nil, crisp_default), alpha, clip)
+      end
       z = d[:zoom]
       return put_mirrored(dst, d, x, y, zx, zy, alpha, clip) if !z.nil? && (z[0] < 0 || z[1] < 0)
       put_box(dst, x, y, d[:w] * zx, d[:h] * zy, d[:fill], alpha, clip) unless d[:fill].nil?
@@ -1317,12 +1424,8 @@ class RenpyVN
       end
       if dw == w && dh == h
         dst.blt(x0 + cx0, y0 + cy0, b, RGSS::Rect.new(cx0, cy0, cx1 - cx0, cy1 - cy0), alpha)
-      elsif cx0 == 0 && cy0 == 0 && cx1 == dw && cy1 == dh
-        dst.stretch_blt(RGSS::Rect.new(x0, y0, dw, dh), b, RGSS::Rect.new(0, 0, w, h), alpha)
       else
-        # Whole source pixels only: cut the scaled picture, not the source.
-        whole = temp(dw, dh)
-        whole.stretch_blt(RGSS::Rect.new(0, 0, dw, dh), b, RGSS::Rect.new(0, 0, w, h))
+        whole = RenpyVN.scale_onto(temp(dw, dh), b, dw, dh, crisp_default)
         dst.blt(x0 + cx0, y0 + cy0, whole, RGSS::Rect.new(cx0, cy0, cx1 - cx0, cy1 - cy0), alpha)
       end
     end
@@ -1416,32 +1519,124 @@ class RenpyVN
       b
     end
 
-    # A Render under a [3x3 map of its child's pixels to its own, near, far].
-    def put_warped(dst, d, x, y, zx, zy, alpha, clip)
-      child = d[:blits][0][0]
-      w = (child.data[:w] * zx).round
-      h = (child.data[:h] * zy).round
+    def note_covering(r)
+      return if !r.data[:add] || r.equal?(@whole)
+      Renpy::PyLib.note_once("Transform additive= or blend=: covers, as it is inside another picture")
+    end
+
+    # r through v onto dst: what stands in 3D inside it goes through its own
+    # matrix and all those around it at once, so no box cuts it.
+    def put_space(dst, r, v, alpha, clip)
+      d = r.data
+      alpha = alpha * d[:alpha] / 255 unless d[:alpha].nil?
+      return if alpha <= 0
+      note_covering(r)
+      unless d[:nearest].nil? && d[:cull].nil?
+        v = v.through(nil)
+        v.crisp = d[:nearest] unless d[:nearest].nil?
+        v.cull = d[:cull] unless d[:cull].nil?
+      end
+      d = d.reject { |k, _| %i[alpha nearest cull add].include?(k) }
+      r = Renpy::PyNative.new(:render, d)
+      return put_space_model(dst, d[:model], v, alpha, clip) unless d[:model].nil?
+      # What needs its picture whole, or is one: drawn flat, then put.
+      m = d[:matrix]
+      flat = !d[:mesh].nil? || !d[:shaders].nil? || (!m.nil? && (m[1] > 0 || !m[2].nil?))
+      flat = true if d[:blits].empty?
+      return put_plane(dst, r, v, alpha, clip) if flat
+      unless m.nil?
+        out = temp(dst.width, dst.height)
+        put_space(out, d[:blits][0][0], v, 255, clip)
+        done = temp(dst.width, dst.height)
+        done._matrix_blt(out, *m[0])
+        put_bitmap(dst, done, 0, 0, 1.0, 1.0, alpha, nil)
+        return
+      end
+      if d[:clip]
+        box = space_box(d, v)
+        return put_plane(dst, r, v, alpha, clip) if box.nil?
+        clip = clip.nil? ? box : [greater(clip[0], box[0]), greater(clip[1], box[1]), lesser(clip[2], box[2]), lesser(clip[3], box[3])]
+        return if clip[2] <= clip[0] || clip[3] <= clip[1]
+      end
+      own = d.reject { |k, _| k == :stand || k == :zoom || k == :rotate }
+      own[:blits] = []
+      put_plane(dst, Renpy::PyNative.new(:render, own), v, alpha, clip) if !d[:fill].nil? || !own_bitmap(d).nil?
+      v = v.through(Painter.inner(d), d[:stand].nil? ? nil : d[:stand][1])
+      d[:blits].each { |child, x, y| put_space(dst, child, x == 0 && y == 0 ? v : v.through(Renpy::Stage.offset(x, y, 0)), alpha, clip) }
+    end
+
+    # The box of d on the screen, nil when v turns or tilts it.
+    def space_box(d, v)
+      map = Renpy::Stage.plane(v.m, UNMOVED)
+      up = Renpy::Stage.upright(map, d[:w], d[:h])
+      return nil if up.nil? || up[2].abs > 0.01 || up[3]
+      x, y, k = Renpy::Stage.point(map, 0, 0)
+      x /= k
+      y /= k
+      [x.round, y.round, (x + d[:w] * up[0]).round, (y + d[:h] * up[1]).round]
+    end
+
+    UNMOVED = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0].freeze
+
+    # A Render drawn flat and then seen through v.
+    def put_plane(dst, r, v, alpha, clip)
+      d = r.data
+      stage = Renpy::Stage
+      w = d[:w].round
+      h = d[:h].round
+      src = d[:blits].empty? && d[:fill].nil? && d[:shaders].nil? && d[:mesh].nil? ? own_bitmap(d) : nil
+      w, h = [src.width, src.height] unless src.nil?
       return if w < 1 || h < 1
-      m, near, far = d[:warp]
-      ux = child.data[:w] / w.to_f
-      uy = child.data[:h] / h.to_f
-      map = [zx * m[0] + x * m[6], zx * m[1] + x * m[7], zx * m[2] + x * m[8],
-             zy * m[3] + y * m[6], zy * m[4] + y * m[7], zy * m[5] + y * m[8], m[6], m[7], m[8]]
-      map = map.each_with_index.map { |v, i| i % 3 == 0 ? v * ux : (i % 3 == 1 ? v * uy : v) }
-      l, t, r, b = Renpy::Stage.reach(map, w, h, near, dst.width, dst.height)
+      map = stage.plane(v.m, UNMOVED)
+      return if stage.culled?(v.cull, map)
+      near, far = stage.range(v.lens)
+      z = stage.heights(v.m, UNMOVED)
+      # Tilted with no lens, a picture only looks upright.
+      box = v.lens.nil? && z.any? { |n| n.abs > 1e-6 } ? nil : space_box(d, v)
+      if !box.nil? && !v.crisp && !Painter.space?(r)
+        return if map[8] < near || map[8] > far
+        x, y, k = stage.point(map, 0, 0)
+        up = stage.upright(map, w, h)
+        return put(dst, r, x / k, y / k, up[0], up[1], alpha, clip)
+      end
+      l, t, right, b = stage.reach(map, w, h, near, dst.width, dst.height)
       unless clip.nil?
         l = greater(l, clip[0])
         t = greater(t, clip[1])
-        r = lesser(r, clip[2])
+        right = lesser(right, clip[2])
         b = lesser(b, clip[3])
       end
-      inv = r <= l || b <= t ? nil : Renpy::Stage.inverse(map)
+      inv = right <= l || b <= t ? nil : stage.inverse(map)
       return if inv.nil?
-      flat = temp(w, h)
-      put(flat, child, 0, 0, zx, zy, 255, nil)
-      out = temp(r - l, b - t)
-      out._warp_blt(flat, 0, 0, w, h, *Renpy::Stage.from(inv, l, t), near, far)
-      dst.blt(l, t, out, RGSS::Rect.new(0, 0, r - l, b - t), alpha)
+      if src.nil?
+        src = temp(w, h)
+        Painter.space?(r) || v.crisp ? put_flat_space(src, d, v.crisp) : put(src, r, 0, 0, 1.0, 1.0, 255, nil)
+      end
+      out = temp(right - l, b - t)
+      from = stage.from(inv, l, t)
+      depth = v.lens.nil? ? stage.depth_row(z, from) : []
+      out._warp_blt(src, 0, 0, w, h, *from, near, far, v.crisp, *depth)
+      dst.blt(l, t, out, RGSS::Rect.new(0, 0, right - l, b - t), alpha)
+    end
+
+    # d on a bitmap of its own box, what is inside it by put_space.
+    def put_flat_space(src, d, crisp)
+      inside = View.new(Renpy::Stage::IDENTITY, nil, crisp)
+      fx = d[:matrix] || (d[:shaders].nil? ? nil : [nil, 0.0, Renpy::Shader.effect(d[:shaders], d[:uniforms] || {})])
+      if fx.nil?
+        return put_body(src, d, 0, 0, 1.0, 1.0, 255, nil) if !d[:mesh].nil? || d[:blits].empty?
+        return put_space(src, Renpy::PyNative.new(:render, d), inside, 255, nil)
+      end
+      flat = temp(src.width, src.height)
+      plain = d.reject { |k, _| k == :matrix || k == :shaders || k == :uniforms }
+      put_space(flat, Renpy::PyNative.new(:render, plain), inside, 255, nil)
+      put_effect(src, flat, fx, 0, 0, 255, nil)
+    end
+
+    def put_space_model(dst, model, v, alpha, clip)
+      out = temp(dst.width, dst.height)
+      model_onto(out, model, v.m, v.view, 0, 0, *Renpy::Stage.range(v.lens))
+      put_bitmap(dst, out, 0, 0, 1.0, 1.0, alpha, clip)
     end
 
     # A turned Render: its one child drawn flat, turned about its middle and
@@ -2090,6 +2285,7 @@ class RenpyVN
     # A displayable object's picture now, at the size it renders to.
     def widget_bitmap(obj, w, h, st = 0.0)
       r = Renpy::PyLib.safe_render(obj, w, h, st, @store)
+      @space_made = r.nil? || !Painter.stands?(r) ? nil : r
       return RGSS::Bitmap.new(1, 1) if r.nil? || !r.data[:model].nil?
       bw = r.data[:w].round
       bh = r.data[:h].round
@@ -2105,6 +2301,7 @@ class RenpyVN
     def note_widget(tag, spec, spr)
       note_movie(spr)
       note_model(spr, spec) unless tag == :bg
+      note_space(tag, spr, spec)
       @widgets ||= {}
       @widgets.delete(tag)
       wait = Renpy::PyLib.take_redraw
@@ -2117,6 +2314,20 @@ class RenpyVN
       return unless Renpy::PyLib.live?(spec[1])
       @widgets[tag] = { obj: spec[1], spr: spr, st: 0.0, due: wait, timeout: timeout, screen: tag == :bg,
                         events: Renpy::PyLib.takes_events?(spec[1]) }
+    end
+
+    # The sprite now shows spec: its Render is kept when something in it
+    # stands in 3D, for the stage to draw (stage_space). A record is
+    # [sprite, Render, its bitmap, x and y of the Render on it].
+    def note_space(tag, spr, spec)
+      r = @space_made
+      @space_made = nil
+      return if r.nil? && (@spaces || []).empty?
+      @spaces ||= []
+      @spaces.reject! { |q| q[0].disposed? || q[0].equal?(spr) }
+      return if r.nil? || spec[0] != :python
+      x, y = tag == :bg ? screen_place(spec[1], r, spr.bitmap) : [0, 0]
+      @spaces.push([spr, r, spr.bitmap, x, y])
     end
 
     # What the sprite's picture asks for (PyLib.blending); blend_sprite reads
@@ -2168,6 +2379,12 @@ class RenpyVN
         return
       end
       note_added(g[:spr], Renpy::PyLib.blending(g[:obj])) unless g[:screen]
+      rec = (@spaces || []).find { |q| q[0].equal?(g[:spr]) }
+      rec[1] = r unless rec.nil?
+      if rec.nil? && Painter.stands?(r)
+        @space_made = r
+        note_space(tag, g[:spr], [:python, g[:obj]])
+      end
       if g[:screen]
         g[:spr].bitmap.clear
         put_on_screen(g[:spr].bitmap, g[:obj], r)
@@ -2182,6 +2399,8 @@ class RenpyVN
         return
       end
       g[:spr].bitmap = painter.picture(r, w < 1 ? old.width : w, h < 1 ? old.height : h)
+      rec = (@spaces || []).find { |q| q[0].equal?(g[:spr]) }
+      rec[2] = g[:spr].bitmap unless rec.nil?
       old.dispose
       # Another size: placed again where its transform puts it.
       if @atl.key?(tag)
@@ -2198,10 +2417,13 @@ class RenpyVN
     # A `scene` displayable on the screen-size background, placed as its
     # own properties say, else at the bottom centre as Ren'Py's default.
     def put_on_screen(b, obj, r)
+      painter.paint(b, r, *screen_place(obj, r, b))
+    end
+
+    def screen_place(obj, r, b)
       p = Renpy::PyLib.placement(obj)
       d = [0.5, 1.0, 0.5, 1.0, 0, 0]
-      x, y = Renpy::PyLib.place_at(p.each_with_index.map { |v, i| v.nil? ? d[i] : v }, r.data[:w], r.data[:h], b.width, b.height)
-      painter.paint(b, r, x, y)
+      Renpy::PyLib.place_at(p.each_with_index.map { |v, i| v.nil? ? d[i] : v }, r.data[:w], r.data[:h], b.width, b.height)
     end
 
     # A shown displayable's own position properties, when no `at` gives one.
@@ -2324,9 +2546,11 @@ class RenpyVN
       end
       ended = nil
       items.reverse.each do |it|
+        # Where the pointer is on the item itself, for send_event.
+        px, py = pointer_at(it)
         evs.each do |e|
           next unless ended.nil?
-          r = Renpy::PyLib.send_event(it.extra[:cdd], e, it.x, it.y, st, it.scope)
+          r = Renpy::PyLib.send_event(it.extra[:cdd], e, Pointer.x - px + it.x, Pointer.y - py + it.y, st, it.scope)
           ended = r if r[0] == :end
         end
       end
