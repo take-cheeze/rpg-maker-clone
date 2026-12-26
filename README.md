@@ -885,7 +885,7 @@
   to the game folder as `nscr_save<N>.sav`, with the global variables in
   `nscr_global.sav`. NScripter's own `save*.dat` are neither read nor
   overwritten.
-- Not yet: sprite choices (`csel`), `loadgosub`, text shown at a speed,
+- Not yet: sprite choices (`csel`), `!s` speed changes inside text,
   `nscript.___` / `nscr_sec.dat` scripts, NBZ sound and plugin DLLs. Effects
   2-9 wipe and 11-14 scroll the old picture away; the mask and mosaic ones
   cross-fade. A command the engine does not know is logged once as

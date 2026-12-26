@@ -76,7 +76,13 @@ class NScripter
     end
     case @wait[0]
     when :click
-      answer if @auto || clicked || confirm? || skipping?
+      return unless @auto || clicked || confirm? || skipping?
+      # the first click shows the rest of the page, the next one goes on
+      if @screen.revealing? && !@auto && !skipping?
+        @screen.finish_reveal
+      else
+        answer
+      end
     when :delay
       if trapped?(clicked)
         spring_trap
@@ -209,6 +215,7 @@ class NScripter
   def begin_wait
     @wait = @interp.run
     apply_ops
+    @screen.finish_reveal if @auto || skipping? || @wait[0] != :click
     case @wait[0]
     when :click
       text = @wait[1]
@@ -320,6 +327,8 @@ class NScripter
     SELECT_ON = "#ffffff"
     SELECT_OFF = "#a0a0a0"
     HISTORY = 50
+    # milliseconds a character until the script says (`defaultspeed`)
+    TEXT_SPEED = 20
 
     attr_reader :viewport
 
@@ -337,6 +346,10 @@ class NScripter
       @page = []
       @history = []
       @btn_spec = nil
+      # [:char] ops not yet drawn, and the time owed to them
+      @reveal = []
+      @reveal_ms = 0
+      @char_ms = TEXT_SPEED
       @bgm_volume = 100
       @se_volume = 100
       @btn_hover = RGSS::Sprite.new(@viewport)
@@ -373,6 +386,14 @@ class NScripter
         step_effect(@fade_total - @fade_left)
         drop_overlay if @fade_left == 0
       end
+      unless @reveal.empty?
+        @reveal_ms += 1000 / FRAME_RATE
+        while !@reveal.empty? && @reveal_ms >= @char_ms
+          @reveal_ms -= @char_ms
+          op = @reveal.shift
+          draw_string(op[1], op[2], op[3], op[4])
+        end
+      end
       @viewport.update
     end
 
@@ -381,8 +402,16 @@ class NScripter
       when :char
         show_text(true)
         @page << op
-        draw_string(op[1], op[2], op[3], op[4])
+        if @char_ms > 0
+          @reveal << op
+        else
+          draw_string(op[1], op[2], op[3], op[4])
+        end
+      when :textspeed
+        @char_ms = op[1]
       when :clear
+        @reveal = []
+        @reveal_ms = 0
         unless @page.empty?
           @history << @page
           @history.shift if @history.size > HISTORY
@@ -538,6 +567,17 @@ class NScripter
       found
     end
 
+    # Whether the page is still appearing character by character.
+    def revealing?
+      !@reveal.empty?
+    end
+
+    def finish_reveal
+      @reveal.each { |op| draw_string(op[1], op[2], op[3], op[4]) }
+      @reveal = []
+      @reveal_ms = 0
+    end
+
     def history_size
       @history.size
     end
@@ -559,6 +599,7 @@ class NScripter
     private
 
     def draw_page(page)
+      @reveal = []
       @text.bitmap.clear
       page.each { |op| draw_string(op[1], op[2], op[3], op[4]) }
       show_text(true)

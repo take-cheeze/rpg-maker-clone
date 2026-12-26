@@ -46,13 +46,13 @@ module NScr
       bgmdownmode bgmfadeout btime chvol clickvoice getenter linkcolor
       menu_window mode_wave_demo play playonce r_trap rubyoff rubyon savedir
       spfont voicevol
-      defaultfont defaultspeed defbgmvol defmp3vol defsevol defvoicevol
+      defaultfont defbgmvol defmp3vol defsevol defvoicevol
       deletemenu effectcut erasetextwindow filelog globalon insertmenu intlimit
       kidokumode kidokuskip killmenu labellog linepage lookbackbutton
       lookbackcolor lookbackflush lookbackvoice maxkaisoupage menuselectcolor
       menuselectvoice menusetwindow mode_ext mode_saya mousecursor mp3fadeout
       nsa nsadir resetmenu roff saveoff saveon
-      selectcolor selectvoice setcursor shadedistance skipoff textspeed
+      selectcolor selectvoice setcursor shadedistance skipoff
       textspeeddefault useescspc usewheel versionstr windowback windoweffect
     ].freeze
 
@@ -106,6 +106,7 @@ module NScr
       @bexec_hover = nil
       @bexec_applied = false
       @textgosub = nil
+      @loadgosub = nil
       @pretextgosub = nil
       @text_wait = nil
       @skipping = false
@@ -1092,6 +1093,15 @@ module NScr
         return cmd_btnwait
       when "textgosub"
         @textgosub = label_arg
+      when "loadgosub"
+        @loadgosub = label_arg
+      when "defaultspeed"
+        # slow, normal, fast: milliseconds a character; normal is the one used
+        num_expr
+        comma!
+        @ops << [:textspeed, num_expr]
+      when "textspeed"
+        @ops << [:textspeed, num_expr]
       when "pretextgosub"
         @pretextgosub = label_arg
       when "nextcsel"
@@ -1297,10 +1307,12 @@ module NScr
       frame = @stack.pop while !frame.nil? && frame[0] != :gosub
       raise Error, "return without gosub" if frame.nil?
       skip_ws
-      if frame[6]
-        # back into the text line a textgosub / pretextgosub left
+      if frame[6] || !frame[7].nil?
+        # back into the text line a textgosub / pretextgosub left, or to the
+        # wait a loadgosub ran ahead of
         jump_to(frame[1], frame[2])
-        @in_text = true
+        @in_text = frame[6] ? true : false
+        @held = frame[7]
       elsif peek == STAR
         jump_label(label_arg)
       else
@@ -2035,6 +2047,12 @@ module NScr
       @scene_underline = d[:underline]
       jump_to(d[:line], d[:pos])
       rebuild_screen
+      return if @loadgosub.nil?
+      # the script's own routine runs first, then the saved wait comes back
+      @stack << [:gosub, @line, @pos, nil, nil, nil, @in_text, @held]
+      @in_text = false
+      @held = nil
+      jump_label(@loadgosub)
     end
 
     # The ops that draw the scene and the page from nothing.

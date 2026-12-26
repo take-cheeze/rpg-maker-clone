@@ -408,6 +408,22 @@ assert "a save made in a click wait comes back with its screen, page and variabl
   assert_raise(NScr::Error) { interp.load_slot(1) }
 end
 
+assert "loadgosub runs after a load, before the saved wait comes back" do
+  src = "*define\nloadgosub *after\ndefaultspeed 40,15,5\ngame\n*start\nあ@\nend\n*after\ninc %300\nlsp 1,\"c.bmp\",0,0\nreturn\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  interp.store = NscrTestStore.new
+  assert_equal [:click, "あ"], interp.run
+  assert_true interp.ops.include?([:textspeed, 15])
+  interp.save_slot(1)
+  interp.ops.clear
+  interp.load_slot(1)
+  assert_equal [:click, "あ"], interp.run
+  assert_equal 1, interp.num(300)
+  assert_equal :lsp, interp.ops.last[0]
+  interp.resume
+  assert_equal [:end], interp.run
+end
+
 assert "savegame / loadgame run from the script, and globals outlive both" do
   store = NscrTestStore.new
   src = NSCR_GAME + "savefileexist %1,1\nmov %0,5:savegame 1:savefileexist %2,1\n" \
