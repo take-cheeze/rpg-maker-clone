@@ -516,10 +516,10 @@ class RenpyVN
       m = stage.mul(sp[:m], own)
       save_sprite(spr, ox, oy)
       fade_sprite(spr, sp[:alpha])
-      near, far = near_far(sp)
+      near, far = stage.range(sp[:lens])
       box = Renpy::Model.box(d)
       pts = box.nil? ? [] : Renpy::Model.corners(box).map { |c| Renpy::Model.moved(m, c) }
-      l, t, r, b = covered(pts.map { |p| [p[0], p[1], p[3]] }, near)
+      l, t, r, b = stage.covered(pts.map { |p| [p[0], p[1], p[3]] }, near, RGSS::Graphics.width, RGSS::Graphics.height)
       if pts.empty? || r <= l || b <= t || pts.all? { |p| p[3] < near }
         spr.visible = false
         return

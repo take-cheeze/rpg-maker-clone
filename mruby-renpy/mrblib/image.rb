@@ -987,8 +987,11 @@ class RenpyVN
       end
     end
 
+    # An additive picture (note_added) is as a transform inside the player's.
     def blend_sprite(spr, player)
+      in_it = added(spr)
       blend = player.blend_type
+      blend = Renpy::ATL.blend_type(in_it[1] || player.blend_mode, 1.0 - (1.0 - in_it[2]) * (1.0 - player.additive)) unless in_it.nil?
       spr.blend_type = blend unless (spr.blend_type || 0) == blend
       near = player.nearest
       near = Renpy::Expr.truthy?(@store["config.nearest_neighbor"]) if near.nil?
@@ -1446,14 +1449,14 @@ class RenpyVN
       !transform_object(t).nil?
     end
 
-    # The properties of the Transform the expression t makes or names; nil
-    # when it is none, or one with a child of its own.
+    # The properties of the Transform the expression t makes or names, nil
+    # when it is none. As in Ren'Py, the image shown replaces its child.
     def transform_object(t)
       src = t.start_with?("Position(") ? "Transform#{t[8..]}" : t
       name = Renpy.transform_call(src)[0]
       return nil unless name == "Transform" || @store.key?(name)
       v = Renpy::Expr.value(src, @store)
-      return nil unless v.is_a?(Renpy::PyNative) && v.kind == :disp && v.data[:type] == "Transform" && v.data[:child].nil?
+      return nil unless v.is_a?(Renpy::PyNative) && v.kind == :disp && v.data[:type] == "Transform"
       v.data[:props]
     rescue Renpy::ExprError => e
       $stderr.puts "[RENPY] at #{t}: #{e.message}"
@@ -1682,8 +1685,8 @@ class RenpyVN
         return sprites
       end
       out = []
-      ([@screen_call, @choice_view] + @screens_shown.values + (@overlays || [])).each do |v|
-        out.push(v.sprite) if v.is_a?(ScreenView) && !v.sprite.nil?
+      ([@screen_call, @choice_view] + @screens_shown.values + (@overlays || []) + (@screens_leaving || [])).uniq.each do |v|
+        out.concat(v.sprites) if v.is_a?(ScreenView)
       end
       out
     end

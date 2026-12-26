@@ -328,6 +328,30 @@ module Renpy
        c, h[1] * h[6] - h[0] * h[7], h[0] * h[4] - h[1] * h[3]].map { |x| x / d }
     end
 
+    # The part [left, top, right, bottom] of a sw x sh picture that points
+    # [x * w, y * w, w] may cover: all of it when one is nearer than near.
+    def self.covered(pts, near, sw, sh)
+      return [0, 0, sw, sh] unless pts.all? { |p| p[2] >= near } && !pts.empty?
+      xs = pts.map { |p| p[0] / p[2] }
+      ys = pts.map { |p| p[1] / p[2] }
+      [[xs.min.floor - 1, 0].max, [ys.min.floor - 1, 0].max, [xs.max.ceil + 1, sw].min, [ys.max.ceil + 1, sh].min]
+    end
+
+    # As covered, for a w x h picture drawn through the map.
+    def self.reach(map, w, h, near, sw, sh)
+      covered([[0, 0], [w, 0], [w, h], [0, h]].map { |u, v| point(map, u, v) }, near, sw, sh)
+    end
+
+    # An inverse map read from (x, y) on, as Bitmap#_warp_blt takes it.
+    def self.from(inv, x, y)
+      [0, 3, 6].flat_map { |i| [inv[i], inv[i + 1], inv[i] * x + inv[i + 1] * y + inv[i + 2]] }
+    end
+
+    # The nearest and farthest distance drawn, over the unscaled plane's.
+    def self.range(lens)
+      lens.nil? ? [0.001, 1000.0] : [lens[0] / lens[1].to_f, lens[2] / lens[1].to_f]
+    end
+
     # [zoom x, zoom y, degrees clockwise, mirrored] when the map only scales,
     # turns and moves a w x h picture, which a sprite does itself; else nil.
     def self.upright(h, w, hh)
@@ -579,7 +603,7 @@ class RenpyVN
       save_sprite(spr, ox, oy)
       fade_sprite(spr, sp[:alpha])
       ws = [[0, 0], [w, 0], [w, h], [0, h]].map { |u, v| Renpy::Stage.point(map, u, v)[2] }
-      near, far = near_far(sp)
+      near, far = Renpy::Stage.range(sp[:lens])
       if ws.max < near || ws.min > far || Renpy::Stage.culled?(live ? sp[:cull] : sprite_cull(spr, sp), map)
         spr.visible = false
         return
@@ -597,11 +621,6 @@ class RenpyVN
       spr.zoom_y = up[1]
       spr.mirror = up[3] unless (spr.mirror ? true : false) == up[3]
       pin_sprite(spr, ox, oy, -up[2])
-    end
-
-    # The lens's reach in distances of its plane.
-    def near_far(sp)
-      sp[:lens].nil? ? [0.001, 1000.0] : [sp[:lens][0] / sp[:lens][1].to_f, sp[:lens][2] / sp[:lens][1].to_f]
     end
 
     # Whether a model is on the master layer: only the stage draws those.
@@ -636,17 +655,6 @@ class RenpyVN
       end
       [c * zx, -s * zy, spr.x + ox - c * zx * px + s * zy * oy,
        s * zx, c * zy, spr.y + oy - s * zx * px - c * zy * oy]
-    end
-
-    # The part of the screen [left, top, right, bottom] that points [x * w,
-    # y * w, w] may cover: all of it when one is nearer than near.
-    def covered(pts, near)
-      sw = RGSS::Graphics.width
-      sh = RGSS::Graphics.height
-      return [0, 0, sw, sh] unless pts.all? { |p| p[2] >= near } && !pts.empty?
-      xs = pts.map { |p| p[0] / p[2] }
-      ys = pts.map { |p| p[1] / p[2] }
-      [[xs.min.floor - 1, 0].max, [ys.min.floor - 1, 0].max, [xs.max.ceil + 1, sw].min, [ys.max.ceil + 1, sh].min]
     end
 
     # The sprite's record of what stage_sprite drew for it: [sprite, key,
@@ -684,8 +692,7 @@ class RenpyVN
     # The sprite shows its picture as the map draws it on a bitmap of the
     # part of the screen it covers. Kept while nothing about it changes.
     def warp_sprite(spr, map, box, near, far, live)
-      pts = [[0, 0], [box.width, 0], [box.width, box.height], [0, box.height]].map { |u, v| Renpy::Stage.point(map, u, v) }
-      l, t, r, b = covered(pts, near)
+      l, t, r, b = Renpy::Stage.reach(map, box.width, box.height, near, RGSS::Graphics.width, RGSS::Graphics.height)
       inv = r <= l || b <= t ? nil : Renpy::Stage.inverse(map)
       if inv.nil?
         spr.visible = false
@@ -698,9 +705,7 @@ class RenpyVN
       if rec[1] != key || !src.equal?(rec[3]) || live || redrawn_in_place?(spr, src, tint)
         out = warped_bitmap(rec, r - l, b - t)
         out._warp_blt(src, box.x, box.y, box.width, box.height,
-                      inv[0], inv[1], inv[0] * l + inv[1] * t + inv[2],
-                      inv[3], inv[4], inv[3] * l + inv[4] * t + inv[5],
-                      inv[6], inv[7], inv[6] * l + inv[7] * t + inv[8], near, far)
+                      *Renpy::Stage.from(inv, l, t), near, far)
         rec[1] = key
         rec[3] = src
       end

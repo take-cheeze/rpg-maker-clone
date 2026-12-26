@@ -717,6 +717,10 @@ module Renpy
         next unless kv.is_a?(Array) && !sl_statement_word?(kv)
         out.push([line, indent, "#{str(kv[0])} #{sl_value(kv[1])}"])
       end
+      if node?(node["atl_transform"], "RawBlock")
+        out.push([line, indent, "at transform:"])
+        atl_lines(node["atl_transform"], indent + STEP, line, out)
+      end
       list(node["children"])[skip..].each { |c| sl_node(c, indent, line, out) }
     end
 
@@ -779,7 +783,7 @@ module Renpy
       kws = list(c["keyword"]).select { |kv| kv.is_a?(Array) }
       inline = kws.select { |kv| sl_statement_word?(kv) }
       head = ([head] + inline.map { |kv| "#{str(kv[0])} #{sl_value(kv[1])}" }).join(" ")
-      body = kws.size > inline.size || !list(c["children"]).empty?
+      body = kws.size > inline.size || !list(c["children"]).empty? || node?(c["atl_transform"], "RawBlock")
       out.push([ln, indent, body ? "#{head}:" : head])
       return unless body
       if c.short == "SLFor" && !sl_unpack(c).nil?

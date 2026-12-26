@@ -1233,10 +1233,10 @@ end
 
 assert "Renpy image specs take matrixcolor, im.Grayscale and im.Sepia" do
   cm = Renpy::ColorMatrix
-  spec = Renpy.call_spec(nil, "Transform", ['"a.png"', "matrixcolor=InvertMatrix(1.0)", "blur=4", "perspective=True"], 0)
+  spec = Renpy.call_spec(nil, "Transform", ['"a.png"', "matrixcolor=InvertMatrix(1.0)", "blur=4", "gl_depth=True"], 0)
   assert_equal cm.parse("InvertMatrix(1.0)"), spec[2]["matrixcolor"]
   assert_equal 4.0, spec[2]["blur"]
-  assert_equal ["perspective"], spec[3]
+  assert_equal ["gl_depth"], spec[3]
   assert_equal cm.parse("SepiaMatrix()"), Renpy.call_spec(nil, "im.Sepia", ['"a.png"'], 0)[2]["matrixcolor"]
   assert_equal cm.parse("SaturationMatrix(0.0)"), Renpy.call_spec(nil, "im.Grayscale", ['"a.png"'], 0)[2]["matrixcolor"]
 end
@@ -1761,6 +1761,12 @@ assert "Renpy::Compiled reads SL2 screens like the source" do
   sc = Renpy::Compiled.new([rpyc_node("Screen", "screen" => py_node("renpy.screenlang.ScreenLangScreen", 1,
                                                                     "name" => "old", "code" => old))])
   assert_equal :text, sc.screens["old"].root.children[0].children[0].kind
+  moved = sl.call(2, "renpy.text.text.Text", "text", ['"a"'], [])
+  moved.attrs["atl_transform"] = py_node("renpy.atl.RawBlock", 3, "statements" => [atl_mp(4, nil, "0", [["zoom", "2.0"]])],
+                                                                  "animation" => false)
+  sc = Renpy::Compiled.new([rpyc_node("Screen", "screen" => py_node("renpy.sl2.slast.SLScreen", 1, "name" => "z",
+                                                                    "children" => [moved]))])
+  assert_equal [[:set, [["zoom", 2.0]]]], sc.screens["z"].root.children[0].props["at transform"]
   sc = Renpy::Compiled.new([rpyc_node("Screen", "screen" => py_node("renpy.sl2.slast.SLScreen", 1, "name" => "x",
                                                                     "children" => [py_node("renpy.sl2.slast.SLOdd", 2, {})]))])
   assert_equal [[:screen, "x", {}, 0, []]], [screen_shape(sc.screens["x"].root)]
@@ -1772,7 +1778,7 @@ ImageProject = Struct.new(:images, :dir, :transforms, :layered)
 assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   pr = ImageProject.new({ "bg black" => 'Solid("#000")', "bg white" => "#fff", "f" => "a.png",
                           "pair" => 'Composite((48, 32), (0, 0), "a.png", (24, 0), "bg black")',
-                          "small" => 'Transform("a.png", zoom=0.5, rotate=45, perspective=True)',
+                          "small" => 'Transform("a.png", zoom=0.5, rotate=45, gl_depth=True)',
                           "sc" => 'im.Scale("a.png", 10, 20)', "fl" => 'im.Flip("a.png", horizontal=True)',
                           "mov" => 'Movie(play="x.webm")', "ref" => "bg black", "loop" => "loop",
                           "bad" => 'Composite((1, 1), (0, 0), Movie())' }, "/nonexistent")
@@ -1781,7 +1787,7 @@ assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   assert_equal [:solid, "#fff"], Renpy.image_spec(pr, "bg white")
   assert_equal [:solid, "#000"], Renpy.image_spec(pr, "ref")
   assert_equal [:composite, 48, 32, [[0, 0, file], [24, 0, [:solid, "#000"]]]], Renpy.image_spec(pr, "pair")
-  assert_equal [:transform, file, { "zoom" => 0.5, "rotate" => 45.0 }, ["perspective"]], Renpy.image_spec(pr, "small")
+  assert_equal [:transform, file, { "zoom" => 0.5, "rotate" => 45.0 }, ["gl_depth"]], Renpy.image_spec(pr, "small")
   assert_equal [:scale, file, 10, 20], Renpy.image_spec(pr, "sc")
   assert_equal [:flip, file, true, false], Renpy.image_spec(pr, "fl")
   assert_equal [:movie, "x.webm", nil, { "loop" => true, "size" => nil, "mask" => nil, "channel" => nil }], Renpy.image_spec(pr, "mov")
@@ -1886,11 +1892,66 @@ assert "button blocks, on events and at transforms" do
   items, ctx = element_items(src, {})
   assert_equal [:button, "Box", "Return(2)", true], [items[0].kind, items[0].text, items[0].action, items[0].extra[:container]]
   assert_equal [:text, "Box"], [items[1].kind, items[1].text]
-  assert_equal [1270, 128], [items[2].x, Renpy.screen_alpha(items[2].props, {})]
-  assert_equal 255, Renpy.screen_alpha(items[3].props, {})
+  assert_equal [0, 1270, 128], [items[2].x, items[2].tf.x, items[2].tf.player.sprite[2]]
+  assert_equal 0, items[3].tf.player.sprite[2]
+  assert_equal 128, items[3].tf.player.advance(0.25).sprite[2]
   assert_equal [1270, 692], [items[4].x, items[4].y]
+  assert_nil items[4].tf
   assert_equal 1, ctx[:ons].size
-  assert_true ctx[:notes].include?("at fade: animated ATL; drawn at its end")
+end
+
+assert "at takes Transform objects, lists and names inside expressions on a screen" do
+  src = "transform big(k=1.0):\n    zoom k\ntransform dim:\n    alpha 0.5\nscreen s():\n" \
+        "    text \"a\" at Transform(zoom=2.0, xpos=10, ypos=20)\n    text \"b\" at [big(3.0), dim]\n" \
+        "    text \"c\" at (dim if flag else None)\n    text \"d\" at Transform(xalign=1.0), dim\n" \
+        "    text \"e\" at nowhere\n    text \"f\":\n        at transform:\n            rotate 90\n            rotate_pad False\n"
+  items, ctx = element_items(src, { "flag" => true })
+  g = items[0].tf
+  assert_equal [10, 20, 20, 56], [g.x, g.y, g.w, g.h]
+  assert_equal [3.0, 128], [items[1].tf.player.zoom_x, items[1].tf.parent.player.sprite[2]]
+  assert_equal 128, items[2].tf.player.sprite[2]
+  assert_equal 1270, items[3].tf.x
+  assert_nil items[4].tf
+  assert_true ctx[:notes].include?("at nowhere: unknown transform; not applied")
+  assert_equal [28, 10], [items[5].tf.w, items[5].tf.h]
+  assert_nil element_items(src, { "flag" => false })[0][2].tf
+end
+
+assert "A transformed item takes room in its container and moves with it" do
+  src = "transform grow:\n    zoom 2.0\nscreen s():\n    vbox:\n        xpos 100\n        text \"a\"\n" \
+        "        text \"b\" at grow\n        text \"c\"\n    viewport:\n        xysize (100, 40)\n        yinitial 1.0\n" \
+        "        text \"long\" at grow\n"
+  items = element_items(src, {})[0]
+  assert_equal [100, 28], [items[1].tf.x, items[1].tf.y]
+  assert_equal [100, 84], [items[2].x, items[2].y]
+  assert_equal [16, -16, [0, 0, 100, 40]], [items[3].extra[:off], items[4].tf.y, items[4].tf.clip]
+end
+
+assert "A point of the screen reads as one of a transformed displayable" do
+  src = "screen s():\n    text \"ab\" at Transform(zoom=2.0, xpos=10, ypos=20)\n" \
+        "    text \"cd\" at Transform(crop=(5, 4, 10, 10), xpos=100, ypos=100)\n" \
+        "    text \"ef\" at Transform(rotate=90, rotate_pad=False)\n    text \"gh\" at Transform(xzoom=-1.0)\n"
+  a, b, c, d = element_items(src, {})[0]
+  assert_equal [5, 10], a.tf.into(20, 40, true).map { |v| v.round }
+  assert_equal [6, 6], b.tf.into(101, 102, true).map { |v| v.round }
+  assert_nil b.tf.into(99, 102, true)
+  # A quarter turn clockwise puts the picture's left end at the top.
+  assert_equal [3, 28], c.tf.into(0, 3, true).map { |v| v.round }
+  assert_equal [18, 5], d.tf.into(2, 5, true).map { |v| v.round }
+end
+
+assert "A whole screen takes a transform, and the players outlive a layout" do
+  src = "transform slide:\n    xoffset 0\n    linear 1.0 xoffset 60\nscreen s():\n    at slide\n    text \"a\" xpos 5\n"
+  sc = Renpy::Script.parse(src)
+  ctx = { measure: SCREEN_CTX[:measure], image: SCREEN_CTX[:image], store: {}, screens: sc.screens,
+          timers: [], keys: [], transforms: sc.transforms, scroll: {} }
+  lay = -> { Renpy.screen_layout(sc.screens["s"], Renpy::ScreenScope.new({}, {}, {}), ctx, 1280, 720) }
+  g = lay.call[0].tf
+  assert_equal [0, 0, 1280, 720], [g.x, g.y, g.w, g.h]
+  g.player.advance(0.5)
+  g.settle
+  assert_equal 30, g.x
+  assert_equal [30, 5], [lay.call[0].tf.x, lay.call[0].x]
 end
 
 assert "screen text wraps to its room through ctx[:wrap]" do
@@ -2713,6 +2774,12 @@ assert "Renpy::ATL sizes, tiles, pans and cuts as Ren'Py does" do
   assert_equal [640, 320], play.call("xycenter (740, 370)").sprite[0, 2]
 end
 
+assert "Renpy::ATL#resize tiles the child at its new size" do
+  pl = Renpy::ATL.new(Renpy::ATL.parse([[1, 4, "xtile 2"]])[0], "e", 1280, 720, 100, 50).advance(0.0)
+  pl.resize(60, 40)
+  assert_equal [120, 40, [[0, 0], [60, 0]]], pl.layout
+end
+
 assert "Renpy::Nest gives the stage the inner culling and all of the zoom" do
   nest = Renpy::Nest.new(["zoom 2.0", 'gl_cull_face "cw" zoom 0.5', 'gl_cull_face "ccw"'].map do |t|
     Renpy::ATL.new(Renpy::ATL.parse([[1, 4, t]])[0], "e", 1280, 720, 200, 100)
@@ -3481,6 +3548,49 @@ assert "Displayables made by Ren'Py's constructors lay out as Renders" do
   assert_equal [[20, 10], [30, 40]], [size.call("d", 0.0), size.call("d", 1.5)]
   assert_equal [[20, 10, 0, 0], [30, 40, 70, 40]], blits_of(Renpy::PyLib.render(st["f"], 100, 80, 0.0, st))
   assert_equal 128, Renpy::PyLib.render(st["t"], 100, 80, 0.0, st).data[:alpha]
+end
+
+assert "A Transform object shapes its child as ATL does, and stands it in 3D" do
+  st = widget_store(<<~PY)
+    a = Solid("#f00", xsize=20, ysize=10)
+    fit = Transform(a, xysize=(40, 40), fit="contain")
+    big = Transform(a, xsize=0.5, ysize=30)
+    cut = Transform(a, corner1=(0.5, 0), corner2=(20, 5))
+    late = Transform(a, crop=(0.5, 0, 0.5, 1.0), xtile=2)
+    pan = Transform(a, xpan=90)
+    flip = Transform(a, xzoom=-2.0)
+    lie = Transform(a, xrotate=60, additive=0.5)
+    dark = Transform(a, blend="min")
+    away = Transform(a, yrotate=180, gl_cull_face="ccw")
+    seen = Transform(a, yrotate=180, gl_cull_face="cw")
+    off = Transform(a, matrixtransform=OffsetMatrix(5, 0, 0))
+    cam = Transform(a, perspective=(1, 100, 1000), zpos=-50, xpos=3)
+    def slide(t, st, at):
+        t.xoffset = int(st * 100)
+        return 0
+    slow = Transform(a, function=slide, fps=4)
+  PY
+  lib = Renpy::PyLib
+  r = lambda { |n, t = 0.0| lib.render(st[n], 100, 80, t, st).data }
+  size = lambda { |n| [r.call(n)[:w].round, r.call(n)[:h].round] }
+  assert_equal [[40, 20], [50, 30], [10, 5], [20, 10], [20, 10], [40, 10]], %w[fit big cut late pan flip].map { |n| size.call(n) }
+  # A fraction of the image is one of the tiled image.
+  assert_equal [-20, 0], r.call("late")[:blits][0][1..]
+  assert_equal [[-5, 0], [15, 0]], r.call("pan")[:blits].map { |b| b[1..] }
+  assert_equal [-2.0, 1.0], r.call("flip")[:zoom]
+  # Leaning back halves the height about the middle, with no camera.
+  m, = r.call("lie")[:warp]
+  assert_equal [[20.0, 2.5, 1.0], [20.0, 7.5, 1.0]], [0, 10].map { |y| Renpy::Stage.point(m, 20, y).map { |v| v.round(3) } }
+  assert_equal [true, [nil, 0.5], [10, 0.0], nil], [r.call("lie")[:add], *%w[lie dark off].map { |n| lib.blending(st[n]) }]
+  assert_equal [true, false], [r.call("away")[:warp].nil?, r.call("seen")[:warp].nil?]
+  assert_equal [5.0, 0.0, 1.0], Renpy::Stage.point(r.call("off")[:warp][0], 0, 0)
+  # A camera half the distance nearer sees twice the size; its place is its view's.
+  x, y, w = Renpy::Stage.point(r.call("cam")[:warp][0], 13, 5)
+  assert_equal [10.0, 5.0, 0.5], [(x / w).round(3), (y / w).round(3), w.round(3)]
+  assert_equal [0, 0, 0, 0, 0, 0], lib.placement(st["cam"])
+  r.call("slow", 0.3)
+  assert_equal 25, st["slow"].data[:props]["xoffset"]
+  assert_equal :python, Renpy.displayable_spec(nil, 'Transform("a.png", fit="contain")', 0)[0]
 end
 
 assert "image x = MyWidget() and show expression name a displayable" do

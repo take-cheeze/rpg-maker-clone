@@ -1154,6 +1154,8 @@ module Renpy
       when false then "False"
       when Array then "(#{v.map { |x| literal(x) }.join(', ')})"
       when String then v.inspect
+      # A tiny Float would print with an exponent, which number does not read.
+      when Float then v.abs < 0.0001 ? "0.0" : v.to_s
       else v.to_s
       end
     end
@@ -1356,13 +1358,16 @@ module Renpy
       total = @late + dt
       fps = @state["fps"]
       left = total
-      unless fps.nil? || fps <= 0
-        step = 1.0 / fps
-        left = ((@elapsed + total) / step + 0.5).floor * step - @elapsed
-      end
+      left = ATL.frame_time(@elapsed + total, fps) - @elapsed unless fps.nil? || fps <= 0
       left = 0.0 if left < 0
       @late = total - left
       left
+    end
+
+    # t at the nearest of fps frames a second.
+    def self.frame_time(t, fps)
+      step = 1.0 / fps
+      (t / step + 0.5).floor * step
     end
 
     # Runs th through instrs for left seconds: the time left over when the
@@ -2037,7 +2042,8 @@ module Renpy
 
     def finish
       @done = true
-      $stderr.puts "[RENPY-ATL] #{@label}: end at #{xy(@state)}"
+      # No label: a displayable's own player, made anew for each render.
+      $stderr.puts "[RENPY-ATL] #{@label}: end at #{xy(@state)}" unless @label.nil?
     end
 
     def xy(st)
@@ -2106,8 +2112,15 @@ module Renpy
     # What covers is a share of each one's share; a `blend` or `nearest`
     # further in wins (gl2draw's merge_properties).
     def blend_type
-      own = @players.map { |pl| pl.blend_mode }.compact.first
-      ATL.blend_type(own, 1.0 - @players.inject(1.0) { |c, pl| c * (1.0 - pl.additive) })
+      ATL.blend_type(blend_mode, additive)
+    end
+
+    def blend_mode
+      @players.map { |pl| pl.blend_mode }.compact.first
+    end
+
+    def additive
+      1.0 - @players.inject(1.0) { |c, pl| c * (1.0 - pl.additive) }
     end
 
     def nearest
