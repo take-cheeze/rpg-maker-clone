@@ -616,8 +616,9 @@ module Renpy
                                         matrixcolor blur shader mesh mesh_pad events show_cancels_hide]).freeze
 
     # The ATL player that holds a Transform's shape properties, over a child
-    # cw x ch drawn in a w x h area.
+    # cw x ch drawn in a w x h area; nil without any.
     def self.shape_player(p, w, h, cw, ch)
+      return nil if SHAPE_PROPS.all? { |k| p[k].nil? }
       keys = SHAPE_PROPS
       # A camera's own place moves its view.
       keys += PLACE_PROPS + ["rotate"] if p["perspective"]
@@ -628,7 +629,7 @@ module Renpy
         got = v.is_a?(Numeric) && ATL::LAYOUT.key?(k) ? [[k, v]] : ATL.object_pairs(k, v)
         got.nil? ? note_once("Transform #{k}=#{Expr.repr(v)}: not applied") : pairs.concat(got)
       end
-      ATL.new([[:set, pairs]], "Transform", w, h, cw, ch, "topleft").advance(0.0)
+      ATL.new([[:set, pairs]], nil, w, h, cw, ch, "topleft").advance(0.0)
     end
 
     # A Transform's Render r seen on the 3D stage: through its own
@@ -677,12 +678,15 @@ module Renpy
       return new_render(0, 0) if d[:child].nil?
       r = render(d[:child], w, h, st, store, at)
       pl = shape_player(p, w, h, r.data[:w], r.data[:h])
-      tiles = pl.layout
+      tiles = pl&.layout
       r = new_render(tiles[0], tiles[1], clip: true, blits: tiles[2].map { |x, y| [r, x, y] }) unless tiles.nil?
-      q = pl.crop_box
+      q = pl&.crop_box
       r = new_render(q[2], q[3], clip: true, blits: [[r, -q[0], -q[1]]]) unless q.nil?
-      zx = pl.mirror? == pl.mirror_y ? pl.zoom_x : -pl.zoom_x
-      zy = pl.mirror_y ? -pl.zoom_y : pl.zoom_y
+      zx = zy = 1.0
+      unless pl.nil?
+        zx = pl.mirror? == pl.mirror_y ? pl.zoom_x : -pl.zoom_x
+        zy = pl.mirror_y ? -pl.zoom_y : pl.zoom_y
+      end
       if zx != 1 || zy != 1
         r = new_render(r.data[:w] * zx.abs, r.data[:h] * zy.abs, zoom: [zx, zy], blits: [[r, 0, 0]])
       end
@@ -698,7 +702,7 @@ module Renpy
       sh = shader_effect(p)
       note_redraw(v, 0) if !sh.nil? && sh[3]
       r = new_render(r.data[:w], r.data[:h], matrix: [mc, blur, sh], blits: [[r, 0, 0]]) unless mc.nil? && blur <= 0 && sh.nil?
-      r = staged_render(v, pl, r, w, h, store) if pl.staged?
+      r = staged_render(v, pl, r, w, h, store) if pl&.staged?
       if additive?(v)
         added = r.data.dup
         added[:add] = true

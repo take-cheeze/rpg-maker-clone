@@ -1918,7 +1918,8 @@ module Renpy
 
     def finish
       @done = true
-      $stderr.puts "[RENPY-ATL] #{@label}: end at #{xy(@state)}"
+      # No label: a displayable's own player, made anew for each render.
+      $stderr.puts "[RENPY-ATL] #{@label}: end at #{xy(@state)}" unless @label.nil?
     end
 
     def xy(st)
