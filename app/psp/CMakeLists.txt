@@ -193,6 +193,41 @@ target_link_libraries(
   stdc++
   pspuser)
 
+# What nothing reaches stays out of the EBOOT (scripts/psp/mrbbc_mruby.rb gives
+# each function a section of its own). The linker's default script does not keep
+# the PSP's import and export tables, which only the system reads, nor each
+# import's stub, which psp-fixup-imports pairs with them, so the link takes a
+# copy of that script that does.
+execute_process(
+  COMMAND "${CMAKE_C_COMPILER}" -Wl,--verbose -nostdlib
+  OUTPUT_VARIABLE PSP_LD_VERBOSE
+  ERROR_QUIET)
+if(NOT PSP_LD_VERBOSE MATCHES "=====+\n(.*)\n=====+")
+  message(FATAL_ERROR "psp-ld --verbose printed no linker script")
+endif()
+set(PSP_LD_SCRIPT "${CMAKE_MATCH_1}")
+foreach(
+  section
+  sceStub.text
+  lib.ent.top
+  lib.ent
+  lib.ent.btm
+  lib.stub.top
+  lib.stub
+  lib.stub.btm
+  rodata.sceModuleInfo
+  rodata.sceResident
+  rodata.sceNid)
+  string(REPLACE "{ *(.${section}) " "{ KEEP (*(.${section})) " PSP_LD_SCRIPT
+                 "${PSP_LD_SCRIPT}")
+  if(NOT PSP_LD_SCRIPT MATCHES "KEEP \\(\\*\\(\\.${section}\\)\\)")
+    message(FATAL_ERROR "psp-ld's linker script has no .${section} to keep")
+  endif()
+endforeach()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/psp-keep.ld" "${PSP_LD_SCRIPT}")
+target_link_options(rpg2k_psp PRIVATE -Wl,--gc-sections
+                    "-Wl,-T,${CMAKE_CURRENT_BINARY_DIR}/psp-keep.ld")
+
 # Wrap the ELF into an EBOOT.PBP the PSP can run. create_pbp_file comes from the
 # pspdev CMake toolchain; fail loudly if the project was configured without it.
 if(NOT COMMAND create_pbp_file)
