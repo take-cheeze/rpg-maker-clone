@@ -544,6 +544,11 @@ module Renpy
       Shader.clocked?(program(names)) || uniforms.any? { |_, v| PyLib.live?(v) }
     end
 
+    # As moving?, for a model with no shader around it.
+    def self.ticking?(d)
+      !plain?(d[:shaders]) && moving?(d[:shaders], d[:uniforms])
+    end
+
     # Uniforms a program declares and nobody gives; Ren'Py stops there.
     def self.missing(sh, text, samplers)
       given = text.split("\n").map { |l| l.split(" ")[0] } + samplers

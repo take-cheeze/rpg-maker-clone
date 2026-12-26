@@ -2895,19 +2895,24 @@ inline uint32_t mix_px(uint32_t a, uint32_t b, uint32_t w) {
   return static_cast<uint32_t>(r | r >> 24);
 }
 
-// Bitmap#_warp_blt(src, x, y, w, h, m0..m8, near, far): this bitmap redrawn as
+// Bitmap#_warp_blt(src, x, y, w, h, m0..m8, near, far, nearest = false,
+// d0, d1, d2): this bitmap redrawn as
 // the w x h part of `src` at (x, y) seen in perspective. m is the 3x3 map, row
 // by row, from a pixel here to one of the part, whose third row gives one over
 // the distance; what is not between near and far is left out. A part drawn
-// smaller is averaged over up to 4x4 samples a pixel.
+// smaller is averaged over up to 4x4 samples a pixel; `nearest` takes the one
+// pixel at each place instead. With the row d only pixels where it gives -1 to
+// 1 are drawn.
 mrb_value bmp_warp_blt(mrb_state* M, V self) {
   Bitmap& dst = bmp_raw(M, self);
   V src_v;
   mrb_int sx, sy, sw, sh;
   mrb_float m[9], nearest, farthest;
-  mrb_get_args(M, "oiiiifffffffffff", &src_v, &sx, &sy, &sw, &sh, &m[0], &m[1],
-               &m[2], &m[3], &m[4], &m[5], &m[6], &m[7], &m[8], &nearest,
-               &farthest);
+  mrb_bool crisp = false;
+  mrb_float d[3] = {0, 0, 0};
+  mrb_get_args(M, "oiiiifffffffffff|bfff", &src_v, &sx, &sy, &sw, &sh, &m[0],
+               &m[1], &m[2], &m[3], &m[4], &m[5], &m[6], &m[7], &m[8], &nearest,
+               &farthest, &crisp, &d[0], &d[1], &d[2]);
   Bitmap& src = DataType<Bitmap>::get(M, src_v);
   ensure_pixels(src);
   const int x0 = std::max<int>(sx, 0), y0 = std::max<int>(sy, 0);
@@ -2948,17 +2953,18 @@ mrb_value bmp_warp_blt(mrb_state* M, V self) {
   const float ox = static_cast<float>(sx), oy = static_cast<float>(sy);
   const float lo = static_cast<float>(1 / farthest);
   const float hi = static_cast<float>(1 / nearest);
+  // A pixel of the part; past its edge the edge's own.
   const auto tap = [&](int x, int y) -> uint32_t {
-    return x < x0 || y < y0 || x >= x1 || y >= y1
-               ? 0
-               : px[static_cast<size_t>(y) * src.width + x];
+    x = std::min<int>(std::max<int>(x, x0), x1 - 1);
+    y = std::min<int>(std::max<int>(y, y0), y1 - 1);
+    return px[static_cast<size_t>(y) * src.width + x];
   };
-  // The bilinear sample at (u, v) in src's pixels, clear past the edge.
+  // The bilinear sample at (u, v) in src's pixels, clear outside the part.
   const auto sample = [&](float u, float v) -> uint32_t {
+    if (!(u >= x0 && v >= y0 && u < x1 && v < y1))
+      return 0;
     u += 0.5f;
     v += 0.5f;
-    if (!(u > x0 && v > y0 && u < x1 + 1 && v < y1 + 1))
-      return 0;
     const int fx = static_cast<int>(u * 256), iu = (fx >> 8) - 1;
     const int fy = static_cast<int>(v * 256), iv = (fy >> 8) - 1;
     const uint32_t wx = fx & 255, wy = fy & 255;
@@ -3014,7 +3020,13 @@ mrb_value bmp_warp_blt(mrb_state* M, V self) {
       const int run = std::min<int>(kRun, dst.width - x);
       for (int i = 0; i < run; ++i) {
         uint32_t p = 0;
-        if (cs[i] > 0 && steps[i] >= 1.5f)
+        if (std::fabs(d[0] * (x + i + 0.5) + d[1] * dy + d[2]) > 1)
+          continue;
+        if (crisp) {
+          if (cs[i] >= lo && cs[i] <= hi && ox + us[i] >= x0 &&
+              oy + vs[i] >= y0 && ox + us[i] < x1 && oy + vs[i] < y1)
+            p = tap(static_cast<int>(ox + us[i]), static_cast<int>(oy + vs[i]));
+        } else if (cs[i] > 0 && steps[i] >= 1.5f)
           p = many(x + i, y,
                    steps[i] < 4 ? static_cast<int>(steps[i] + 0.5f) : 4);
         else if (cs[i] >= lo && cs[i] <= hi)
@@ -15048,7 +15060,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(bmp_matrix_blt, MRB_SYM(_matrix_blt), MRB_ARGS_REQ(17))  //
       MRB_MT_ENTRY(bmp_blur_blt, MRB_SYM(_blur_blt), MRB_ARGS_REQ(2))       //
       MRB_MT_ENTRY(bmp_shader_blt, MRB_SYM(_shader_blt), MRB_ARGS_REQ(5))   //
-      MRB_MT_ENTRY(bmp_warp_blt, MRB_SYM(_warp_blt), MRB_ARGS_REQ(16))      //
+      MRB_MT_ENTRY(bmp_warp_blt, MRB_SYM(_warp_blt), MRB_ARGS_ARG(16, 4))   //
       MRB_MT_ENTRY(bmp_mesh_blt, MRB_SYM(_mesh_blt), MRB_ARGS_ARG(3, 1))    //
       MRB_MT_ENTRY(bmp_shade_meshes, MRB_SYM(_shade_meshes),
                    MRB_ARGS_REQ(4))                                      //

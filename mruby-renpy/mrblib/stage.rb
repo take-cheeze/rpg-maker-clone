@@ -325,6 +325,13 @@ module Renpy
       [0, 3, 6].flat_map { |i| [inv[i], inv[i + 1], inv[i] * x + inv[i + 1] * y + inv[i + 2]] }
     end
 
+    # How high a picture is at a pixel, from its heights and its inverse map
+    # as Bitmap#_warp_blt takes them: with no lens Ren'Py shows only what is
+    # less than one from the screen's plane.
+    def self.depth_row(heights, inv)
+      [0, 1, 2].map { |i| heights[0] * inv[i] + heights[1] * inv[i + 3] + heights[2] * inv[i + 6] }
+    end
+
     # The nearest and farthest distance drawn, over the unscaled plane's.
     def self.range(lens)
       lens.nil? ? [0.001, 1000.0] : [lens[0] / lens[1].to_f, lens[2] / lens[1].to_f]
@@ -466,7 +473,7 @@ class RenpyVN
     def layer_space(layer)
       tf = (@layer_tf || {})[layer] || {}
       players = %w[show_layer camera].flat_map { |k| tf[k].nil? ? [] : tf[k][0] }
-      return nil unless players.any?(&:staged?) || (layer == "master" && (staged_players.any?(&:staged?) || model_shown?))
+      return nil unless players.any?(&:staged?) || (layer == "master" && (staged_players.any?(&:staged?) || model_shown? || space_shown?))
       stage = Renpy::Stage
       w = RGSS::Graphics.width.to_f
       h = RGSS::Graphics.height.to_f
@@ -564,6 +571,8 @@ class RenpyVN
       return if spr.bitmap.nil? || spr.visible == false
       model = live ? nil : model_of(spr)
       return stage_model(spr, model, sp) unless model.nil?
+      rec = live ? nil : space_of(spr)
+      return stage_space(spr, rec, sp) unless rec.nil?
       box = spr.src_rect
       w = box.width
       h = box.height
@@ -602,6 +611,67 @@ class RenpyVN
     # Whether a model is on the master layer: only the stage draws those.
     def model_shown?
       !@models.nil? && !@models.empty? && layer_sprites("master").any? { |s| !model_of(s).nil? }
+    end
+
+    # The sprite's note_space record while it shows that picture whole: one
+    # cut or drawn on by its transform is a flat picture.
+    def space_of(spr)
+      rec = (@spaces || []).find { |q| q[0].equal?(spr) }
+      return nil if rec.nil? || !spr.bitmap.equal?(rec[2])
+      box = spr.src_rect
+      box.x == 0 && box.y == 0 && box.width == rec[2].width && box.height == rec[2].height ? rec : nil
+    end
+
+    def space_shown?
+      !@spaces.nil? && !@spaces.empty? && layer_sprites("master").any? { |s| !space_of(s).nil? }
+    end
+
+    # Draws a displayable object with 3D parts where the stage puts its
+    # sprite, on a bitmap of the part of the screen it covers.
+    def stage_space(spr, rec, sp)
+      stage = Renpy::Stage
+      ox, oy = sprite_pivot(spr)
+      q = sprite_plane(spr, ox, oy, rec[2].width)
+      own = [q[0], q[1], 0.0, q[2], q[3], q[4], 0.0, q[5], 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+      stand = sprite_stand(spr, sp)
+      own = stage.mul(stand, own) unless stand.nil?
+      own = stage.mul(own, stage.offset(rec[3], rec[4], 0)) unless rec[3] == 0 && rec[4] == 0
+      m = stage.mul(sp[:m], own)
+      save_sprite(spr, ox, oy)
+      fade_sprite(spr, sp[:alpha])
+      pts = Painter.spread(rec[1], m)
+      l, t, r, b = stage.covered(pts, stage.range(sp[:lens])[0], RGSS::Graphics.width, RGSS::Graphics.height)
+      if r <= l || b <= t
+        spr.visible = false
+        return
+      end
+      cuts = []
+      unless sp[:solids].nil?
+        # One depth for all of it: its parts hide each other only by order.
+        z = Renpy::Model.moved(m, [rec[1].data[:w] / 2.0, rec[1].data[:h] / 2.0, 0])[2]
+        solid = { outline: [[l, t], [r, t], [r, b], [l, b]], box: [l, t, r, b], span: [z, z], m: m }
+        cuts = depth_cuts(sp[:solids], solid)
+        sp[:solids].push(solid)
+      end
+      drawn = warped(spr)
+      cull = sprite_cull(spr, sp)
+      key = [m, [l, t, r, b], cull, cuts_key(cuts), Painter.ticking?(rec[1]) ? Renpy::Shader.time : nil]
+      if drawn[1] != key || !drawn[3].equal?(rec[1])
+        out = warped_bitmap(drawn, r - l, b - t)
+        out.clear
+        place = Renpy::Model.place(stage.mul(sp[:world], own), sp[:eyes], sp[:proj], sp[:lens])
+        painter.paint_space(out, rec[1], place, cull, l, t)
+        cut_depth(out, l, t, screen_picture(out, l, t, r, b, z), cuts)
+        drawn[1] = key
+        drawn[3] = rec[1]
+      end
+      solid[:picture] = screen_picture(drawn[2], l, t, r, b, z) unless solid.nil?
+      show_warped(spr, drawn, l, t)
+    end
+
+    # A solid's picture that lies flat on a part of the screen.
+    def screen_picture(bitmap, l, t, r, b, z)
+      [bitmap, 0, 0, r - l, b - t, [1, 0, -l, 0, 1, -t, 0, 0, 1], [0, 0, z], 0.001, 1000.0]
     end
 
     # gl_depth: the solids drawn before that may hide a part of solid. As in
@@ -680,12 +750,13 @@ class RenpyVN
       src = spr.bitmap
       tint = (@tinted || []).find { |q| q[0].equal?(spr) }
       cuts = solid.nil? ? [] : solid[:cuts]
-      key = [map, tint.nil? ? nil : tint[2], [box.x, box.y, box.width, box.height], [l, t, r, b], cuts_key(cuts)]
+      crisp = nearest?(sprite_player(spr))
+      key = [map, tint.nil? ? nil : tint[2], [box.x, box.y, box.width, box.height], [l, t, r, b], crisp, cuts_key(cuts)]
       rec = warped(spr)
       if rec[1] != key || !src.equal?(rec[3]) || live || redrawn_in_place?(spr, src, tint)
         out = warped_bitmap(rec, r - l, b - t)
         out._warp_blt(src, box.x, box.y, box.width, box.height,
-                      *Renpy::Stage.from(inv, l, t), near, far)
+                      *Renpy::Stage.from(inv, l, t), near, far, crisp)
         cut_depth(out, l, t, solid[:picture], cuts) unless solid.nil?
         rec[1] = key
         rec[3] = src

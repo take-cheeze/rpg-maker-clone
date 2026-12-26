@@ -255,7 +255,9 @@ class MZ
     "function(){}; " \
     "if (typeof g.FontFace === 'undefined') { " \
     "g.FontFace = function(family, source){ this.family = family; " \
-    "this.source = source; this.status = 'loaded'; }; " \
+    "this.source = source; this.status = 'loaded'; " \
+    "if (g.__mv_fontRegister && family && source) " \
+    "g.__mv_fontRegister(String(family), String(source)); }; " \
     "g.FontFace.prototype.load = function(){ return Promise.resolve(this); }; } " \
     "if (typeof g.indexedDB === 'undefined') " \
     "g.indexedDB = { open: function(){ return { onsuccess: null, " \

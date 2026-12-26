@@ -758,6 +758,9 @@ class RPG2k
     # the RPG Maker XP RTP's title screens really are .jpg, so this is
     # installed per runtime rather than changed globally.
     RGSS::Bitmap.extensions = RGSS::Bitmap::RPG2K_EXTENSIONS
+    # RPG2000/2003 text uses the built-in 12px shinonome bitmap font (matching
+    # RPG_RT's MS Gothic metrics) regardless of any Fonts/ folder or bundled TTF.
+    RGSS::Font.default_path = RGSS::Font::SHINONOME
 
     @test_play = args.include?('TestPlay') || native_test_play?
     @hide_title = args.include?('HideTitle')
