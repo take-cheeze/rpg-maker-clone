@@ -307,10 +307,20 @@ module Renpy
       f = head + PRECISION + (modern ? "out vec4 fragment_color;\n" : "") +
           declarations(vars, fragment, vertex, true, modern) + fragment
       words = (vertex + fragment).scan(/[A-Za-z_]\w*/).uniq
+      derived = words.select { |w| !suffix(w).nil? }
+      derived.each do |w|
+        v = v.gsub(/\b#{w}\b/, emitted(w))
+        f = f.gsub(/\b#{w}\b/, emitted(w))
+      end
       defaults = {}
       list.each { |n| defaults.merge!(PARTS[n][:defaults]) }
-      PROGRAMS[names] = [v, f, CLOCKED.any? { |u| words.include?(u) }, defaults,
-                         words.select { |w| !suffix(w).nil? }]
+      PROGRAMS[names] = [v, f, CLOCKED.any? { |u| words.include?(u) }, defaults, derived]
+    end
+
+    # A name with one of SUFFIXES as the program spells it: WebGL refuses
+    # two underscores in a row.
+    def self.emitted(word)
+      suffix(word).join("_LOCAL_")
     end
 
     # ["u_mask", "res"] for "u_mask__res"; nil for a plain name.
@@ -417,7 +427,7 @@ module Renpy
       pr[4].each do |w|
         base, how = suffix(w)
         v = given[base]
-        text += line(w, derived(v, how)) if v.is_a?(Array) && how != "res" && how != "virtual_size"
+        text += line(emitted(w), derived(v, how)) if v.is_a?(Array) && how != "res" && how != "virtual_size"
       end
       [pr[0], pr[1], text, pr[2] || textures.any? { |_, v| PyLib.live?(v) }, textures, pr[4]]
     end
@@ -477,9 +487,9 @@ module Renpy
       sh[5].each do |name|
         base, how = suffix(name)
         if !mats[base].nil?
-          out += line(name, derived(mats[base], how))
+          out += line(emitted(name), derived(mats[base], how))
         elsif !sizes[base].nil?
-          out += line(name, sizes[base])
+          out += line(emitted(name), sizes[base])
         end
       end
       out + sh[2]

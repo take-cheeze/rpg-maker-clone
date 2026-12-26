@@ -1316,7 +1316,9 @@ assert "Renpy::Shader takes GLSL ES 3.00 parts, defaults and names of its own" d
   # The default, and the premultiplied copy the part reads.
   lines = sh.effect(["test.new"], {})[2].split("\n")
   assert_true lines.include?("u_test_new_tint 1.0 0.5 0.0 0.5")
-  assert_true lines.include?("u_test_new_tint__premul 0.5 0.25 0.0 0.5")
+  assert_true lines.include?("u_test_new_tint_LOCAL_premul 0.5 0.25 0.0 0.5")
+  # WebGL refuses a name with "__".
+  assert_false f.include?("__")
   assert_true sh.program(["test.old"])[0].start_with?("#version 100\n")
 end
 
@@ -1339,7 +1341,7 @@ assert "Renpy::Shader's inputs: textures, meshes and matrices" do
   e = sh.effect(["test.sized"], { "u_mask" => "mask.png" })
   assert_equal({ "u_mask" => "mask.png" }, e[4])
   lines = sh.standard(e, { "tex0" => [10, 20], "u_mask" => [3, 4] }).split("\n")
-  assert_true lines.include?("u_mask__res 3 4")
+  assert_true lines.include?("u_mask_LOCAL_res 3 4")
   assert_true lines.include?("res0 10 20")
 end
 
