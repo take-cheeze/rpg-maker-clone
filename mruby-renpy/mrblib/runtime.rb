@@ -912,7 +912,6 @@ class RenpyVN
       # Rows are one row_h each, so a vspace is whole blank rows.
       runs = runs.map { |r| r[1][:vspace].nil? ? r : ["\n" * (1 + (r[1][:vspace].to_f / row_h).round), r[1]] }
       rows = Renpy.wrap_segments(runs, w, measure)
-      RGSS::Font.default_path = @base_font
       rows
     end
 
@@ -945,7 +944,6 @@ class RenpyVN
           cx += tw
         end
       end
-      RGSS::Font.default_path = @base_font
     end
 
     # A {space=N} run is N pixels a character (merged runs repeat it).

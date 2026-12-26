@@ -498,7 +498,6 @@ class RenpyVN
         apply_style(b.font, {}, say_what_color(@say_ch))
         b.draw_text(0, 0, b.width, b.height, spec[1])
         probe.dispose
-        RGSS::Font.default_path = @base_font
       else
         got = image_bitmap(spec[1], "ctc")
         b = got.nil? ? nil : got[0]
@@ -527,7 +526,6 @@ class RenpyVN
         apply_style(c.font, run[1], say_what_color(@say_ch))
         rw += c.text_size(run[0]).width
       end
-      RGSS::Font.default_path = @base_font
       cx = ox + (align == 1 ? (w - rw) / 2 : (align == 2 ? w - rw : 0)) + rw
       cy = oy + [page.size - 1, 0].max * rh
       if !close && rw + b.width > w
