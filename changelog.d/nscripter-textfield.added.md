@@ -1,0 +1,1 @@
+- NScripter: `textfield` and `input` let the player type into a string variable.

@@ -545,50 +545,27 @@ class RenpyVN
       out
     end
 
-    # The transform of a sprite of the master layer, nil for a `contains`
-    # child's and for one without.
+    # The transform of a sprite of the master layer, nil for one without.
     def sprite_player(spr)
       tag = @shown.keys.find { |t| @shown[t].equal?(spr) }
       return @atl[tag] unless tag.nil?
       e = @hiding.nil? ? nil : @hiding.values.find { |x| x[0].equal?(spr) }
+      e ||= (@atl_kids || []).flat_map { |r| r[2] }.find { |k, _| k.equal?(spr) }
       e.nil? ? nil : e[1]
     end
 
     def sprite_cull(spr, sp)
       pl = sprite_player(spr)
-      rec = pl.nil? ? (@atl_kids || []).find { |r| r[2].any? { |k, _| k.equal?(spr) } } : nil
       own = pl.nil? ? nil : pl.space("gl_cull_face")
-      own = rec[2].find { |k, _| k.equal?(spr) }[1].space("gl_cull_face") || rec[1].space("gl_cull_face") unless rec.nil?
       own || sp[:cull]
     end
 
-    def sprite_nearest?(spr)
-      rec = (@atl_kids || []).find { |r| r[2].any? { |k, _| k.equal?(spr) } }
-      return nearest?(sprite_player(spr)) if rec.nil?
-      kid = rec[2].find { |k, _| k.equal?(spr) }[1]
-      nearest?(kid.nearest.nil? ? rec[1] : kid)
-    end
-
-    # Where a sprite of the master layer stands in its space; the children
-    # of a `contains` stand in their parent's screen-sized box.
+    # Where a sprite of the master layer stands in its space.
     def sprite_stand(spr, sp)
       pl = sprite_player(spr)
-      unless pl.nil?
-        return nil unless pl.staged?
-        x, y, w, h = pl.box
-        return pl.stand(x, y, w, h, sp[:lens], sp[:eye])
-      end
-      rec = (@atl_kids || []).find { |r| r[2].any? { |k, _| k.equal?(spr) } }
-      return nil if rec.nil?
-      w = RGSS::Graphics.width.to_f
-      h = RGSS::Graphics.height.to_f
-      ox, oy = rec[1].box_origin(w, h)
-      m = rec[1].staged? ? rec[1].stand(ox, oy, w, h, sp[:lens], sp[:eye]) : nil
-      kid = rec[2].find { |k, _| k.equal?(spr) }[1]
-      return m unless kid.staged?
-      x, y, w, h = kid.box
-      own = kid.stand(ox + x, oy + y, w, h, sp[:lens], sp[:eye])
-      m.nil? ? own : Renpy::Stage.mul(m, own)
+      return nil if pl.nil? || !pl.staged?
+      x, y, w, h = pl.box
+      pl.stand(x, y, w, h, sp[:lens], sp[:eye])
     end
 
     # Draws a sprite where the stage puts it: by the sprite's own zoom and
@@ -707,7 +684,7 @@ class RenpyVN
       end
       src = spr.bitmap
       tint = (@tinted || []).find { |q| q[0].equal?(spr) }
-      crisp = sprite_nearest?(spr)
+      crisp = nearest?(sprite_player(spr))
       key = [map, tint.nil? ? nil : tint[2], [box.x, box.y, box.width, box.height], [l, t, r, b], crisp]
       rec = warped(spr)
       if rec[1] != key || !src.equal?(rec[3]) || live || redrawn_in_place?(spr, src, tint)
