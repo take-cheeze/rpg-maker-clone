@@ -356,13 +356,20 @@ class NScripter
       @btn_hover = RGSS::Sprite.new(@viewport)
       @btn_hover.z = SPRITE_Z + 1
       @btn_hover.visible = false
-      @overlay = RGSS::Sprite.new(@viewport)
+      # its own viewport, so a scroll can move the new picture without it
+      @overlay_viewport = RGSS::Viewport.new(0, 0, width, height)
+      @overlay_viewport.z = 1
+      @overlay = RGSS::Sprite.new(@overlay_viewport)
       @overlay.z = OVERLAY_Z
       @overlay.visible = false
       @holding = false
       @fade_left = 0
       @fade_total = 0
       @effect = 10
+      # the dissolve map of effects 15 / 18, the new picture of effect 17
+      @mask = nil
+      @mosaic = nil
+      @mosaic_level = -1
       @back = RGSS::Sprite.new(@viewport)
       @back.z = TEXT_Z
       @back.bitmap = RGSS::Bitmap.new(width, height)
@@ -456,7 +463,7 @@ class NScripter
         hold_screen
         show_cell(op[1], op[2])
       when :effect
-        run_effect(op[1], op[2])
+        run_effect(op[1], op[2], op[3])
       when :bgm
         $stderr.puts "[NSCR-BGM] #{op[1]}"
         path = asset_path(op[1])
@@ -666,47 +673,143 @@ class NScripter
       old = @overlay.bitmap
       @overlay.bitmap = nil
       old.dispose unless old.nil?
+      @viewport.ox = 0
+      @viewport.oy = 0
+      @mask.dispose unless @mask.nil?
+      @mask = nil
+      @mosaic.dispose unless @mosaic.nil?
+      @mosaic = nil
     end
 
-    def run_effect(number, ms)
+    def run_effect(number, ms, mask)
       frames = ms * FRAME_RATE / 1000
       if !@holding || number == 1 || frames < 1
         drop_overlay
-      else
-        @effect = number
-        @fade_total = frames
-        @fade_left = frames
+        return
+      end
+      @effect = number
+      @fade_total = frames
+      @fade_left = frames
+      case number
+      when 15, 18
+        @mask = effect_mask(mask)
+        @effect = 10 if @mask.nil?
+      when 16
+        @mosaic_level = -1
+      when 17
+        @mosaic_level = -1
+        @overlay.visible = false
+        @mosaic = RGSS::Graphics.snap_to_bitmap
+        @overlay.visible = true
+        @effect = 10 if @mosaic.nil?
       end
     end
 
-    # The old picture, held above the new one, leaves over the effect's
-    # frames: 2-9 wipe it away from the left, right, top or bottom (shutters
-    # and curtains alike), 11-14 scroll it off, and the rest fade it.
+    # The mask at the screen's size: a smaller one is tiled, a larger one cut.
+    # nil, which cross-fades, when there is none.
+    def effect_mask(spec)
+      if spec.nil?
+        $stderr.puts "[NSCR] effect: a mask effect without its mask; cross-fading"
+        return nil
+      end
+      image = load_image(spec, "copy", "effect")
+      return image if image.nil? || (image.width == @w && image.height == @h)
+      full = RGSS::Bitmap.new(@w, @h)
+      rect = RGSS::Rect.new(0, 0, image.width, image.height)
+      y = 0
+      while y < @h
+        x = 0
+        while x < @w
+          full.blt(x, y, image, rect)
+          x += image.width
+        end
+        y += image.height
+      end
+      image.dispose
+      full
+    end
+
+    SHUTTER = 16
+    CURTAIN = 24
+
+    # The old picture, held above the new one, gives way over the effect's
+    # frames: 2-5 shutters, 6-9 curtains (each from the left, right, top,
+    # bottom), 11-14 scrolls, 15 / 18 a hard or soft mask, 16 / 17 a mosaic of
+    # the old or the new picture, and the rest a cross-fade.
     def step_effect(done)
       o = @overlay
       case @effect
-      when 2, 6
-        gone = @w * done / @fade_total
-        o.x = gone
-        o.src_rect = RGSS::Rect.new(gone, 0, @w - gone, @h)
-      when 3, 7
-        o.src_rect = RGSS::Rect.new(0, 0, @w - @w * done / @fade_total, @h)
-      when 4, 8
-        gone = @h * done / @fade_total
-        o.y = gone
-        o.src_rect = RGSS::Rect.new(0, gone, @w, @h - gone)
-      when 5, 9
-        o.src_rect = RGSS::Rect.new(0, 0, @w, @h - @h * done / @fade_total)
+      when 2, 3, 4, 5
+        open_stripes(@effect - 2, SHUTTER) { |_i, _length| SHUTTER * done / @fade_total }
+      when 6, 7, 8, 9
+        open_stripes(@effect - 6, CURTAIN) do |i, length|
+          CURTAIN * 2 * done / @fade_total - CURTAIN * CURTAIN * i / length
+        end
       when 11
-        o.x = -@w * done / @fade_total
-      when 12
         o.x = @w * done / @fade_total
+        @viewport.ox = @w - o.x
+      when 12
+        o.x = -(@w * done / @fade_total)
+        @viewport.ox = -@w - o.x
       when 13
-        o.y = -@h * done / @fade_total
-      when 14
         o.y = @h * done / @fade_total
+        @viewport.oy = @h - o.y
+      when 14
+        o.y = -(@h * done / @fade_total)
+        @viewport.oy = -@h - o.y
+      when 15
+        dissolve(RGSS.fraction(done, @fade_total), RGSS.brightness(0))
+      when 18
+        dissolve(RGSS.fraction(done * 2 - @fade_total, @fade_total), RGSS.unit)
+      when 16
+        mosaic(o.bitmap, 5 - 6 * done / (@fade_total + 1))
+      when 17
+        mosaic(@mosaic, 6 * done / (@fade_total + 1))
       else
         o.opacity = 255 * @fade_left / @fade_total
+      end
+    end
+
+    # Clears the old picture's stripes, each as far as the block says for its
+    # index and the screen's length. side: 0 left, 1 right, 2 top, 3 bottom.
+    def open_stripes(side, size)
+      clear = RGSS::Color.new(0, 0, 0, 0)
+      length = side < 2 ? @w : @h
+      count = (length + size - 1) / size
+      count.times do |i|
+        open = yield(i, length)
+        next if open <= 0
+        open = size if open > size
+        at = side == 0 || side == 2 ? i * size : length - i * size - open
+        if side < 2
+          @overlay.bitmap.fill_rect(at, 0, open, @h, clear)
+        else
+          @overlay.bitmap.fill_rect(0, at, @w, open, clear)
+        end
+      end
+    end
+
+    def dissolve(progress, softness)
+      return if @overlay.bitmap._transition_alpha(@mask, progress, softness)
+      $stderr.puts "[NSCR] effect: the mask cannot be applied here; cross-fading"
+      @effect = 10
+    end
+
+    # Blocks of 160 >> level pixels, from the screen's bottom left, each in the
+    # colour of its bottom-left pixel.
+    def mosaic(from, level)
+      return if level == @mosaic_level
+      @mosaic_level = level
+      size = 160 >> level
+      to = @overlay.bitmap
+      bottom = @h - 1
+      while bottom >= 0
+        x = 0
+        while x < @w
+          to.fill_rect(x, bottom - size + 1, size, size, from.get_pixel(x, bottom))
+          x += size
+        end
+        bottom -= size
       end
     end
 

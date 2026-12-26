@@ -316,11 +316,17 @@ module NScr
       !@store.nil? && !@store.read(Interpreter.slot_file(slot)).nil?
     end
 
-    # The first words of the page a slot was saved on, or nil without a save.
+    # When a slot was saved and the first words of its page, or nil without a
+    # save.
     def slot_title(slot)
       return nil if @store.nil?
       data = @store.read(Interpreter.slot_file(slot))
-      data.nil? ? nil : Save.load(data)[:title]
+      return nil if data.nil?
+      save = Save.load(data)
+      # saves made before slots had a time
+      return save[:title] if save[:time].nil?
+      _year, month, day, hour, min = save[:time]
+      "#{month}/#{day} #{hour}:#{min.to_s.rjust(2, "0")}　#{save[:title]}"
     rescue Error => e
       report("slot #{slot}: #{e.message}")
       nil
@@ -2001,8 +2007,9 @@ module NScr
       border = @script.global_border
       title = ""
       @page.each { |ch| title += ch[2] if title.size < 16 }
+      now = Time.now
       {
-        title: title, line: @line, pos: @pos, stack: @stack, arrays: @arrays,
+        title: title, time: [now.year, now.month, now.day, now.hour, now.min], line: @line, pos: @pos, stack: @stack, arrays: @arrays,
         nums: @nums.select { |no, _| no < border }, strs: @strs.select { |no, _| no < border },
         window: [@win_x, @win_y, @cols, @rows, @fw, @fh, @sx, @sy], color: @color, tx: @tx, ty: @ty,
         clickstr: @clickstr.keys, clickstr_lines: @clickstr_lines, spbtns: @spbtns, trap: @trap,

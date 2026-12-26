@@ -887,9 +887,7 @@
   `nscr_global.sav`. NScripter's own `save*.dat` are neither read nor
   overwritten.
 - Not yet: `nscript.___` scripts (their key is the game's EXE) and plugin
-  DLLs. Effects
-  2-9 wipe and 11-14 scroll the old picture away; the mask and mosaic ones
-  cross-fade. A command the engine does not know is logged once as
+  DLLs. A command the engine does not know is logged once as
   `[NSCR] line N: ...` and skipped.
 
 ### Ren'Py

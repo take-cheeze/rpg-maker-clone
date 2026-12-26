@@ -424,7 +424,9 @@ assert "a save made in a click wait comes back with its screen, page and variabl
   interp.store = NscrTestStore.new
   assert_equal [:click, "あい"], interp.run
   interp.save_slot(3)
-  assert_equal "あい", interp.slot_title(3)
+  title = interp.slot_title(3)
+  assert_true title.end_with?("　あい")
+  assert_true title.include?("/") && title.include?(":")
   assert_equal nil, interp.slot_title(1)
   interp.resume
   interp.run
