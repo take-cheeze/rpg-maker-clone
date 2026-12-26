@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -62,11 +63,40 @@ inline uint32_t utf8_next(const unsigned char* s, size_t n, size_t& i) {
 
 #if !defined(WIO_TERMINAL)
 
+struct GlyphKey {
+  uint32_t cp;
+  int sx_q;
+  int sy_q;
+  bool operator<(const GlyphKey& o) const {
+    if (cp != o.cp)
+      return cp < o.cp;
+    if (sx_q != o.sx_q)
+      return sx_q < o.sx_q;
+    return sy_q < o.sy_q;
+  }
+};
+
+struct CachedGlyph {
+  int w = 0;
+  int h = 0;
+  int xoff = 0;
+  int yoff = 0;
+  std::vector<uint8_t> cov;
+};
+
 struct FontFace {
   std::vector<uint8_t> data;
   stbtt_fontinfo info{};
   bool ok = false;
+  mutable std::map<GlyphKey, CachedGlyph> glyph_cache;
 };
+
+// Return the cached coverage bitmap for `cp` at (scale_x, scale_y),
+// rasterising and caching it on first use.
+const CachedGlyph& rasterize_glyph(const FontFace& f,
+                                   uint32_t cp,
+                                   float scale_x,
+                                   float scale_y);
 
 // Whether `name` has a supported font extension (.ttf/.otf/.ttc, plus .woff
 // when include_woff is true).
@@ -175,15 +205,11 @@ void layout_font_glyphs(const FontFace& f,
       penX += scale * stbtt_GetCodepointKernAdvance(&f.info, prev,
                                                     static_cast<int>(cp));
     const GlyphPlace place = glyph_place(f, cp, scale, px, pgothic);
-    int gw = 0, gh = 0, gx = 0, gy = 0;
-    uint8_t* g =
-        stbtt_GetCodepointBitmap(&f.info, place.scale_x, scale,
-                                 static_cast<int>(cp), &gw, &gh, &gx, &gy);
-    if (g) {
-      const int ox = static_cast<int>(std::lround(penX + place.shift)) + gx;
-      const int oy = by + gy;
-      on_glyph(g, gw, gh, ox, oy);
-      stbtt_FreeBitmap(g, nullptr);
+    const CachedGlyph& g = rasterize_glyph(f, cp, place.scale_x, scale);
+    if (!g.cov.empty()) {
+      const int ox = static_cast<int>(std::lround(penX + place.shift)) + g.xoff;
+      const int oy = by + g.yoff;
+      on_glyph(g.cov.data(), g.w, g.h, ox, oy);
     }
     penX += place.advance;
     prev = static_cast<int>(cp);

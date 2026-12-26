@@ -94,6 +94,31 @@ int pgothic_sixteenths(uint32_t c) {
 
 }  // namespace
 
+constexpr size_t kMaxCachedGlyphs = 1024;
+
+const CachedGlyph& rasterize_glyph(const FontFace& f,
+                                   uint32_t cp,
+                                   float scale_x,
+                                   float scale_y) {
+  const GlyphKey key{cp, static_cast<int>(std::lround(scale_x * 10000.0f)),
+                     static_cast<int>(std::lround(scale_y * 10000.0f))};
+  const auto it = f.glyph_cache.find(key);
+  if (it != f.glyph_cache.end())
+    return it->second;
+  if (f.glyph_cache.size() >= kMaxCachedGlyphs)
+    f.glyph_cache.clear();
+  CachedGlyph g;
+  uint8_t* bmp =
+      stbtt_GetCodepointBitmap(&f.info, scale_x, scale_y, static_cast<int>(cp),
+                               &g.w, &g.h, &g.xoff, &g.yoff);
+  if (bmp) {
+    const size_t n = static_cast<size_t>(g.w) * static_cast<size_t>(g.h);
+    g.cov.assign(bmp, bmp + n);
+    stbtt_FreeBitmap(bmp, nullptr);
+  }
+  return f.glyph_cache.emplace(key, std::move(g)).first->second;
+}
+
 GlyphPlace glyph_place(const FontFace& f,
                        uint32_t c,
                        float scale,
@@ -427,59 +452,6 @@ bool smoke_test_font(const std::string& in,
   return true;
 }
 
-// The advance of `c` in MS PGothic in sixteenths of an em, or 0 where the
-// stand-in font keeps its own (Latin, and kanji, which are one em in both).
-int pgothic_sixteenths(uint32_t c) {
-  static const char kana[] =  // U+3000..U+30FF
-      "bbbggggg8888888888gg88gggggggggggggggggggggggggg"
-      "gggggggggggggggggcfdfabcedfggee9dfgdececcfgggfff"
-      "feedffeeceefggggggfffgggggggggegggdegegcedcegeeg"
-      "ggefggggggg88cbggceadcfcedfdfffdfffdeggeeeffgdec"
-      "fffcefefabffdfbgggceedeeffffffebgcedgdfacdcgeecf"
-      "ggdefccgggg8fccg";
-  static const char forms[] =  // U+FF00..U+FF9F
-      "gggggggg88ggbgbgbbbbbbbbbb88gggggbdccbacc4acbfcd"
-      "bdccacbgaaa8g88g89a9a959a44a4faaaa695a8c8888g8gg"
-      "g7777798888888888a9aaa9a9a9b9aa99a9a7aa9a8a89aaa"
-      "7b8aba898b999944";
-  const char digit = c >= 0x3000 && c <= 0x30ff   ? kana[c - 0x3000]
-                     : c >= 0xff00 && c <= 0xff9f ? forms[c - 0xff00]
-                     : c >= 0x2018 && c <= 0x201d ? '8'
-                                                  : '0';
-  return digit <= '9' ? digit - '0' : digit - 'a' + 10;
-}
-
 }  // namespace rgss
-
-GlyphPlace glyph_place(const FontFace& f,
-                       uint32_t c,
-                       float scale,
-                       double px,
-                       bool pgothic) {
-  int adv = 0, lsb = 0;
-  stbtt_GetCodepointHMetrics(&f.info, static_cast<int>(c), &adv, &lsb);
-  GlyphPlace p{scale * adv, scale, 0};
-  const int sixteenths = pgothic ? pgothic_sixteenths(c) : 0;
-  if (sixteenths == 0)
-    return p;
-  const double full = p.advance;
-  p.advance = px * sixteenths / 16;
-  int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-  if (!stbtt_GetCodepointBox(&f.info, static_cast<int>(c), &x0, &y0, &x1,
-                             &y1) ||
-      x1 <= x0)
-    return p;
-  double ink = scale * (x1 - x0);
-  const double left =
-      full > ink ? std::clamp(scale * x0 / (full - ink), 0.0, 1.0) : 0.5;
-  const double room = p.advance * 15 / 16;
-  if (ink > room) {
-    p.scale_x = static_cast<float>(scale * room / ink);
-    ink = room;
-  }
-  p.shift = left * (p.advance - ink) - p.scale_x * x0;
-  return p;
-}
-rgss
 
 #endif  // !defined(WIO_TERMINAL)
