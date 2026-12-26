@@ -22884,6 +22884,83 @@ check 'an all-enemies skill hits every party member at once' do
   eq 1, hits.map { |h| h[:attacker] }.uniq.size, 'by the one monster'
 end
 
+# -- Enemy skill scopes & fallbacks (default-battle enemy-skills sweep) -----
+# Scopes 0, 1, 2 and 3 are pinned end-to-end above; these pin the remaining
+# scope (4, all troop members), the out-of-play exclusions inside
+# #enemy_skill_targets, and the empty-target fallback.
+
+check "an enemy's all-troop skill (scope 4) heals every live member, SP once" do
+  ai = skill_ai(1 => FakeAiSkill.new(name: 'Group Heal', scope: 4, power: 50,
+                                     affect_hp: true, sp_cost: 12))
+  hero = combatant('Hero', 40, 0, 30, 500)
+  medic = combatant_mp('Medic', 10, 0, 5, 500, 100)
+  hurt = combatant('Brute', 10, 0, 1, 500)
+  hurt.hp = 100
+  down = combatant('Downed', 10, 0, 2, 500)
+  down.hp = 0
+  medic.actions = [enemy_action(kind: 1, skill_id: 1)]
+  [hero, medic, hurt, down].each { |c| c.spi ||= 0 }
+  bat = Game::Battle.new([hero], [medic, hurt, down], Game::Rng.new(1), nil, false,
+                         false, false, false, nil, ai)
+  bat.begin_round
+  bat.step_action                                # the hero swings
+  first = bat.step_action                        # the medic casts
+  second = bat.step_action                       # the volley's second hit
+  eq %w[Brute Medic], [first[:target], second[:target]].sort,
+     'every live troop member is healed, the downed one is not'
+  ok first[:recover] && second[:recover], 'both hits are recoveries'
+  eq 88, medic.mp, 'the SP cost is spent once for the whole volley'
+end
+
+check 'Battle#enemy_skill_targets maps every scope onto the caster\'s own side' do
+  allies = [combatant('A', 10, 0, 10, 100), combatant('B', 10, 0, 10, 100)]
+  foes = [combatant('Caster', 10, 0, 10, 100), combatant('Mate', 10, 0, 10, 100)]
+  bat = Game::Battle.new(allies, foes, Game::Rng.new(1))
+  caster = foes[0]
+  targets = ->(scope) { bat.send(:enemy_skill_targets, caster, FakeAiSkill.new(scope: scope)) }
+  eq 1, targets.call(0).size, 'scope 0: one party member'
+  ok targets.call(0).all? { |t| allies.include?(t) }, '...from the party'
+  eq allies, targets.call(1), 'scope 1: every party member'
+  eq [caster], targets.call(2), 'scope 2: the caster itself'
+  eq 1, targets.call(3).size, 'scope 3: one troop member'
+  ok targets.call(3).all? { |t| foes.include?(t) }, '...from the troop'
+  eq foes, targets.call(4), 'scope 4: every troop member'
+  eq 1, targets.call(9).size, 'an unknown scope reads as a single party member'
+  ok targets.call(9).all? { |t| allies.include?(t) }
+end
+
+check 'Battle#enemy_skill_targets never aims at a dead or hidden battler' do
+  dead = combatant('Dead', 10, 0, 10, 0)
+  hidden = combatant('Hidden', 10, 0, 10, 100)
+  hidden.hidden = true
+  live = combatant('Live', 10, 0, 10, 100)
+  caster = combatant('Caster', 10, 0, 10, 100)
+  bat = Game::Battle.new([dead, hidden, live], [caster], Game::Rng.new(1))
+  eq [live], bat.send(:enemy_skill_targets, caster, FakeAiSkill.new(scope: 1)),
+     'scope 1 drops the dead and hidden party members'
+  eq [live], bat.send(:enemy_skill_targets, caster, FakeAiSkill.new(scope: 0)),
+     'scope 0 can only roll the one live member'
+  bat2 = Game::Battle.new([live], [caster, dead, hidden], Game::Rng.new(1))
+  eq [caster], bat2.send(:enemy_skill_targets, caster, FakeAiSkill.new(scope: 4)),
+     'scope 4 drops dead and hidden troop members'
+  eq [caster], bat2.send(:enemy_skill_targets, caster, FakeAiSkill.new(scope: 3)),
+     'scope 3 can only roll a live troop member'
+end
+
+check 'an enemy skill with no live target falls back without spending SP' do
+  ai = skill_ai(1 => FakeAiSkill.new(name: 'Blast', scope: 1, power: 30, sp_cost: 12))
+  hero = combatant('Hero', 40, 0, 10, 100)
+  hero.hidden = true # out of play, so the scope-1 volley has nobody to hit
+  foe = combatant_mp('Slime', 40, 0, 5, 500, 100)
+  foe.actions = [enemy_action(kind: 1, skill_id: 1)]
+  [hero, foe].each { |c| c.spi ||= 0 }
+  bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), nil, false, false,
+                         false, false, nil, ai)
+  eq nil, bat.send(:enemy_skill_action, foe, enemy_action(kind: 1, skill_id: 1), nil),
+     'no target and no living fallback target: the action produces nothing'
+  eq 100, foe.mp, 'the fallback spent no SP'
+end
+
 check 'an enemy that cannot pay a skill SP cost falls back to attacking' do
   ai = skill_ai(1 => FakeAiSkill.new(name: 'Fire', scope: 0, power: 30,
                                      sp_cost: 50))
