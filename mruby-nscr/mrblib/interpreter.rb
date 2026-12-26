@@ -15,6 +15,7 @@ module NScr
     DOLLAR = 0x24
     PERCENT = 0x25
     AMP = 0x26
+    PIPE = 0x7c
     LPAREN = 0x28
     RPAREN = 0x29
     STAR = 0x2a
@@ -41,19 +42,29 @@ module NScr
     # Settings and features that change nothing this interpreter models; their
     # arguments are skipped.
     NOOPS = %w[
-      abssetcursor arc automode automode_time autoclick bgmfadeout clickvoice
-      defaultfont defaultspeed defbgmvol defmp3vol defsevol defvoicevol
+      abssetcursor arc automode automode_time autoclick autosaveoff autosaveon
+      bgmdownmode bgmfadeout btime chvol clickvoice getenter linkcolor
+      menu_window mode_wave_demo play playonce r_trap rubyoff rubyon savedir
+      spfont voicevol
+      defaultfont defbgmvol defmp3vol defsevol defvoicevol
       deletemenu effectcut erasetextwindow filelog globalon insertmenu intlimit
       kidokumode kidokuskip killmenu labellog linepage lookbackbutton
       lookbackcolor lookbackflush lookbackvoice maxkaisoupage menuselectcolor
       menuselectvoice menusetwindow mode_ext mode_saya mousecursor mp3fadeout
-      nsa nsadir resetmenu rmenu rmode roff savename savenumber saveoff saveon
-      selectcolor selectvoice setcursor shadedistance skipoff textspeed
+      nsa nsadir resetmenu roff saveoff saveon
+      selectcolor selectvoice setcursor shadedistance skipoff
       textspeeddefault useescspc usewheel versionstr windowback windoweffect
     ].freeze
 
-    attr_reader :ops, :script, :unsupported, :errors
-    attr_accessor :clock_ms
+    GLOBALS_FILE = "nscr_global.sav".freeze
+    DEFAULT_RMENU = [%w[スキップ skip], %w[セーブ save], %w[ロード load], %w[回想 lookback],
+                     %w[ウィンドウ消去 windowerase], %w[リセット reset]].freeze
+
+    # rmenu: [label, kind] rows of the right-click menu. save_names: the
+    # titles of the save and load screens and the word before a slot's number.
+    attr_reader :ops, :script, :unsupported, :errors, :rmenu, :save_names, :save_slots, :store
+    # skipping: whether the player is skipping, for `isskip`.
+    attr_accessor :clock_ms, :skipping
 
     # dir: the game directory `fchk` looks files up in, or nil.
     def initialize(script, dir = nil)
@@ -86,8 +97,36 @@ module NScr
       @fresh_page = false
       @select = nil
       @spbtns = {}
+      @btn_image = nil
+      @btns = {}
       @button_target = nil
+      @bsp = {}
+      @bdef = []
+      @bexec_target = nil
+      @bexec_hover = nil
+      @bexec_applied = false
+      @textgosub = nil
+      @loadgosub = nil
+      @pretextgosub = nil
+      @text_wait = nil
+      @skipping = false
+      @reported = {}
       @trap = nil
+      @rmenu = DEFAULT_RMENU
+      @rmode = true
+      @save_names = %w[セーブ ロード しおり]
+      @save_slots = 9
+      @store = nil
+      @globals_dirty = false
+      @page = []
+      @held = nil
+      @scene_bg = nil
+      @scene_ld = {}
+      @scene_sprites = {}
+      @scene_bgm = nil
+      @scene_window = nil
+      @scene_transmode = nil
+      @scene_underline = nil
       @color = "#ffffff"
       @tx = 0
       @ty = 0
@@ -121,7 +160,12 @@ module NScr
     # Runs until something has to wait. Returns the wait:
     #   [:click, text]     a click; `text` is what was shown since the last wait
     #   [:select, rows]    a choice; rows are [x, y, text]; answer with #choose
-    #   [:button, pairs]   a button; pairs are [sprite, button]; answer with #press
+    #   [:button, pairs, picture, areas]  a button; pairs are [sprite, button]
+    #                      and areas [button, x, y, w, h, sx, sy] of `picture`
+    #                      (btndef / btn); answer with #press
+    #   [:bexec, sprites]  a bexec button; report the sprite under the pointer
+    #                      with #bexec_hover and answer with #bexec_answer
+    #   [:system, kind]    a `systemcall` screen: "save", "load", "lookback", ..
     #   [:delay, ms, skippable]
     #   [:effect]          the [:effect, ...] op just queued has to finish
     #   [:yield]           the step budget ran out; call again next frame
@@ -130,15 +174,24 @@ module NScr
     def run
       budget = STEP_BUDGET
       while budget > 0
-        return [:end] if @ended
+        if @ended
+          flush_globals
+          return [:end]
+        end
+        unless @held.nil?
+          flush_globals
+          return @held
+        end
         budget -= 1
+        # a loadgame leaves the wait it restored in @held
         wait = @in_text ? run_text : step
-        return wait unless wait.nil?
+        @held = wait unless wait.nil?
       end
       [:yield]
     end
 
     def resume
+      @held = nil
       if @after_click == :newpage
         new_page
         @fresh_page = true
@@ -152,6 +205,7 @@ module NScr
       raise Error, "no choice is waiting" if sel.nil?
       raise Error, "choice #{index} of #{sel[1].size}" if index < 0 || index >= sel[1].size
       @select = nil
+      @held = nil
       new_page
       case sel[0]
       when "selnum"
@@ -170,6 +224,35 @@ module NScr
       raise Error, "no button wait" if @button_target.nil?
       assign(@button_target, value)
       @button_target = nil
+      @held = nil
+    end
+
+    # While a [:bexec] wait lasts: the button sprite under the pointer, or
+    # nil. Queues the ops its buttons' commands ask for.
+    def bexec_hover(no)
+      return if @bexec_applied && @bexec_hover == no
+      @bexec_applied = true
+      @bexec_hover = no
+      @bdef.each { |cmd| bexec_run(cmd) } if no.nil?
+      @bsp.each do |sprite, cmds|
+        if cmds.nil?
+          set_cell(sprite, sprite == no ? 1 : 0)
+        else
+          bexec_run(sprite == no ? cmds[1] : cmds[0])
+        end
+      end
+    end
+
+    # Answers a [:bexec] wait: "S<n>" with the sprite clicked, or a key's
+    # name such as "RCLICK".
+    def bexec_answer(result, sprite = nil)
+      raise Error, "no bexec wait" if @bexec_target.nil?
+      cmds = sprite.nil? ? nil : @bsp[sprite]
+      bexec_run(cmds[2]) unless cmds.nil?
+      assign(@bexec_target[0], result)
+      assign(@bexec_target[1], 0) unless @bexec_target[1].nil?
+      @bexec_target = nil
+      @held = nil
     end
 
     # Whether a click during a delay or an effect jumps away (`trap`).
@@ -183,7 +266,70 @@ module NScr
       @after_click = nil
       @in_text = false
       @pending.clear
+      @held = nil
       jump_label(label)
+    end
+
+    # Whether a right click opens the menu (`rmode 0` turns it off).
+    def menu?
+      @rmode
+    end
+
+    # Where saves are kept: an object with read(name) and write(name, data).
+    # The variables from the script's global border up come from it at once.
+    def store=(store)
+      @store = store
+      data = store.read(GLOBALS_FILE)
+      return if data.nil?
+      globals = Save.load(data)
+      globals[:nums].each { |no, v| @nums[no] = v }
+      globals[:strs].each { |no, v| @strs[no] = v }
+    rescue Error => e
+      report("#{GLOBALS_FILE}: #{e.message}")
+    end
+
+    def reset!
+      @held = nil
+      @select = nil
+      @button_target = nil
+      @bexec_target = nil
+      @text_wait = nil
+      @in_text = false
+      @pending.clear
+      cmd_reset
+    end
+
+    def self.slot_file(slot)
+      "nscr_save#{slot}.sav"
+    end
+
+    # Saves the game as it stands, a wait in progress included.
+    def save_slot(slot)
+      raise Error, "saves have nowhere to go" if @store.nil?
+      @store.write(Interpreter.slot_file(slot), Save.dump(snapshot))
+      flush_globals
+    end
+
+    def slot?(slot)
+      !@store.nil? && !@store.read(Interpreter.slot_file(slot)).nil?
+    end
+
+    # The first words of the page a slot was saved on, or nil without a save.
+    def slot_title(slot)
+      return nil if @store.nil?
+      data = @store.read(Interpreter.slot_file(slot))
+      data.nil? ? nil : Save.load(data)[:title]
+    rescue Error => e
+      report("slot #{slot}: #{e.message}")
+      nil
+    end
+
+    # Goes back to a save: #run then rebuilds the screen and gives the wait the
+    # save was made in.
+    def load_slot(slot)
+      data = @store.nil? ? nil : @store.read(Interpreter.slot_file(slot))
+      raise Error, "slot #{slot} has no save" if data.nil?
+      restore(Save.load(data))
     end
 
     private
@@ -534,8 +680,10 @@ module NScr
       case target[0]
       when :num
         @nums[target[1]] = value
+        @globals_dirty = true if target[1] >= @script.global_border
       when :str
         @strs[target[1]] = value
+        @globals_dirty = true if target[1] >= @script.global_border
       else
         @arrays[target[1]][1][array_slot(target[1], target[2])] = value
       end
@@ -552,14 +700,18 @@ module NScr
       end
     end
 
+    # Terms joined by `&` / `&&` and `|` / `||`, taken left to right. Every
+    # term is read, so the statement after the condition starts in one place.
     def condition
-      result = true
+      result = cond_term
       loop do
-        result = false unless cond_term
         skip_ws
-        break unless peek == AMP
+        joiner = peek
+        break unless joiner == AMP || joiner == PIPE
         @pos += 1
-        @pos += 1 if peek == AMP
+        @pos += 1 if peek == joiner
+        term = cond_term
+        result = joiner == AMP ? result && term : result || term
       end
       result
     end
@@ -639,14 +791,26 @@ module NScr
         return nil
       end
       return command(read_ident) if ident_start?(b)
-      @in_text = true
       @suppress_newline = false
+      unless @pretextgosub.nil?
+        @stack << [:gosub, @line, @pos, nil, nil, nil, true]
+        jump_label(@pretextgosub)
+        return nil
+      end
+      @in_text = true
       nil
     end
 
+    # `_name` is the built-in command even where a defsub took its name.
     def command(name)
       @jumped = false
-      wait = @subs.key?(name) ? call_sub(name) : dispatch(name)
+      wait = if name.size > 1 && name.start_with?("_")
+               dispatch(name[1, name.size - 1])
+             elsif @subs.key?(name)
+               call_sub(name)
+             else
+               dispatch(name)
+             end
       skip_statement unless @jumped
       wait
     rescue Error => e
@@ -655,8 +819,11 @@ module NScr
       nil
     end
 
+    # Each message once: a script loops over its mistakes.
     def report(message)
       text = "line #{line_no}: #{message}"
+      return if @reported.key?(text)
+      @reported[text] = true
       @errors << text
       $stderr.puts "[NSCR] #{text}"
     end
@@ -799,8 +966,15 @@ module NScr
         @timer_base = @clock_ms
       when "gettimer"
         assign(var_target, @clock_ms - @timer_base)
-      when "setwindow"
+      when "setwindow", "setwindow3"
         cmd_setwindow
+      when "lrclick"
+        skip_statement
+        @jumped = true
+        return click_wait(nil)
+      when "isdown"
+        # buttons held are not modelled
+        assign(var_target, 0)
       when "locate"
         x = num_expr
         comma!
@@ -816,11 +990,13 @@ module NScr
         @ops << [:caption, str_expr]
       when "transmode"
         skip_ws
-        @ops << [:transmode, read_ident]
+        @scene_transmode = read_ident
+        @ops << [:transmode, @scene_transmode]
       when "humanz"
         num_expr
       when "underline"
-        @ops << [:underline, num_expr]
+        @scene_underline = num_expr
+        @ops << [:underline, @scene_underline]
       when "bg"
         return cmd_bg
       when "ld"
@@ -836,19 +1012,19 @@ module NScr
       when "selnum"
         return cmd_select(name)
       when "bgm"
-        @ops << [:bgm, str_expr, true]
+        play_bgm(true)
       when "mp3loop"
-        @ops << [:bgm, str_expr, true]
+        play_bgm(true)
       when "mp3"
-        @ops << [:bgm, str_expr, false]
+        play_bgm(false)
       when "bgmonce"
-        @ops << [:bgm, str_expr, false]
+        play_bgm(false)
       when "bgmstop"
-        @ops << [:bgm_stop]
+        stop_bgm
       when "mp3stop"
-        @ops << [:bgm_stop]
+        stop_bgm
       when "playstop"
-        @ops << [:bgm_stop]
+        stop_bgm
       when "wave"
         @ops << [:se, 0, str_expr, false]
       when "waveloop"
@@ -864,18 +1040,24 @@ module NScr
         b = peek
         @ops << [:se_stop, b.nil? || b == COLON || b == SEMI ? -1 : num_expr]
       when "stop"
-        @ops << [:bgm_stop]
+        stop_bgm
         @ops << [:se_stop, -1]
       when "lsp"
         cmd_lsp(true)
       when "lsph"
         cmd_lsp(false)
       when "csp"
-        @ops << [:csp, num_expr]
+        no = num_expr
+        if no < 0
+          @scene_sprites.clear
+        else
+          @scene_sprites.delete(no)
+        end
+        @ops << [:csp, no]
       when "vsp"
         no = num_expr
         comma!
-        @ops << [:vsp, no, num_expr != 0]
+        show_sprite(no, num_expr != 0)
       when "msp"
         cmd_msp(true)
       when "amsp"
@@ -883,20 +1065,112 @@ module NScr
       when "cell"
         no = num_expr
         comma!
-        @ops << [:cell, no, num_expr]
+        set_cell(no, num_expr)
       when "spbtn"
         no = num_expr
         comma!
         @spbtns[no] = num_expr
       when "btndef"
-        # only sprite buttons are modelled; an image for `btn` is not loaded
-        @spbtns.clear
+        cmd_btndef
+      when "btn"
+        cmd_btn
       when "btnwait"
         return cmd_btnwait
       when "btnwait2"
         return cmd_btnwait
       when "trap"
         cmd_trap
+      when "bclear"
+        @bsp = {}
+        @bdef = []
+      when "bdef"
+        @bdef << str_expr
+      when "bsp"
+        cmd_bsp
+      when "bexec"
+        return cmd_bexec
+      when "textbtnwait"
+        return cmd_btnwait
+      when "textgosub"
+        @textgosub = label_arg
+      when "loadgosub"
+        @loadgosub = label_arg
+      when "defaultspeed"
+        # slow, normal, fast: milliseconds a character; normal is the one used
+        num_expr
+        comma!
+        @ops << [:textspeed, num_expr]
+      when "textspeed"
+        @ops << [:textspeed, num_expr]
+      when "pretextgosub"
+        @pretextgosub = label_arg
+      when "nextcsel"
+        # choices made of sprites (csel) are not modelled
+        assign(var_target, 0)
+      when "texec", "texec2"
+        if @text_wait == :newpage
+          new_page
+          @fresh_page = true
+        end
+        @text_wait = nil
+      when "ispage"
+        assign(var_target, @text_wait == :newpage ? 1 : 0)
+      when "getcursorpos"
+        target = var_target
+        comma!
+        assign(target, char_x)
+        assign(var_target, char_y)
+      when "gettext"
+        text = ""
+        @page.each { |ch| text += ch[2] }
+        assign(var_target, text)
+      when "isskip"
+        assign(var_target, @skipping ? 1 : 0)
+      when "checkkey"
+        # keys held are not modelled
+        assign(var_target, 0)
+      when "quake"
+        return cmd_quake
+      when "quakex"
+        return cmd_quake
+      when "quakey"
+        return cmd_quake
+      when "bgmvol"
+        @ops << [:volume, :bgm, num_expr]
+      when "mp3vol"
+        @ops << [:volume, :bgm, num_expr]
+      when "sevol"
+        @ops << [:volume, :se, num_expr]
+      when "rmenu"
+        cmd_rmenu
+      when "rmode"
+        @rmode = num_expr != 0
+      when "savename"
+        names = [str_expr]
+        comma!
+        names << str_expr
+        comma!
+        names << str_expr
+        @save_names = names
+      when "savenumber"
+        @save_slots = num_expr
+      when "savegame"
+        slot = num_expr
+        skip_statement
+        @jumped = true
+        begin
+          save_slot(slot)
+        rescue Error => e
+          report("savegame: #{e.message}")
+        end
+      when "loadgame"
+        load_slot(num_expr)
+      when "savefileexist"
+        target = var_target
+        comma!
+        assign(target, slot?(num_expr) ? 1 : 0)
+      when "systemcall"
+        return cmd_systemcall
       else
         return cmd_other(name)
       end
@@ -994,8 +1268,8 @@ module NScr
         end
       end
       raise Error, "not in a defsub command" if frame.nil? || frame[3].nil?
-      targets = [var_target]
-      targets << var_target while comma?
+      targets = [param_target]
+      targets << param_target while comma?
       here_line = @line
       here_pos = @pos
       load_line(frame[3])
@@ -1003,13 +1277,29 @@ module NScr
       values = []
       targets.each_with_index do |target, i|
         comma! if i > 0 || frame[5]
-        values << (target[0] == :str ? str_expr : num_expr)
+        values << if target[0] == :ref
+                    var_target[1]
+                  else
+                    target[0] == :str ? str_expr : num_expr
+                  end
       end
       frame[4] = @pos
       frame[5] = true
       load_line(here_line)
       @pos = here_pos
-      targets.each_with_index { |target, i| assign(target, values[i]) }
+      targets.each_with_index { |target, i| assign(target[0] == :ref ? target[1] : target, values[i]) }
+    end
+
+    # `i%n` / `s%n` take the number of the variable the caller named.
+    def param_target
+      skip_ws
+      b = peek
+      after = @pos + 1 < @len ? @src.getbyte(@pos + 1) : nil
+      if (b == 0x69 || b == 0x73) && after == PERCENT
+        @pos += 1
+        return [:ref, var_target]
+      end
+      var_target
     end
 
     def cmd_return
@@ -1017,7 +1307,13 @@ module NScr
       frame = @stack.pop while !frame.nil? && frame[0] != :gosub
       raise Error, "return without gosub" if frame.nil?
       skip_ws
-      if peek == STAR
+      if frame[6] || !frame[7].nil?
+        # back into the text line a textgosub / pretextgosub left, or to the
+        # wait a loadgosub ran ahead of
+        jump_to(frame[1], frame[2])
+        @in_text = frame[6] ? true : false
+        @held = frame[7]
+      elsif peek == STAR
         jump_label(label_arg)
       else
         jump_to(frame[1], frame[2])
@@ -1227,7 +1523,13 @@ module NScr
       @strs.delete_if { |no, _| no < border }
       @stack.clear
       @spbtns.clear
+      @btns = {}
+      @btn_image = nil
       @trap = nil
+      @scene_bg = nil
+      @scene_ld = {}
+      @scene_sprites = {}
+      @scene_bgm = nil
       @ops << [:reset]
       new_page
       jump_label("start")
@@ -1255,7 +1557,8 @@ module NScr
       @fh = v[5]
       @sx = v[6]
       @sy = v[7]
-      @ops << [:window, v[5], v[9] != 0, v[10] != 0, back, rect]
+      @scene_window = [:window, v[5], v[9] != 0, v[10] != 0, back, rect]
+      @ops << @scene_window
       new_page
     end
 
@@ -1269,6 +1572,7 @@ module NScr
     def new_page
       @tx = 0
       @ty = 0
+      @page = []
       @ops << [:clear]
     end
 
@@ -1285,6 +1589,20 @@ module NScr
       [:click, text]
     end
 
+    # A click wait of the text: the script's own (`textgosub`) when it has one,
+    # which leaves the text line until its `return`.
+    def text_wait(after)
+      return click_wait(after) if @textgosub.nil?
+      text = @text_log
+      @text_log = ""
+      @ops << [:said, text] unless text.empty?
+      @text_wait = after
+      @stack << [:gosub, @line, @pos, nil, nil, nil, true]
+      jump_label(@textgosub)
+      @in_text = false
+      nil
+    end
+
     def delay_wait(skippable)
       ms = num_expr
       skip_statement
@@ -1296,15 +1614,15 @@ module NScr
     def run_text
       loop do
         wait = place_pending
-        return wait unless wait.nil?
+        return wait unless wait.nil? && @in_text
         break if @pos >= @len
         b = @src.getbyte(@pos)
         if b == AT
           @pos += 1
-          return click_wait(nil)
+          return text_wait(nil)
         elsif b == BACKSLASH
           @pos += 1
-          return click_wait(:newpage)
+          return text_wait(:newpage)
         elsif b == SLASH && @pos == @len - 1
           @pos += 1
           @suppress_newline = true
@@ -1329,8 +1647,8 @@ module NScr
           @pending << ch
           if @clickstr.key?(ch) && !clickstr_at?(@pos) && !click_mark_at?(@pos)
             wait = place_pending
-            return wait unless wait.nil?
-            return click_wait(@ty >= @rows - @clickstr_lines ? :newpage : nil)
+            return wait unless wait.nil? && @in_text
+            return text_wait(@ty >= @rows - @clickstr_lines ? :newpage : nil)
           end
         end
       end
@@ -1399,7 +1717,8 @@ module NScr
           @tx = 0
           @ty += 1
         end
-        return click_wait(:newpage) if @ty >= @rows
+        return text_wait(:newpage) if @ty >= @rows
+        @page << [char_x, char_y, ch, @color]
         @ops << [:char, char_x, char_y, ch, @color]
         @fresh_page = false
         @text_log << ch
@@ -1442,13 +1761,16 @@ module NScr
       skip_ws
       if word_at?("black")
         @pos += 5
-        @ops << [:bg, "#000000"]
+        @scene_bg = "#000000"
       elsif word_at?("white")
         @pos += 5
-        @ops << [:bg, "#ffffff"]
+        @scene_bg = "#ffffff"
       else
-        @ops << [:bg, str_expr]
+        @scene_bg = str_expr
       end
+      # a new background takes the standing pictures away
+      @scene_ld = {}
+      @ops << [:bg, @scene_bg]
       effect_wait(comma? ? effect_arg : [1, 0, nil])
     end
 
@@ -1464,13 +1786,19 @@ module NScr
       pos = position_arg
       raise Error, "ld #{pos}: l, c or r" unless pos == "l" || pos == "c" || pos == "r"
       comma!
-      @ops << [:ld, pos, str_expr]
+      @scene_ld[pos] = str_expr
+      @ops << [:ld, pos, @scene_ld[pos]]
       effect_wait(comma? ? effect_arg : [1, 0, nil])
     end
 
     def cmd_cl
       pos = position_arg
       raise Error, "cl #{pos}: l, c, r or a" unless pos == "l" || pos == "c" || pos == "r" || pos == "a"
+      if pos == "a"
+        @scene_ld = {}
+      else
+        @scene_ld.delete(pos)
+      end
       @ops << [:cl, pos]
       effect_wait(comma? ? effect_arg : [1, 0, nil])
     end
@@ -1484,7 +1812,33 @@ module NScr
       x = num_expr
       comma!
       y = num_expr
-      @ops << [:lsp, no, spec, x, y, comma? ? num_expr : 255, visible]
+      alpha = comma? ? num_expr : 255
+      spec = text_spec(spec) if spec.start_with?(":s")
+      # spec, x, y, alpha, shown, cell
+      @scene_sprites[no] = [spec, x, y, alpha, visible, 0]
+      @ops << [:lsp, no, spec, x, y, alpha, visible]
+    end
+
+    # A text sprite's `$n` and `%n` show the variables' values.
+    def text_spec(spec)
+      out = ""
+      i = 0
+      n = spec.bytesize
+      while i < n
+        b = spec.getbyte(i)
+        j = i + 1
+        j += 1 while j < n && digit?(spec.getbyte(j))
+        if (b == DOLLAR || b == PERCENT) && j > i + 1
+          no = spec.byteslice(i + 1, j - i - 1).to_i
+          out += b == DOLLAR ? str(no) : num(no).to_s
+          i = j
+        else
+          k = NScr.utf8_len(b)
+          out += spec.byteslice(i, k)
+          i += k
+        end
+      end
+      out
     end
 
     # msp moves by its arguments, amsp to them.
@@ -1494,14 +1848,261 @@ module NScr
       x = num_expr
       comma!
       y = num_expr
-      @ops << [:msp, no, x, y, comma? ? num_expr : nil, relative]
+      alpha = comma? ? num_expr : nil
+      sprite = @scene_sprites[no]
+      unless sprite.nil?
+        sprite[1] = relative ? sprite[1] + x : x
+        sprite[2] = relative ? sprite[2] + y : y
+        sprite[3] = relative ? sprite[3] + alpha : alpha unless alpha.nil?
+      end
+      @ops << [:msp, no, x, y, alpha, relative]
+    end
+
+    def show_sprite(no, shown)
+      sprite = @scene_sprites[no]
+      sprite[4] = shown unless sprite.nil?
+      @ops << [:vsp, no, shown]
+    end
+
+    def set_cell(no, cell)
+      sprite = @scene_sprites[no]
+      sprite[5] = cell unless sprite.nil?
+      @ops << [:cell, no, cell]
+    end
+
+    # bsp no[,"normal","hover","click"]: a sprite as a bexec button, with the
+    # commands to run in each state; without them its second cell is the hover.
+    def cmd_bsp
+      no = num_expr
+      cmds = nil
+      if comma?
+        cmds = [str_expr, "", ""]
+        cmds[1] = str_expr if comma?
+        cmds[2] = str_expr if comma?
+      end
+      @bsp[no] = cmds
+    end
+
+    # bexec $result[,%n]
+    def cmd_bexec
+      target = var_target
+      count = comma? ? var_target : nil
+      skip_statement
+      @jumped = true
+      @bexec_target = [target, count]
+      @bexec_applied = false
+      bexec_hover(nil)
+      [:bexec, @bsp.keys]
+    end
+
+    # A button's commands: `P<n>[,<cell>]` shows a sprite, `C<n>` hides it.
+    # The sound and movement commands are passed over.
+    def bexec_run(cmd)
+      i = 0
+      n = cmd.bytesize
+      while i < n
+        letter = cmd.getbyte(i) | 0x20
+        i += 1
+        next unless letter == 0x70 || letter == 0x63
+        from = i
+        i += 1 while i < n && digit?(cmd.getbyte(i))
+        next if i == from
+        no = cmd.byteslice(from, i - from).to_i
+        show_sprite(no, letter == 0x70)
+        next unless letter == 0x70 && i < n && cmd.getbyte(i) == COMMA
+        from = i + 1
+        i = from
+        i += 1 while i < n && digit?(cmd.getbyte(i))
+        set_cell(no, cmd.byteslice(from, i - from).to_i) if i > from
+      end
+    end
+
+    # The shake is not drawn; its time passes.
+    def cmd_quake
+      num_expr
+      comma!
+      delay_wait(true)
+    end
+
+    def play_bgm(looped)
+      @scene_bgm = [str_expr, looped]
+      @ops << [:bgm, @scene_bgm[0], looped]
+    end
+
+    def stop_bgm
+      @scene_bgm = nil
+      @ops << [:bgm_stop]
+    end
+
+    # rmenu "label",kind,...
+    def cmd_rmenu
+      rows = []
+      loop do
+        label = str_expr
+        comma!
+        skip_ws
+        rows << [label, read_ident]
+        break unless comma?
+      end
+      @rmenu = rows
+    end
+
+    # reset and end act at once; the others are screens the runtime shows.
+    def cmd_systemcall
+      skip_ws
+      kind = read_ident
+      if kind == "reset"
+        cmd_reset
+        return nil
+      end
+      if kind == "end"
+        @ended = true
+        return nil
+      end
+      skip_statement
+      @jumped = true
+      [:system, kind]
+    end
+
+    # ---- saves -----------------------------------------------------------
+
+    def flush_globals
+      return if !@globals_dirty || @store.nil?
+      @globals_dirty = false
+      border = @script.global_border
+      @store.write(GLOBALS_FILE, Save.dump({ nums: @nums.select { |no, _| no >= border },
+                                             strs: @strs.select { |no, _| no >= border } }))
+    end
+
+    def snapshot
+      border = @script.global_border
+      title = ""
+      @page.each { |ch| title += ch[2] if title.size < 16 }
+      {
+        title: title, line: @line, pos: @pos, stack: @stack, arrays: @arrays,
+        nums: @nums.select { |no, _| no < border }, strs: @strs.select { |no, _| no < border },
+        window: [@win_x, @win_y, @cols, @rows, @fw, @fh, @sx, @sy], color: @color, tx: @tx, ty: @ty,
+        clickstr: @clickstr.keys, clickstr_lines: @clickstr_lines, spbtns: @spbtns, trap: @trap,
+        btn_image: @btn_image, btns: @btns, bsp: @bsp, bdef: @bdef, bexec_target: @bexec_target,
+        text_wait: @text_wait,
+        in_text: @in_text, pending: @pending, after_click: @after_click, fresh_page: @fresh_page,
+        suppress_newline: @suppress_newline, select: @select, button_target: @button_target,
+        held: @held, page: @page, bg: @scene_bg, ld: @scene_ld, sprites: @scene_sprites,
+        bgm: @scene_bgm, scene_window: @scene_window, transmode: @scene_transmode,
+        underline: @scene_underline
+      }
+    end
+
+    def restore(d)
+      border = @script.global_border
+      @nums.delete_if { |no, _| no < border }
+      @strs.delete_if { |no, _| no < border }
+      d[:nums].each { |no, v| @nums[no] = v }
+      d[:strs].each { |no, v| @strs[no] = v }
+      @arrays = d[:arrays]
+      @stack = d[:stack]
+      w = d[:window]
+      @win_x = w[0]
+      @win_y = w[1]
+      @cols = w[2]
+      @rows = w[3]
+      @fw = w[4]
+      @fh = w[5]
+      @sx = w[6]
+      @sy = w[7]
+      @color = d[:color]
+      @tx = d[:tx]
+      @ty = d[:ty]
+      @clickstr = {}
+      d[:clickstr].each { |ch| @clickstr[ch] = true }
+      @clickstr_lines = d[:clickstr_lines]
+      @spbtns = d[:spbtns]
+      @btn_image = d[:btn_image]
+      @btns = d[:btns] || {}
+      @bsp = d[:bsp] || {}
+      @bdef = d[:bdef] || []
+      @bexec_target = d[:bexec_target]
+      @bexec_applied = false
+      @text_wait = d[:text_wait]
+      @trap = d[:trap]
+      @in_text = d[:in_text]
+      @pending = d[:pending]
+      @after_click = d[:after_click]
+      @fresh_page = d[:fresh_page]
+      @suppress_newline = d[:suppress_newline]
+      @select = d[:select]
+      @button_target = d[:button_target]
+      # a save made from a `systemcall` screen carries on after it
+      @held = d[:held]
+      @held = nil if !@held.nil? && @held[0] == :system
+      @page = d[:page]
+      @text_log = ""
+      @ended = false
+      @scene_bg = d[:bg]
+      @scene_ld = d[:ld]
+      @scene_sprites = d[:sprites]
+      @scene_bgm = d[:bgm]
+      @scene_window = d[:scene_window]
+      @scene_transmode = d[:transmode]
+      @scene_underline = d[:underline]
+      jump_to(d[:line], d[:pos])
+      rebuild_screen
+      return if @loadgosub.nil?
+      # the script's own routine runs first, then the saved wait comes back
+      @stack << [:gosub, @line, @pos, nil, nil, nil, @in_text, @held]
+      @in_text = false
+      @held = nil
+      jump_label(@loadgosub)
+    end
+
+    # The ops that draw the scene and the page from nothing.
+    def rebuild_screen
+      @ops << [:reset] << [:bgm_stop] << [:se_stop, -1] << [:clear]
+      @ops << [:transmode, @scene_transmode] unless @scene_transmode.nil?
+      @ops << [:underline, @scene_underline] unless @scene_underline.nil?
+      @ops << @scene_window unless @scene_window.nil?
+      @ops << [:bg, @scene_bg] unless @scene_bg.nil?
+      @scene_ld.each { |pos, spec| @ops << [:ld, pos, spec] }
+      @scene_sprites.each do |no, s|
+        @ops << [:lsp, no, s[0], s[1], s[2], s[3], s[4]]
+        @ops << [:cell, no, s[5]] if s[5] != 0
+      end
+      @ops << [:bgm, @scene_bgm[0], @scene_bgm[1]] unless @scene_bgm.nil?
+      @page.each { |ch| @ops << [:char, ch[0], ch[1], ch[2], ch[3]] }
+      @ops << [:effect, 1, 0, nil]
+    end
+
+    # btndef clear, or btndef "picture": the picture `btn` areas show.
+    def cmd_btndef
+      @spbtns.clear
+      @btns = {}
+      skip_ws
+      if word_at?("clear")
+        @pos += 5
+        @btn_image = nil
+      else
+        image = str_expr
+        @btn_image = image.empty? ? nil : image
+      end
+    end
+
+    # btn no,x,y,w,h,sx,sy: under the pointer, the screen's x,y,w,h shows the
+    # btndef picture from sx,sy.
+    def cmd_btn
+      v = []
+      7.times do |i|
+        comma! if i > 0
+        v << num_expr
+      end
+      @btns[v[0]] = [v[1], v[2], v[3], v[4], v[5], v[6]]
     end
 
     def cmd_btnwait
       @button_target = var_target
       skip_statement
       @jumped = true
-      [:button, @spbtns.to_a]
+      areas = @btns.map { |no, a| [no, a[0], a[1], a[2], a[3], a[4], a[5]] }
+      [:button, @spbtns.to_a, @btn_image, areas]
     end
 
     def cmd_trap

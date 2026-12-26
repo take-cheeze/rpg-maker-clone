@@ -124,9 +124,11 @@ module NScr
 
     private
 
-    # The first line may be `;mode800`, `;value1000` or both, comma separated.
+    # The first line may be `;mode800`, `;value1000` or both, comma separated,
+    # or the newer `;$V2000G1000S800,600L10000`.
     def read_header(line)
       return unless line.start_with?(";")
+      return read_dollar_header(line) if line.start_with?(";$")
       line[1, line.size - 1].split(",").each do |part|
         word = part.strip.downcase
         if word.start_with?("mode")
@@ -143,6 +145,31 @@ module NScr
           end
         elsif word.start_with?("value")
           @global_border = word[5, word.size - 5].to_i
+        end
+      end
+    end
+
+    # G is the global border and S the screen's width and height; the other
+    # letters size tables this engine does not need.
+    def read_dollar_header(line)
+      i = 2
+      n = line.bytesize
+      while i < n
+        letter = line.getbyte(i) | 0x20
+        i += 1
+        values = []
+        loop do
+          from = i
+          i += 1 while i < n && line.getbyte(i) >= 0x30 && line.getbyte(i) <= 0x39
+          values << line.byteslice(from, i - from).to_i
+          break unless i < n && line.getbyte(i) == 0x2c
+          i += 1
+        end
+        if letter == 0x67
+          @global_border = values[0]
+        elsif letter == 0x73 && values.size >= 2 && values[0] > 0 && values[1] > 0
+          @width = values[0]
+          @height = values[1]
         end
       end
     end
