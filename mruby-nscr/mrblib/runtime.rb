@@ -38,6 +38,8 @@ class NScripter
     @mouse_was_down = false
     @done = false
     @hits = {}
+    # the text field being typed into
+    @field = nil
     @button_from = 0
     @auto_from = 0
   end
@@ -66,6 +68,8 @@ class NScripter
 
   def update
     @frames += 1
+    # the first Input.update is when a backend says whether it has typed text
+    return if @frames == 1
     @interp.clock_ms = now_ms
     @interp.skipping = skipping?
     @screen.update
@@ -78,10 +82,11 @@ class NScripter
     @interp.mouse_y = RGSS::Input.mouse_y || 0
     cancel = cancel?
     return update_menu(clicked, cancel) if @menu.open?
+    return update_field unless @field.nil?
     # any input takes auto mode off, and does what it does besides
     @interp.auto = false if @interp.auto && (clicked || cancel || confirm?)
     begin_wait if @wait.nil?
-    return if @wait.nil? || @menu.open?
+    return if @wait.nil? || @menu.open? || !@field.nil?
     if cancel && @wait[0] == :click && @wait[2]
       @interp.ret_int = 0
       answer
@@ -239,6 +244,28 @@ class NScripter
     @wait = nil
   end
 
+  # Without a backend that delivers text the field could never be left.
+  def begin_field
+    @skip = false
+    @screen.show_now
+    $stderr.puts "[NSCR-INPUT] #{@wait[1]}"
+    if !@auto && RGSS::Input.text_host?
+      @field = Field.new(@screen.viewport, @wait, @script.width, @script.height)
+      return
+    end
+    $stderr.puts "[NSCR] no typed text here; the field keeps its text" unless @auto
+    @interp.answer_text(@wait[1])
+    @wait = nil
+  end
+
+  def update_field
+    return unless @field.update(RGSS::Input.text)
+    @interp.answer_text(@field.text)
+    @field.dispose
+    @field = nil
+    @wait = nil
+  end
+
   def trapped?(clicked)
     @interp.trap? && (@auto || clicked || confirm?)
   end
@@ -282,6 +309,8 @@ class NScripter
       else
         @menu.ask(@wait[1], @wait[2], @wait[3] ? %w[OK キャンセル] : %w[はい いいえ])
       end
+    when :textfield
+      begin_field
     when :select
       @skip = false
       rows = @wait[1]

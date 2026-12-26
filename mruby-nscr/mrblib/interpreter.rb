@@ -162,6 +162,7 @@ module NScr
       @last_key = ""
       @wheel = false
       @esc_space = false
+      @field_target = nil
       @dialog_target = nil
       @log = []
       @save_note = ""
@@ -223,12 +224,16 @@ module NScr
     #                      with #bexec_hover and answer with #bexec_answer
     #   [:dialog, text, title, ok]  a yes / no (ok: OK / Cancel) box; answer
     #                      with #answer_dialog
+    #   [:textfield, text, title, rect, font, limit]  typing over `text` in
+    #                      rect [x1, y1, x2, y2] (nil: a box of its own, with
+    #                      the title), at most `limit` characters unless 0;
+    #                      answer with #answer_text
     #   [:system, kind]    a `systemcall` screen: "save", "load", "lookback", ..
     #   [:delay, ms, skippable]
     #   [:effect]          the [:effect, ...] op just queued has to finish
     #   [:yield]           the step budget ran out; call again next frame
     #   [:end]
-    # Every wait but :select, :button, :bexec, :dialog, :yield and :end is answered with #resume.
+    # Every wait but :select, :button, :bexec, :dialog, :textfield, :yield and :end is answered with #resume.
     def run
       budget = STEP_BUDGET
       while budget > 0
@@ -329,6 +334,14 @@ module NScr
       raise Error, "no dialog" if @dialog_target.nil?
       assign(@dialog_target, yes ? 1 : 0)
       @dialog_target = nil
+      @held = nil
+    end
+
+    # What was typed for `textfield` or `input`.
+    def answer_text(text)
+      raise Error, "no text field" if @field_target.nil?
+      assign(@field_target, text)
+      @field_target = nil
       @held = nil
     end
 
@@ -1123,6 +1136,10 @@ module NScr
         @ops << [:textshow, true]
       when "yesnobox", "okcancelbox"
         return cmd_dialog(name == "okcancelbox")
+      when "textfield"
+        return cmd_textfield
+      when "input"
+        return cmd_input
       when "savetime"
         cmd_savetime
       when "getsavestr"
@@ -2334,6 +2351,43 @@ module NScr
       @jumped = true
       @dialog_target = target
       [:dialog, text, title, ok]
+    end
+
+    # textfield $v,x1,y1,x2,y2,font width,font height[,n]; n, 0 in the games
+    # seen, is not documented.
+    def cmd_textfield
+      target = field_target
+      comma!
+      v = numbers(6)
+      report("textfield: the last argument #{num_expr} is not known") if comma? && peek != 0x30
+      wait_for_text(target, nil, v[0, 4], v[4, 2], 0)
+    end
+
+    # input $v,"title"[,"text"],most characters,full width only[,sizes..]
+    def cmd_input
+      target = field_target
+      comma!
+      title = str_expr
+      comma!
+      skip_ws
+      if peek == QUOTE || peek == DOLLAR
+        assign(target, str_expr)
+        comma!
+      end
+      wait_for_text(target, title, nil, nil, num_expr)
+    end
+
+    def field_target
+      target = var_target
+      raise Error, "string variable expected" unless target[0] == :str
+      target
+    end
+
+    def wait_for_text(target, title, rect, font, limit)
+      skip_statement
+      @jumped = true
+      @field_target = target
+      [:textfield, str(target[1]), title, rect, font, limit]
     end
 
     # savetime slot,%month,%day,%hour,%minute; without a save only the month
