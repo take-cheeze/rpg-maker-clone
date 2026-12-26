@@ -2546,9 +2546,11 @@ class RenpyVN
       end
       ended = nil
       items.reverse.each do |it|
+        # Where the pointer is on the item itself, for send_event.
+        px, py = pointer_at(it)
         evs.each do |e|
           next unless ended.nil?
-          r = Renpy::PyLib.send_event(it.extra[:cdd], e, it.x, it.y, st, it.scope)
+          r = Renpy::PyLib.send_event(it.extra[:cdd], e, Pointer.x - px + it.x, Pointer.y - py + it.y, st, it.scope)
           ended = r if r[0] == :end
         end
       end
