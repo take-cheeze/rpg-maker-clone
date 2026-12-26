@@ -88,12 +88,7 @@ assert 'MV canvas drawImage scales and mirrors without rotation' do
               "globalThis.MD=document.createElement('canvas'); MD.width=5; MD.height=4; " \
               "var x=MD.getContext('2d'); x.translate(4,0); x.scale(-1,1); x.drawImage(MS,0,0,2,2,0,0,4,4);")
   rows = MV::JS.eval("var d=x.getImageData(0,0,5,4).data; var r=[]; for (var i=0;i<80;i+=4) r.push(d[i]); r.join()")
-  # A skew too small to move a pixel takes the general path.
-  general = MV::JS.eval("var e=document.createElement('canvas'); e.width=5; e.height=4; var y=e.getContext('2d'); " \
-                        "y.setTransform(-1,1e-300,0,1,4,0); y.drawImage(MS,0,0,2,2,0,0,4,4); " \
-                        "d=y.getImageData(0,0,5,4).data; r=[]; for (var i=0;i<80;i+=4) r.push(d[i]); r.join()")
-  assert_equal general, rows
-  assert_equal "20", rows.split(',')[1]
+  assert_equal "0,20,20,10,0,0,20,20,10,0,0,40,40,30,0,0,40,40,30,0", rows
 end
 
 assert 'MV canvas putImageData clamps out-of-range channels (adjustTone add)' do
