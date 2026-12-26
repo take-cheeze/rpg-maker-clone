@@ -15,7 +15,7 @@ class NScripter
     RGSS::Graphics.frame_rate = FRAME_RATE
     RGSS.window_title = File.basename(@dir)
     RGSS::Font.default_path ||= RGSS.default_font_path
-    archives = NScr::Archive.open_all(@dir)
+    archives = NScr::Archive.open_all(@dir, @script.key_table)
     archives.each do |a|
       $stderr.puts "[NSCR-ARCHIVE] #{File.basename(a.path)}: #{a.entries.size} entries"
     end
@@ -34,6 +34,9 @@ class NScripter
     @choice = 0
     @mouse_was_down = false
     @done = false
+    @hits = {}
+    @button_from = 0
+    @auto_from = 0
   end
 
   def start
@@ -66,17 +69,33 @@ class NScripter
     down = RGSS::Input.mouse_pressed?
     clicked = down && !@mouse_was_down
     @mouse_was_down = down
+    @interp.mouse_down = down
+    @interp.release_key unless @interp.last_key.empty? || held?(@interp.last_key, down)
+    @interp.mouse_x = RGSS::Input.mouse_x || 0
+    @interp.mouse_y = RGSS::Input.mouse_y || 0
     cancel = cancel?
     return update_menu(clicked, cancel) if @menu.open?
+    # any input takes auto mode off, and does what it does besides
+    @interp.auto = false if @interp.auto && (clicked || cancel || confirm?)
     begin_wait if @wait.nil?
     return if @wait.nil? || @menu.open?
+    if cancel && @wait[0] == :click && @wait[2]
+      @interp.ret_int = 0
+      answer
+      return
+    end
     if cancel && (@wait[0] == :click || @wait[0] == :select) && @interp.menu?
       @menu.open("rmenu", false)
       return
     end
     case @wait[0]
     when :click
-      return unless @auto || clicked || confirm? || skipping?
+      # the wheel turned up goes back through the pages, as in NScripter
+      if !@auto && RGSS::Input.scroll_y > 0 && @screen.history_size > 0
+        @menu.open("lookback", true)
+        return
+      end
+      return unless @auto || clicked || confirm? || skipping? || auto_due?
       # the first click shows the rest of the page, the next one goes on
       if @screen.revealing? && !@auto && !skipping?
         @screen.finish_reveal
@@ -127,16 +146,32 @@ class NScripter
     @skip || RGSS::Input.press?(RGSS::Input::CTRL)
   end
 
+  # Whether auto mode has shown the page for its time, counted from when all of
+  # it is there.
+  def auto_due?
+    return false unless @interp.auto
+    @auto_from = now_ms if @screen.revealing?
+    ms = @interp.auto_ms
+    ms = -ms * @interp.said_chars if ms < 0
+    now_ms - @auto_from >= ms
+  end
+
   def pressed?(key)
     RGSS::Input.trigger?(key) || RGSS::Input.repeat?(key)
   end
 
   def update_menu(clicked, cancel)
-    action = @menu.update(clicked, confirm?, cancel, pressed?(RGSS::Input::UP), pressed?(RGSS::Input::DOWN),
+    wheel = RGSS::Input.scroll_y
+    action = @menu.update(clicked, confirm?, cancel, pressed?(RGSS::Input::UP) || wheel > 0,
+                          pressed?(RGSS::Input::DOWN) || wheel < 0,
                           RGSS::Input.mouse_x, RGSS::Input.mouse_y)
     return if action.nil?
     system = @wait[0] == :system
     case action[0]
+    when :answer
+      @interp.answer_dialog(action[1])
+      @wait = nil
+      return
     when :save
       save_game(action[1])
     when :load
@@ -148,6 +183,9 @@ class NScripter
       return
     when :skip
       @skip = true
+    when :autoplay
+      @interp.auto = true
+      @auto_from = now_ms
     when :end
       $stderr.puts "[NSCR-END]"
       @done = true
@@ -182,6 +220,7 @@ class NScripter
       @skip = true
       answer
     when "automode"
+      @interp.auto = true
       answer
     when "rmenu", "save", "load", "lookback", "windowerase"
       @auto ? answer : @menu.open(kind, true)
@@ -192,6 +231,7 @@ class NScripter
   end
 
   def answer
+    @screen.stop_quake
     @interp.resume
     @wait = nil
   end
@@ -208,12 +248,19 @@ class NScripter
   end
 
   def apply_ops
-    @interp.ops.each { |op| @screen.apply(op) }
+    @interp.ops.each do |op|
+      if op[0] == :skipoff
+        @skip = false
+      else
+        @screen.apply(op)
+      end
+    end
     @interp.ops.clear
   end
 
   def begin_wait
     @wait = @interp.run
+    @auto_from = now_ms
     apply_ops
     @screen.finish_reveal if @auto || skipping? || @wait[0] != :click
     case @wait[0]
@@ -224,6 +271,14 @@ class NScripter
       @wait_until = now_ms + @wait[1]
     when :system
       begin_system(@wait[1])
+    when :dialog
+      $stderr.puts "[NSCR-DIALOG] #{@wait[1]}"
+      if @auto
+        @interp.answer_dialog(false)
+        @wait = nil
+      else
+        @menu.ask(@wait[1], @wait[2], @wait[3] ? %w[OK キャンセル] : %w[はい いいえ])
+      end
     when :select
       @skip = false
       rows = @wait[1]
@@ -231,11 +286,12 @@ class NScripter
       @choice = 0
       @screen.draw_choices(rows, @choice)
     when :bexec
-      @skip = false
+      begin_buttons
       $stderr.puts "[NSCR-BUTTONS] #{@wait[1].sort.map { |no| "S#{no}" }.join(' ')}"
       @screen.show_now
     when :button
-      @skip = false
+      @skip = false unless @interp.text_buttons
+      begin_buttons
       numbers = @wait[1].map { |pair| pair[1] } + @wait[3].map { |area| area[0] }
       $stderr.puts "[NSCR-BUTTONS] #{numbers.sort.join(' ')}"
       @screen.show_now
@@ -243,10 +299,100 @@ class NScripter
     end
   end
 
+  # Windows key codes, which is what RGSS._vkey answers to.
+  VK_MIDDLE = 4
+  VK_TAB = 9
+  VK_ENTER = 13
+  VK_SHIFT = 16
+  VK_ESC = 27
+  VK_SPACE = 32
+  VK_F1 = 112
+  # key code, the value btnwait gives it, its name, the command that asks for it
+  BUTTON_KEYS = [
+    [VK_MIDDLE, -70, "MCLICK", "getmclick"],
+    [33, -12, "PAGEUP", "getpage"], [34, -13, "PAGEDOWN", "getpage"],
+    [38, -40, "UP", "getcursor"], [39, -41, "RIGHT", "getcursor"],
+    [40, -42, "DOWN", "getcursor"], [37, -43, "LEFT", "getcursor"],
+    [VK_TAB, -20, "TAB", "gettab"], [45, -50, "INSERT", "getinsert"],
+    [90, -51, "Z", "getzxc"], [88, -52, "X", "getzxc"], [67, -53, "C", "getzxc"]
+  ].freeze
+  KEY_CODES = { "RCLICK" => 2, "MCLICK" => VK_MIDDLE, "RETURN" => VK_ENTER, "SHIFT" => VK_SHIFT, "ESC" => VK_ESC,
+                "SPACE" => VK_SPACE, "PAGEUP" => 33, "PAGEDOWN" => 34, "LEFT" => 37, "UP" => 38,
+                "RIGHT" => 39, "DOWN" => 40 }.freeze
+  # the ones a bexec asks for by itself
+  BEXEC_KEYS = %w[getmclick getpage getfunction].freeze
+
+  # Whether a key went down since it was last asked about; false where the
+  # backend does not tell keys apart.
+  def hit?(vk)
+    return false unless RGSS.respond_to?(:_vkey)
+    bits = RGSS._vkey(vk, true)
+    !bits.nil? && bits >= 0 && (bits & 2) != 0
+  end
+
+  # Whether the input of that name is still down.
+  def held?(name, mouse_down)
+    return false if @auto
+    return mouse_down if name == "LCLICK"
+    vk = KEY_CODES[name]
+    vk = name.getbyte(0) if vk.nil? && name.bytesize == 1
+    return false if vk.nil? || !RGSS.respond_to?(:_vkey)
+    bits = RGSS._vkey(vk, false)
+    !bits.nil? && bits >= 0 && (bits & 1) != 0
+  end
+
+  # A button wait starts now: keys hit before it do not count.
+  def begin_buttons
+    @button_from = now_ms
+    BUTTON_KEYS.each { |k| hit?(k[0]) }
+    [VK_ENTER, VK_SHIFT, VK_ESC, VK_SPACE].each { |vk| hit?(vk) }
+    12.times { |i| hit?(VK_F1 + i) }
+    (48..90).each { |vk| hit?(vk) }
+  end
+
+  # The input a button wait ends on, other than the mouse on a button:
+  # [value, name], or nil. An Enter answers [nil, "RETURN"], which takes the
+  # button under the pointer.
+  def button_input(bexec, cancel)
+    text = @interp.text_buttons && !bexec
+    wheel = RGSS::Input.scroll_y
+    if wheel > 0
+      return [-2, "WHEELUP"] if bexec || text || @interp.wheel
+    elsif wheel < 0
+      return [-3, "WHEELDOWN"] if bexec || @interp.wheel
+      return [0, "WHEELDOWN"] if text
+    end
+    keys = @interp.button_keys
+    BUTTON_KEYS.each do |vk, value, name, asked|
+      wanted = keys[asked] || (bexec && BEXEC_KEYS.include?(asked))
+      return [value, name] if wanted && hit?(vk)
+    end
+    if bexec || keys["getfunction"]
+      12.times { |i| return [-21 - i, "F#{i + 1}"] if hit?(VK_F1 + i) }
+    end
+    if bexec
+      (48..57).each { |vk| return [-1, vk.chr] if hit?(vk) }
+      (65..90).each { |vk| return [-1, vk.chr] if hit?(vk) }
+      return [-1, "SHIFT"] if hit?(VK_SHIFT)
+    end
+    if hit?(VK_SPACE)
+      return [@interp.esc_space ? -11 : 0, "SPACE"]
+    end
+    if hit?(VK_ENTER) || confirm?
+      return [keys["getenter"] ? -19 : nil, "RETURN"]
+    end
+    return [-10, "ESC"] if @interp.esc_space && hit?(VK_ESC)
+    return [-1, "RCLICK"] if cancel
+    return [bexec ? -1 : 0, @skip ? "SKIP" : "CTRL"] if (bexec || text) && skipping?
+    return [bexec ? -1 : 0, "AUTO"] if (text || (bexec && @interp.text_waiting?)) && auto_due?
+    limit = @interp.button_ms
+    return nil if limit.nil? || limit < 0 || now_ms - @button_from < limit
+    [@interp.wheel ? -5 : -2, "TIMEOUT"]
+  end
+
   # A bexec button wait: the sprite under the pointer shows its hover state,
-  # a click on it answers "S<n>", a click on none "LCLICK", a right click
-  # "RCLICK" and Confirm "RETURN". The auto test presses the lowest-numbered
-  # button.
+  # and a click or Enter on it answers "S<n>"; other input answers with its
+  # name. The auto test presses the lowest-numbered button.
   def update_bexec(clicked, cancel)
     sprites = @wait[1]
     hover = @screen.sprite_at(sprites, RGSS::Input.mouse_x, RGSS::Input.mouse_y)
@@ -259,14 +405,16 @@ class NScripter
     hover = sprites.min if @auto
     if @auto || clicked
       result = hover.nil? ? "LCLICK" : "S#{hover}"
-    elsif cancel
-      hover = nil
-      result = "RCLICK"
-    elsif confirm?
-      hover = nil
-      result = "RETURN"
+    else
+      input = button_input(true, cancel)
+      return if input.nil?
+      if input[0].nil? && !hover.nil?
+        result = "S#{hover}"
+      else
+        hover = nil
+        result = input[1]
+      end
     end
-    return if result.nil?
     $stderr.puts "[NSCR-BUTTON] #{result}"
     @interp.bexec_answer(result, hover)
     apply_ops
@@ -279,18 +427,21 @@ class NScripter
     pairs = @wait[1]
     hover = @screen.button_at(pairs, @wait[3], RGSS::Input.mouse_x, RGSS::Input.mouse_y)
     value = nil
+    key = "LCLICK"
     if @auto
       numbers = pairs.map { |pair| pair[1] } + @wait[3].map { |area| area[0] }
       value = numbers.empty? ? 0 : numbers.min
     elsif clicked
       value = hover || 0
-    elsif cancel
-      value = -1
+    else
+      input = button_input(false, cancel)
+      return if input.nil?
+      value = input[0] || hover || 0
+      key = input[1]
     end
-    return if value.nil?
     $stderr.puts "[NSCR-BUTTON] #{value}"
     @screen.button_picture(nil)
-    @interp.press(value)
+    @interp.press(value, key)
     @wait = nil
   end
 
@@ -356,13 +507,36 @@ class NScripter
       @btn_hover = RGSS::Sprite.new(@viewport)
       @btn_hover.z = SPRITE_Z + 1
       @btn_hover.visible = false
-      @overlay = RGSS::Sprite.new(@viewport)
+      # its own viewport, so a scroll can move the new picture without it
+      @overlay_viewport = RGSS::Viewport.new(0, 0, width, height)
+      @overlay_viewport.z = 1
+      @overlay = RGSS::Sprite.new(@overlay_viewport)
       @overlay.z = OVERLAY_Z
       @overlay.visible = false
       @holding = false
       @fade_left = 0
       @fade_total = 0
+      # [axis, count, frames, frames done]
+      @quake = nil
+      @shot = nil
+      # monocro's colour and nega's mode, and the picture as they make it
+      @monocro = nil
+      @nega = 0
+      @filter = RGSS::Sprite.new(@viewport)
+      @filter.z = OVERLAY_Z - 1
+      @filter.visible = false
+      # what blt drew, until the next print
+      @blt = RGSS::Sprite.new(@viewport)
+      @blt.z = OVERLAY_Z
+      @blt.visible = false
+      @blt_source = nil
+      @blt_spec = nil
+      @effect_dlls = {}
       @effect = 10
+      # the dissolve map of effects 15 / 18, the new picture of effect 17
+      @mask = nil
+      @mosaic = nil
+      @mosaic_level = -1
       @back = RGSS::Sprite.new(@viewport)
       @back.z = TEXT_Z
       @back.bitmap = RGSS::Bitmap.new(width, height)
@@ -381,7 +555,100 @@ class NScripter
       @fade_left > 0
     end
 
+    QUAKE_SIZE = 12
+
+    # A quake swings the picture `count` times, less and less.
+    def step_quake
+      axis, count, total, done = @quake
+      if done >= total
+        stop_quake
+        return
+      end
+      @quake[3] = done + 1
+      if axis == "quake"
+        @viewport.ox = count * (rand(3) - 1) * 2
+        @viewport.oy = count * (rand(3) - 1) * 2
+        return
+      end
+      swing = Math.sin(2 * Math::PI * count * done / total) * QUAKE_SIZE * count * (total - done) / total
+      if axis == "quakex"
+        @viewport.ox = -swing.to_i
+      else
+        @viewport.oy = -swing.to_i
+      end
+    end
+
+    def stop_quake
+      return if @quake.nil?
+      @quake = nil
+      @viewport.ox = 0
+      @viewport.oy = 0
+    end
+
+    # The screen as it is, at w x h, for savescreenshot; 0 x 0 forgets it.
+    def take_screenshot(w, h)
+      @shot.dispose unless @shot.nil?
+      @shot = nil
+      return if w <= 0 || h <= 0
+      full = RGSS::Graphics.snap_to_bitmap
+      if full.nil?
+        $stderr.puts "[NSCR] getscreenshot: the screen cannot be read here"
+        return
+      end
+      @shot = RGSS::Bitmap.new(w, h)
+      @shot.stretch_blt(RGSS::Rect.new(0, 0, w, h), full, RGSS::Rect.new(0, 0, full.width, full.height))
+      full.dispose
+    end
+
+    def save_screenshot(name)
+      if @shot.nil?
+        $stderr.puts "[NSCR] savescreenshot: #{name}: no getscreenshot before it"
+        return
+      end
+      path = Screen.output_path(@dir, name)
+      File.open(path, "wb") { |f| f.write(Screen.bmp(@shot.width, @shot.height, RGSS.bitmap_rgba(@shot))) }
+    rescue NScr::Error, SystemCallError => e
+      $stderr.puts "[NSCR] savescreenshot: #{name}: #{e.message}"
+    end
+
+    # Where a script's file goes: always under the game folder, whose missing
+    # folders are made.
+    def self.output_path(dir, name)
+      parts = name.tr("\\", "/").split("/")
+      parts.delete_if { |part| part.empty? || part == "." }
+      bad = parts.empty? || parts.any? { |part| part == ".." || part.include?(":") }
+      raise NScr::Error, "not a path in the game folder" if bad
+      file = parts.pop
+      parts.each do |part|
+        found = NScr.entry_named(dir, part)
+        dir = "#{dir}/#{found || part}"
+        Dir.mkdir(dir) if found.nil?
+      end
+      "#{dir}/#{NScr.entry_named(dir, file) || file}"
+    end
+
+    # A 24-bit bottom-up BMP of R, G, B, A bytes.
+    def self.bmp(w, h, rgba)
+      stride = (w * 3 + 3) / 4 * 4
+      out = "\0" * (54 + stride * h)
+      out.setbyte(0, 0x42)
+      out.setbyte(1, 0x4d)
+      fields = [[2, 54 + stride * h], [10, 54], [14, 40], [18, w], [22, h], [26, 1], [28, 24], [34, stride * h]]
+      fields.each do |at, v|
+        (at == 26 || at == 28 ? 2 : 4).times { |i| out.setbyte(at + i, (v >> (8 * i)) & 0xff) }
+      end
+      h.times do |y|
+        from = (h - 1 - y) * w * 4
+        to = 54 + y * stride
+        w.times do |x|
+          3.times { |c| out.setbyte(to + x * 3 + c, rgba.getbyte(from + x * 4 + 2 - c)) }
+        end
+      end
+      out
+    end
+
     def update
+      step_quake unless @quake.nil?
       if @fade_left > 0
         @fade_left -= 1
         step_effect(@fade_total - @fade_left)
@@ -456,7 +723,7 @@ class NScripter
         hold_screen
         show_cell(op[1], op[2])
       when :effect
-        run_effect(op[1], op[2])
+        run_effect(op[1], op[2], op[3])
       when :bgm
         $stderr.puts "[NSCR-BGM] #{op[1]}"
         path = asset_path(op[1])
@@ -478,6 +745,22 @@ class NScripter
       when :se_stop
         RGSS::Audio.se_stop
         RGSS::Audio.bgs_stop
+      when :monocro
+        hold_screen
+        @monocro = op[1].nil? ? nil : Screen.color(op[1])
+      when :nega
+        hold_screen
+        @nega = op[1]
+      when :blt
+        blt_picture(op[1], op[2])
+      when :quake
+        @quake = [op[1], op[2], op[3] * FRAME_RATE / 1000, 0]
+      when :textshow
+        @text.visible = op[1]
+      when :screenshot
+        take_screenshot(op[1], op[2])
+      when :savescreenshot
+        save_screenshot(op[1])
       when :caption
         RGSS.window_title = op[1]
       when :transmode
@@ -485,6 +768,9 @@ class NScripter
       when :underline
         @underline = op[1]
       when :reset
+        @monocro = nil
+        @nega = 0
+        clear_blt
         @page = []
         @history = []
         hold_screen
@@ -513,6 +799,7 @@ class NScripter
 
     # Shows what is pending without an effect.
     def show_now
+      refresh_filter
       drop_overlay
     end
 
@@ -666,47 +953,243 @@ class NScripter
       old = @overlay.bitmap
       @overlay.bitmap = nil
       old.dispose unless old.nil?
+      @viewport.ox = 0
+      @viewport.oy = 0
+      @mask.dispose unless @mask.nil?
+      @mask = nil
+      @mosaic.dispose unless @mosaic.nil?
+      @mosaic = nil
     end
 
-    def run_effect(number, ms)
+    def run_effect(number, ms, mask)
+      clear_blt
+      refresh_filter
+      if number == 99 && !@effect_dlls.key?(mask)
+        @effect_dlls[mask] = true
+        $stderr.puts "[NSCR] effect plugin #{mask.inspect} is not run; cross-fading"
+      end
       frames = ms * FRAME_RATE / 1000
       if !@holding || number == 1 || frames < 1
         drop_overlay
-      else
-        @effect = number
-        @fade_total = frames
-        @fade_left = frames
+        return
+      end
+      @effect = number
+      @fade_total = frames
+      @fade_left = frames
+      case number
+      when 15, 18
+        @mask = effect_mask(mask)
+        @effect = 10 if @mask.nil?
+      when 16
+        @mosaic_level = -1
+      when 17
+        @mosaic_level = -1
+        @overlay.visible = false
+        @mosaic = RGSS::Graphics.snap_to_bitmap
+        @overlay.visible = true
+        @effect = 10 if @mosaic.nil?
       end
     end
 
-    # The old picture, held above the new one, leaves over the effect's
-    # frames: 2-9 wipe it away from the left, right, top or bottom (shutters
-    # and curtains alike), 11-14 scroll it off, and the rest fade it.
+    # Redraws the picture under monocro and nega. As in NScripter it changes
+    # with the next print, not with the sprites.
+    def refresh_filter
+      old = @filter.bitmap
+      @filter.visible = false
+      @filter.bitmap = nil
+      old.dispose unless old.nil?
+      return if @monocro.nil? && @nega == 0
+      above = [@text, @back, @overlay, @blt]
+      shown = above.map { |sprite| sprite.visible }
+      above.each { |sprite| sprite.visible = false }
+      snap = RGSS::Graphics.snap_to_bitmap
+      above.each_with_index { |sprite, i| sprite.visible = shown[i] }
+      if snap.nil?
+        $stderr.puts "[NSCR] monocro / nega: the screen cannot be read here"
+        return
+      end
+      rgba = RGSS.bitmap_rgba(snap)
+      Screen.recolour(rgba, @monocro, @nega)
+      RGSS.bitmap_set_rgba(snap, rgba)
+      @filter.bitmap = snap
+      @filter.visible = true
+    end
+
+    # nega 1 inverts before monocro, 2 after it.
+    def self.recolour(rgba, colour, nega)
+      mono = !colour.nil?
+      red = mono ? colour.red.to_i : 0
+      green = mono ? colour.green.to_i : 0
+      blue = mono ? colour.blue.to_i : 0
+      i = 0
+      n = rgba.bytesize
+      while i < n
+        r = rgba.getbyte(i)
+        g = rgba.getbyte(i + 1)
+        b = rgba.getbyte(i + 2)
+        if nega == 1
+          r = 255 - r
+          g = 255 - g
+          b = 255 - b
+        end
+        if mono
+          y = (r * 77 + g * 151 + b * 28) >> 8
+          r = (y * red) >> 8
+          g = (y * green) >> 8
+          b = (y * blue) >> 8
+        end
+        if nega == 2
+          r = 255 - r
+          g = 255 - g
+          b = 255 - b
+        end
+        rgba.setbyte(i, r)
+        rgba.setbyte(i + 1, g)
+        rgba.setbyte(i + 2, b)
+        i += 4
+      end
+    end
+
+    # blt: part of the btndef picture straight onto the screen, which is the
+    # held one while a print is still to come.
+    def blt_picture(spec, v)
+      dx, dy, dw, dh, sx, sy, sw, sh = v
+      if dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0
+        $stderr.puts "[NSCR] blt #{v.join(",")}: only positive sizes are drawn"
+        return
+      end
+      if spec != @blt_spec
+        @blt_source.dispose unless @blt_source.nil?
+        @blt_source = load_image(spec, "copy", "blt")
+        @blt_spec = spec
+      end
+      return if @blt_source.nil?
+      if @holding
+        to = @overlay.bitmap
+      else
+        @blt.bitmap = RGSS::Bitmap.new(@w, @h) if @blt.bitmap.nil?
+        @blt.visible = true
+        to = @blt.bitmap
+      end
+      from = RGSS::Rect.new(sx, sy, sw, sh)
+      if dw == sw && dh == sh
+        to.blt(dx, dy, @blt_source, from)
+      else
+        to.stretch_blt(RGSS::Rect.new(dx, dy, dw, dh), @blt_source, from)
+      end
+    end
+
+    def clear_blt
+      return unless @blt.visible
+      @blt.visible = false
+      @blt.bitmap.clear
+    end
+
+    # The mask at the screen's size: a smaller one is tiled, a larger one cut.
+    # nil, which cross-fades, when there is none.
+    def effect_mask(spec)
+      if spec.nil?
+        $stderr.puts "[NSCR] effect: a mask effect without its mask; cross-fading"
+        return nil
+      end
+      image = load_image(spec, "copy", "effect")
+      return image if image.nil? || (image.width == @w && image.height == @h)
+      full = RGSS::Bitmap.new(@w, @h)
+      rect = RGSS::Rect.new(0, 0, image.width, image.height)
+      y = 0
+      while y < @h
+        x = 0
+        while x < @w
+          full.blt(x, y, image, rect)
+          x += image.width
+        end
+        y += image.height
+      end
+      image.dispose
+      full
+    end
+
+    SHUTTER = 16
+    CURTAIN = 24
+
+    # The old picture, held above the new one, gives way over the effect's
+    # frames: 2-5 shutters, 6-9 curtains (each from the left, right, top,
+    # bottom), 11-14 scrolls, 15 / 18 a hard or soft mask, 16 / 17 a mosaic of
+    # the old or the new picture, and the rest a cross-fade.
     def step_effect(done)
       o = @overlay
       case @effect
-      when 2, 6
-        gone = @w * done / @fade_total
-        o.x = gone
-        o.src_rect = RGSS::Rect.new(gone, 0, @w - gone, @h)
-      when 3, 7
-        o.src_rect = RGSS::Rect.new(0, 0, @w - @w * done / @fade_total, @h)
-      when 4, 8
-        gone = @h * done / @fade_total
-        o.y = gone
-        o.src_rect = RGSS::Rect.new(0, gone, @w, @h - gone)
-      when 5, 9
-        o.src_rect = RGSS::Rect.new(0, 0, @w, @h - @h * done / @fade_total)
+      when 2, 3, 4, 5
+        open_stripes(@effect - 2, SHUTTER) { |_i, _length| SHUTTER * done / @fade_total }
+      when 6, 7, 8, 9
+        open_stripes(@effect - 6, CURTAIN) do |i, length|
+          CURTAIN * 2 * done / @fade_total - CURTAIN * CURTAIN * i / length
+        end
       when 11
-        o.x = -@w * done / @fade_total
-      when 12
         o.x = @w * done / @fade_total
+        @viewport.ox = @w - o.x
+      when 12
+        o.x = -(@w * done / @fade_total)
+        @viewport.ox = -@w - o.x
       when 13
-        o.y = -@h * done / @fade_total
-      when 14
         o.y = @h * done / @fade_total
+        @viewport.oy = @h - o.y
+      when 14
+        o.y = -(@h * done / @fade_total)
+        @viewport.oy = -@h - o.y
+      when 15
+        dissolve(RGSS.fraction(done, @fade_total), RGSS.brightness(0))
+      when 18
+        dissolve(RGSS.fraction(done * 2 - @fade_total, @fade_total), RGSS.unit)
+      when 16
+        mosaic(o.bitmap, 5 - 6 * done / (@fade_total + 1))
+      when 17
+        mosaic(@mosaic, 6 * done / (@fade_total + 1))
       else
         o.opacity = 255 * @fade_left / @fade_total
+      end
+    end
+
+    # Clears the old picture's stripes, each as far as the block says for its
+    # index and the screen's length. side: 0 left, 1 right, 2 top, 3 bottom.
+    def open_stripes(side, size)
+      clear = RGSS::Color.new(0, 0, 0, 0)
+      length = side < 2 ? @w : @h
+      count = (length + size - 1) / size
+      count.times do |i|
+        open = yield(i, length)
+        next if open <= 0
+        open = size if open > size
+        at = side == 0 || side == 2 ? i * size : length - i * size - open
+        if side < 2
+          @overlay.bitmap.fill_rect(at, 0, open, @h, clear)
+        else
+          @overlay.bitmap.fill_rect(0, at, @w, open, clear)
+        end
+      end
+    end
+
+    def dissolve(progress, softness)
+      return if @overlay.bitmap._transition_alpha(@mask, progress, softness)
+      $stderr.puts "[NSCR] effect: the mask cannot be applied here; cross-fading"
+      @effect = 10
+    end
+
+    # Blocks of 160 >> level pixels, from the screen's bottom left, each in the
+    # colour of its bottom-left pixel.
+    def mosaic(from, level)
+      return if level == @mosaic_level
+      @mosaic_level = level
+      size = 160 >> level
+      to = @overlay.bitmap
+      bottom = @h - 1
+      while bottom >= 0
+        x = 0
+        while x < @w
+          to.fill_rect(x, bottom - size + 1, size, size, from.get_pixel(x, bottom))
+          x += size
+        end
+        bottom -= size
       end
     end
 
@@ -752,7 +1235,8 @@ class NScripter
       sprite.src_rect = RGSS::Rect.new(0, 0, image.width / cells, image.height)
       sprite.x = x
       sprite.y = y
-      sprite.z = SPRITE_Z - no
+      # the engine's own sprites (cselbtn, bar, prnum) stand before the script's
+      sprite.z = no >= NScr::Interpreter::OWN_SPRITES ? SPRITE_Z + 1 : SPRITE_Z - no
       sprite.opacity = alpha
       sprite.visible = visible
       @sprites[no] = [sprite, cells]
@@ -817,6 +1301,8 @@ class NScripter
     def load_image(spec, mode, what)
       tag, _cells, file = Screen.split_spec(spec)
       return text_image(tag, spec) if !tag.nil? && tag.start_with?("s")
+      return box_image(tag, spec) if !tag.nil? && tag.start_with?("t/")
+      return bar_image(tag, file) if !tag.nil? && tag.start_with?("b/")
       mode = Screen.trans_mode(tag, @transmode, file) if mode.nil?
       image = RGSS::Bitmap.new(asset_path(file))
       return image if mode == "copy"
@@ -830,6 +1316,46 @@ class NScripter
 
     # A text sprite, `:s[/w,h,pitch[,bold]];#colour[#colour..]text`: one cell
     # per colour, side by side.
+    # `:b/w,h;#rrggbb`, a bar's own spec.
+    def bar_image(tag, colour)
+      w, h = tag[2, tag.size - 2].split(",").map { |v| v.to_i }
+      out = RGSS::Bitmap.new(w, h)
+      out.fill_rect(0, 0, w, h, Screen.color(colour))
+      out
+    end
+
+    # `:t/cols,rows,w,h,dx,dy,bold;#rrggbb..text`, a strsp's own spec: the text
+    # wrapped into the box, once for each colour.
+    def box_image(tag, spec)
+      cols, rows, fw, fh, dx, dy, bold = tag[2, tag.size - 2].split(",").map { |v| v.to_i }
+      _tag, cells, text = Screen.split_spec(spec)
+      colours = Screen.text_colours(spec)
+      cw = cols * (fw + dx)
+      ch = rows * (fh + dy)
+      raise NScr::Error, "a text box of #{cw}x#{ch}" if cw <= 0 || ch <= 0
+      out = RGSS::Bitmap.new(cw * cells, ch + 4)
+      font = out.font
+      font.size = fh
+      font.bold = bold != 0
+      cells.times do |i|
+        font.color = Screen.color(colours[i])
+        tx = 0
+        ty = 0
+        NScr.utf8_chars(text).each do |c|
+          w = c == "\n" ? 0 : NScr.cell_width(c)
+          if c == "\n" || tx + w > cols * 2
+            tx = 0
+            ty += 1
+          end
+          break if ty >= rows
+          next if c == "\n"
+          out.draw_text(cw * i + tx * (fw + dx) / 2, ty * (fh + dy), fw * 2, fh + 4, c)
+          tx += w
+        end
+      end
+      out
+    end
+
     def text_image(tag, spec)
       _tag, cells, text = Screen.split_spec(spec)
       colours = Screen.text_colours(spec)
@@ -881,7 +1407,8 @@ class NScripter
     # sprite the cells are its colours and the file is its text.
     def self.split_spec(spec)
       tag, file = split_tag(spec)
-      if !tag.nil? && tag.start_with?("s")
+      return [tag, 1, file] if !tag.nil? && tag.start_with?("b/")
+      if !tag.nil? && (tag.start_with?("s") || tag.start_with?("t/"))
         colours = Screen.text_colours(spec)
         named = file.start_with?("#") ? colours.size : 0
         return [tag, colours.size, file[named * 7, file.size - named * 7]]

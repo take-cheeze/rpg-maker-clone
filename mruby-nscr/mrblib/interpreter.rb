@@ -42,19 +42,17 @@ module NScr
     # Settings and features that change nothing this interpreter models; their
     # arguments are skipped.
     NOOPS = %w[
-      abssetcursor arc automode automode_time autoclick autosaveoff autosaveon
-      bcursor bgmdownmode bgmfadeout btime chvol clickvoice getenter getmclick
-      linkcolor
-      menu_window mode_wave_demo play playonce r_trap rubyoff rubyon savedir
-      spfont voicevol
-      defaultfont defbgmvol defmp3vol defsevol defvoicevol
-      deletemenu effectcut erasetextwindow filelog globalon insertmenu intlimit
-      kidokumode kidokuskip killmenu labellog linepage lookbackbutton
-      lookbackcolor lookbackflush lookbackvoice maxkaisoupage menuselectcolor
-      menuselectvoice menusetwindow mode_ext mode_saya mousecursor mp3fadeout
-      nsa nsadir resetmenu roff saveoff saveon
-      selectcolor selectvoice setcursor shadedistance skipoff
-      textspeeddefault useescspc usewheel versionstr windowback windoweffect
+      abssetcursor arc autoclick automode autosaveoff autosaveon bcursor bdown
+      bgmdownmode bgmfadein bgmfadeout btndown chvol clickvoice defaultfont
+      defbgmvol defmp3vol defsevol defvoicevol deletemenu effectcut
+      erasetextbtn erasetextwindow filelog globalon insertmenu intlimit
+      kidokumode kidokuskip killmenu labellog linepage linkcolor lookbackbutton
+      lookbackcolor lookbackflush lookbackvoice maxkaisoupage menu_full
+      menu_window menuselectcolor menuselectvoice menusetwindow mode_ext
+      mode_saya mode_wave_demo mousecursor mp3fadeout nsa nsadir ofscpy play
+      playonce r_trap resetmenu roff rubyoff rubyon savedir saveoff saveon
+      savepoint selectcolor selectvoice setcursor shadedistance spfont
+      textspeeddefault versionstr voicevol windowback windoweffect
     ].freeze
 
     GLOBALS_FILE = "nscr_global.sav".freeze
@@ -66,6 +64,28 @@ module NScr
     attr_reader :ops, :script, :unsupported, :errors, :rmenu, :save_names, :save_slots, :store
     # skipping: whether the player is skipping, for `isskip`.
     attr_accessor :clock_ms, :skipping
+    # What the player holds and points at, for isdown and getmousepos.
+    attr_accessor :mouse_down, :mouse_x, :mouse_y
+    # For a button wait: its time limit in ms or nil, the keys it answers to
+    # besides the usual ones (getenter, getcursor, ..), whether it is a
+    # textbtnwait, and whether the wheel, Esc and Space count.
+    attr_reader :button_ms, :button_keys, :text_buttons, :wheel, :esc_space
+    # The input the last button wait ended on, for checkkey, until the player
+    # lets go of it (#release_key): scripts loop on it to wait for that.
+    attr_reader :last_key
+
+    # Auto mode: whether the player has it on, how long it shows a page in ms
+    # (negative: for each character), and the characters shown at the last
+    # click wait.
+    attr_accessor :auto
+    attr_reader :auto_ms, :said_chars
+    # What getret answers next.
+    attr_writer :ret_int
+
+    LOG_PAGES = 50
+    AUTO_MS = 3_000
+    # File types read without the plugin that a script declares for them.
+    PLUGIN_TYPES = %w[png jpg jpeg bmp spb wav ogg mp3 mid nbz].freeze
 
     # dir: the game directory `fchk` looks files up in, or nil.
     def initialize(script, dir = nil)
@@ -113,6 +133,29 @@ module NScr
       @text_wait = nil
       @skipping = false
       @reported = {}
+      @auto = false
+      @auto_ms = AUTO_MS
+      @said_chars = 0
+      @ret_int = 0
+      @ret_str = ""
+      @dlls = nil
+      @unknown_dlls = {}
+      @scene_monocro = nil
+      @scene_nega = 0
+      @mouse_down = false
+      @mouse_x = 0
+      @mouse_y = 0
+      @button_ms = nil
+      @button_keys = {}
+      @text_buttons = false
+      @button_since = 0
+      @button_took = 0
+      @last_key = ""
+      @wheel = false
+      @esc_space = false
+      @dialog_target = nil
+      @log = []
+      @save_note = ""
       @trap = nil
       @rmenu = DEFAULT_RMENU
       @rmode = true
@@ -161,18 +204,21 @@ module NScr
 
     # Runs until something has to wait. Returns the wait:
     #   [:click, text]     a click; `text` is what was shown since the last wait
+    #                      (an `lrclick` adds true: a right click ends it)
     #   [:select, rows]    a choice; rows are [x, y, text]; answer with #choose
     #   [:button, pairs, picture, areas]  a button; pairs are [sprite, button]
     #                      and areas [button, x, y, w, h, sx, sy] of `picture`
     #                      (btndef / btn); answer with #press
     #   [:bexec, sprites]  a bexec button; report the sprite under the pointer
     #                      with #bexec_hover and answer with #bexec_answer
+    #   [:dialog, text, title, ok]  a yes / no (ok: OK / Cancel) box; answer
+    #                      with #answer_dialog
     #   [:system, kind]    a `systemcall` screen: "save", "load", "lookback", ..
     #   [:delay, ms, skippable]
     #   [:effect]          the [:effect, ...] op just queued has to finish
     #   [:yield]           the step budget ran out; call again next frame
     #   [:end]
-    # Every wait but :select, :button, :yield and :end is answered with #resume.
+    # Every wait but :select, :button, :bexec, :dialog, :yield and :end is answered with #resume.
     def run
       budget = STEP_BUDGET
       while budget > 0
@@ -222,8 +268,10 @@ module NScr
 
     # Answers a [:button] wait: a button's number, 0 for a click on none of
     # them, -1 for a right click.
-    def press(value)
+    # `key` is the input's name for checkkey.
+    def press(value, key = "")
       raise Error, "no button wait" if @button_target.nil?
+      button_done(key)
       assign(@button_target, value)
       @button_target = nil
       @held = nil
@@ -249,11 +297,23 @@ module NScr
     # name such as "RCLICK".
     def bexec_answer(result, sprite = nil)
       raise Error, "no bexec wait" if @bexec_target.nil?
+      button_done(result)
       cmds = sprite.nil? ? nil : @bsp[sprite]
       bexec_run(cmds[2]) unless cmds.nil?
       assign(@bexec_target[0], result)
       assign(@bexec_target[1], sprite.nil? ? -1 : sprite) unless @bexec_target[1].nil?
       @bexec_target = nil
+      @held = nil
+    end
+
+    def release_key
+      @last_key = ""
+    end
+
+    def answer_dialog(yes)
+      raise Error, "no dialog" if @dialog_target.nil?
+      assign(@dialog_target, yes ? 1 : 0)
+      @dialog_target = nil
       @held = nil
     end
 
@@ -312,18 +372,28 @@ module NScr
       flush_globals
     end
 
+    # A slot's save as stored, or nil.
+    def slot_data(slot)
+      data = @store.nil? ? nil : @store.read(Interpreter.slot_file(slot))
+      data.nil? ? nil : Save.load(data)
+    rescue Error => e
+      report("slot #{slot}: #{e.message}")
+      nil
+    end
+
     def slot?(slot)
       !@store.nil? && !@store.read(Interpreter.slot_file(slot)).nil?
     end
 
-    # The first words of the page a slot was saved on, or nil without a save.
+    # When a slot was saved and the first words of its page, or nil without a
+    # save.
     def slot_title(slot)
-      return nil if @store.nil?
-      data = @store.read(Interpreter.slot_file(slot))
-      data.nil? ? nil : Save.load(data)[:title]
-    rescue Error => e
-      report("slot #{slot}: #{e.message}")
-      nil
+      save = slot_data(slot)
+      return nil if save.nil?
+      # saves made before slots had a time
+      return save[:title] if save[:time].nil?
+      _year, month, day, hour, min = save[:time]
+      "#{month}/#{day} #{hour}:#{min.to_s.rjust(2, "0")}　#{save[:title]}"
     end
 
     # Goes back to a save: #run then rebuilds the screen and gives the wait the
@@ -973,10 +1043,109 @@ module NScr
       when "lrclick"
         skip_statement
         @jumped = true
-        return click_wait(nil)
+        # a right click ends it too, and makes this 0
+        @ret_int = 1
+        return click_wait(nil) + [true]
       when "isdown"
-        # buttons held are not modelled
+        assign(var_target, @mouse_down ? 1 : 0)
+      when "getmousepos"
+        target = var_target
+        comma!
+        assign(target, @mouse_x)
+        assign(var_target, @mouse_y)
+      when "btntime", "btntime2", "btime"
+        @button_ms = num_expr
+        num_expr if comma?
+      when "getbtntimer"
+        assign(var_target, @button_took)
+      when "usewheel"
+        @wheel = true
+      when "useescspc"
+        @esc_space = true
+      when "getenter", "getmclick", "getcursor", "getfunction", "getpage", "gettab", "getinsert", "getzxc"
+        @button_keys[name] = true
+      when "skipoff"
+        @skipping = false
+        @auto = false
+        @ops << [:skipoff]
+      when "itoa2"
+        target = var_target
+        comma!
+        assign(target, Interpreter.wide_number(num_expr))
+      when "automode_time"
+        @auto_ms = num_expr
+      when "spi", "soundpressplgin"
+        declare_plugin(str_expr)
+      when "exec_dll"
+        exec_dll(str_expr)
+      when "getret"
+        target = var_target
+        assign(target, target[0] == :str ? @ret_str : @ret_int)
+      when "monocro"
+        cmd_monocro
+      when "nega"
+        @scene_nega = num_expr
+        @ops << [:nega, @scene_nega]
+      when "blt"
+        v = numbers(8)
+        if @btn_image.nil?
+          report("blt: no btndef picture")
+        else
+          @ops << [:blt, @btn_image, v]
+        end
+      when "isfull"
         assign(var_target, 0)
+      when "texthide"
+        @ops << [:textshow, false]
+      when "textshow"
+        @ops << [:textshow, true]
+      when "yesnobox", "okcancelbox"
+        return cmd_dialog(name == "okcancelbox")
+      when "savetime"
+        cmd_savetime
+      when "getsavestr"
+        target = var_target
+        comma!
+        save = slot_data(num_expr)
+        assign(target, save.nil? ? "" : save[:note] || "")
+      when "checkpage"
+        target = var_target
+        comma!
+        assign(target, log_page(num_expr).nil? ? 0 : 1)
+      when "getlog"
+        target = var_target
+        comma!
+        assign(target, log_page(num_expr) || "")
+      when "getlogtext"
+        target = var_target
+        comma!
+        assign(target, (log_page(num_expr) || "").delete("\n"))
+      when "gettaglog"
+        # pages carry no tags here
+        target = var_target
+        comma!
+        num_expr
+        assign(target, "")
+      when "getscreenshot"
+        w = num_expr
+        comma!
+        @ops << [:screenshot, w, num_expr]
+      when "savescreenshot", "savescreenshot2"
+        @ops << [:savescreenshot, str_expr]
+      when "deletescreenshot"
+        @ops << [:screenshot, 0, 0]
+      when "strsp", "strsph"
+        cmd_strsp(name == "strsp")
+      when "logsp", "logsp2"
+        cmd_logsp(name == "logsp2")
+      when "bar"
+        cmd_bar
+      when "prnum"
+        cmd_prnum
+      when "barclear"
+        clear_own(BAR_SPRITES)
+      when "prnumclear"
+        clear_own(NUMBER_SPRITES)
       when "locate"
         x = num_expr
         comma!
@@ -1092,6 +1261,10 @@ module NScr
       when "bexec"
         return cmd_bexec
       when "textbtnwait"
+        wait = cmd_btnwait
+        @text_buttons = true
+        return wait
+      when "selectbtnwait"
         return cmd_btnwait
       when "textgosub"
         @textgosub = label_arg
@@ -1146,16 +1319,13 @@ module NScr
         @page.each { |ch| text += ch[2] }
         assign(var_target, text)
       when "isskip"
-        assign(var_target, @skipping ? 1 : 0)
+        assign(var_target, @skipping ? 1 : (@auto ? 2 : 0))
       when "checkkey"
-        # keys held are not modelled
-        assign(var_target, 0)
-      when "quake"
-        return cmd_quake
-      when "quakex"
-        return cmd_quake
-      when "quakey"
-        return cmd_quake
+        target = var_target
+        comma!
+        assign(target, str_expr == @last_key ? 1 : 0)
+      when "quake", "quakex", "quakey"
+        return cmd_quake(name)
       when "bgmvol"
         @ops << [:volume, :bgm, num_expr]
       when "mp3vol"
@@ -1175,8 +1345,10 @@ module NScr
         @save_names = names
       when "savenumber"
         @save_slots = num_expr
-      when "savegame"
+      when "savegame", "savegame2"
         slot = num_expr
+        @save_note = ""
+        @save_note = str_expr if name == "savegame2" && comma?
         skip_statement
         @jumped = true
         begin
@@ -1551,6 +1723,8 @@ module NScr
       @scene_ld = {}
       @scene_sprites = {}
       @scene_bgm = nil
+      @scene_monocro = nil
+      @scene_nega = 0
       @ops << [:reset]
       new_page
       jump_label("start")
@@ -1591,10 +1765,32 @@ module NScr
     end
 
     def new_page
+      unless @page.empty?
+        @log << page_text
+        @log.shift if @log.size > LOG_PAGES
+      end
       @tx = 0
       @ty = 0
       @page = []
       @ops << [:clear]
+    end
+
+    # The page shown, its rows on lines of their own.
+    def page_text
+      out = ""
+      row = nil
+      @page.each do |ch|
+        out += "\n" unless row.nil? || row == ch[1]
+        row = ch[1]
+        out += ch[2]
+      end
+      out
+    end
+
+    # The page n back, 0 being the one shown, or nil.
+    def log_page(n)
+      return page_text if n == 0
+      n < 0 || n > @log.size ? nil : @log[@log.size - n]
     end
 
     def newline_text
@@ -1604,6 +1800,7 @@ module NScr
     end
 
     def click_wait(after)
+      @said_chars = NScr.utf8_chars(@text_log).size
       @after_click = after
       text = @text_log
       @text_log = ""
@@ -1614,6 +1811,7 @@ module NScr
     # which leaves the text line until its `return`.
     def text_wait(after)
       return click_wait(after) if @textgosub.nil?
+      @said_chars = NScr.utf8_chars(@text_log).size
       text = @text_log
       @text_log = ""
       @ops << [:said, text] unless text.empty?
@@ -1914,6 +2112,7 @@ module NScr
       @jumped = true
       @bexec_target = [target, count]
       @bexec_applied = false
+      @button_since = @clock_ms
       bexec_hover(nil)
       [:bexec, @bsp.keys]
     end
@@ -1940,11 +2139,174 @@ module NScr
       end
     end
 
-    # The shake is not drawn; its time passes.
-    def cmd_quake
-      num_expr
+    # quake n,ms: n shakes, dying down. axis: "quake", "quakex" or "quakey".
+    def cmd_quake(axis)
+      count = num_expr
       comma!
-      delay_wait(true)
+      ms = num_expr
+      skip_statement
+      @jumped = true
+      return nil if count <= 0
+      ms = count * 4 if ms < count * 4
+      @ops << [:quake, axis, count, ms]
+      [:delay, ms, true]
+    end
+
+    # Whether the script's own click wait (`textgosub`) is running.
+    def text_waiting?
+      @stack.any? { |f| f[0] == :gosub && f[6] }
+    end
+
+    # spi "name.spi|EXT", soundpressplgin "name.dll|EXT"
+    def declare_plugin(spec)
+      bar = spec.index("|")
+      type = bar.nil? ? "" : spec[bar + 1, spec.size - bar - 1].downcase
+      return if PLUGIN_TYPES.include?(type)
+      report("plugin #{spec}: its files are not read")
+    end
+
+    # A DLL is never run: getret answers what dll.txt says for it, else 0 and
+    # an empty string.
+    def exec_dll(call)
+      @dlls = DllResults.load(@dir) if @dlls.nil?
+      name = DllResults.name_of(call)
+      found = @dlls[name]
+      @ret_int = found.nil? ? 0 : found[0]
+      @ret_str = found.nil? ? "" : found[1]
+      return unless found.nil? && !@unknown_dlls.key?(name)
+      @unknown_dlls[name] = true
+      report("exec_dll #{call}: not run; #{DllResults::FILE} can say what #{name} answers")
+    end
+
+    # monocro #rrggbb, or off
+    def cmd_monocro
+      skip_ws
+      if word_at?("off")
+        @pos += 3
+        @scene_monocro = nil
+      else
+        @scene_monocro = str_expr
+      end
+      @ops << [:monocro, @scene_monocro]
+    end
+
+    def button_done(key)
+      @last_key = key
+      @button_took = @clock_ms - @button_since
+      @button_keys = {}
+      @button_ms = nil
+    end
+
+    def self.wide_number(v)
+      out = v < 0 ? "－" : ""
+      v.abs.to_s.each_byte { |d| out += ZENKAKU_DIGITS[d - 0x30] }
+      out
+    end
+
+    # yesnobox %v,"text","title"
+    def cmd_dialog(ok)
+      target = var_target
+      comma!
+      text = str_expr
+      title = comma? ? str_expr : ""
+      skip_statement
+      @jumped = true
+      @dialog_target = target
+      [:dialog, text, title, ok]
+    end
+
+    # savetime slot,%month,%day,%hour,%minute; without a save only the month
+    # is set, to 0.
+    def cmd_savetime
+      save = slot_data(num_expr)
+      time = save.nil? ? nil : save[:time]
+      4.times do |i|
+        comma!
+        target = var_target
+        if time.nil?
+          assign(target, 0) if i == 0
+        else
+          assign(target, time[i + 1])
+        end
+      end
+    end
+
+    def numbers(count)
+      out = []
+      count.times do |i|
+        comma! if i > 0
+        out << num_expr
+      end
+      out
+    end
+
+    def put_sprite(no, spec, x, y, visible)
+      @scene_sprites[no] = [spec, x, y, 255, visible, 0]
+      @ops << [:lsp, no, spec, x, y, 255, visible]
+    end
+
+    # A `:t` sprite: text in a box of columns and rows, one cell a colour.
+    def text_box(cols, rows, font, bold, text)
+      colours = ""
+      colours += str_expr while comma?
+      colours = "#ffffff" if colours.empty?
+      ":t/#{cols},#{rows},#{font.join(",")},#{bold};#{colours}#{text}"
+    end
+
+    # strsp no,text,x,y,cols,rows,w,h,dx,dy,bold,shadow[,colour..]
+    def cmd_strsp(visible)
+      no = num_expr
+      comma!
+      text = str_expr
+      comma!
+      v = numbers(10)
+      put_sprite(no, text_box(v[2], v[3], v[4, 4], v[8], text), v[0], v[1], visible)
+    end
+
+    # logsp no,text,x,y[,colour..]; logsp2 has w,h,dx,dy before the colours.
+    def cmd_logsp(sized)
+      no = num_expr
+      comma!
+      text = str_expr
+      comma!
+      v = numbers(sized ? 6 : 2)
+      font = sized ? v[2, 4] : [@fw, @fh, @sx, @sy]
+      put_sprite(no, text_box(@cols, @rows, font, 0, text), v[0], v[1], true)
+    end
+
+    # bar no,value,x,y,width,height,max,colour
+    def cmd_bar
+      v = numbers(7)
+      comma!
+      colour = str_expr
+      width = v[6] == 0 ? 0 : v[4] * v[1] / v[6]
+      no = BAR_SPRITES + v[0]
+      if width <= 0 || v[5] <= 0
+        clear_own_sprite(no)
+      else
+        put_sprite(no, ":b/#{width},#{v[5]};#{colour}", v[2], v[3], true)
+      end
+    end
+
+    # prnum no,value,x,y,w,h,colour
+    def cmd_prnum
+      v = numbers(6)
+      text = Interpreter.wide_number(v[1])
+      size = NScr.utf8_chars(text).size
+      while size < 3
+        text = "　" + text
+        size += 1
+      end
+      put_sprite(NUMBER_SPRITES + v[0], text_box(size, 1, [v[4], v[5], 0, 0], 0, text), v[2], v[3], true)
+    end
+
+    def clear_own_sprite(no)
+      @ops << [:csp, no] unless @scene_sprites.delete(no).nil?
+    end
+
+    # Every bar, or every prnum.
+    def clear_own(first)
+      @scene_sprites.keys.each { |no| clear_own_sprite(no) if no >= first && no < first + OWN_RANGE }
     end
 
     def play_bgm(looped)
@@ -2001,8 +2363,9 @@ module NScr
       border = @script.global_border
       title = ""
       @page.each { |ch| title += ch[2] if title.size < 16 }
+      now = Time.now
       {
-        title: title, line: @line, pos: @pos, stack: @stack, arrays: @arrays,
+        title: title, note: @save_note, time: [now.year, now.month, now.day, now.hour, now.min], line: @line, pos: @pos, stack: @stack, arrays: @arrays,
         nums: @nums.select { |no, _| no < border }, strs: @strs.select { |no, _| no < border },
         window: [@win_x, @win_y, @cols, @rows, @fw, @fh, @sx, @sy], color: @color, tx: @tx, ty: @ty,
         clickstr: @clickstr.keys, clickstr_lines: @clickstr_lines, spbtns: @spbtns, trap: @trap,
@@ -2012,7 +2375,7 @@ module NScr
         suppress_newline: @suppress_newline, select: @select, button_target: @button_target,
         held: @held, page: @page, bg: @scene_bg, ld: @scene_ld, sprites: @scene_sprites,
         bgm: @scene_bgm, scene_window: @scene_window, transmode: @scene_transmode,
-        underline: @scene_underline
+        underline: @scene_underline, monocro: @scene_monocro, nega: @scene_nega
       }
     end
 
@@ -2069,6 +2432,8 @@ module NScr
       @scene_window = d[:scene_window]
       @scene_transmode = d[:transmode]
       @scene_underline = d[:underline]
+      @scene_monocro = d[:monocro]
+      @scene_nega = d[:nega] || 0
       jump_to(d[:line], d[:pos])
       rebuild_screen
       return if @loadgosub.nil?
@@ -2084,6 +2449,8 @@ module NScr
       @ops << [:reset] << [:bgm_stop] << [:se_stop, -1] << [:clear]
       @ops << [:transmode, @scene_transmode] unless @scene_transmode.nil?
       @ops << [:underline, @scene_underline] unless @scene_underline.nil?
+      @ops << [:monocro, @scene_monocro] unless @scene_monocro.nil?
+      @ops << [:nega, @scene_nega] if @scene_nega != 0
       @ops << @scene_window unless @scene_window.nil?
       @ops << [:bg, @scene_bg] unless @scene_bg.nil?
       @scene_ld.each { |pos, spec| @ops << [:ld, pos, spec] }
@@ -2098,6 +2465,7 @@ module NScr
 
     # btndef clear, or btndef "picture": the picture `btn` areas show.
     def cmd_btndef
+      @button_ms = nil
       @spbtns.clear
       @btns = {}
       skip_ws
@@ -2123,6 +2491,8 @@ module NScr
 
     def cmd_btnwait
       @button_target = var_target
+      @text_buttons = false
+      @button_since = @clock_ms
       skip_statement
       @jumped = true
       areas = @btns.map { |no, a| [no, a[0], a[1], a[2], a[3], a[4], a[5]] }
@@ -2147,6 +2517,9 @@ module NScr
 
     # Sprites the engine makes for itself start here.
     OWN_SPRITES = 100_000
+    BAR_SPRITES = 200_000
+    NUMBER_SPRITES = 300_000
+    OWN_RANGE = 100_000
 
     # cselbtn n,button,x,y: the choice as a text button for btnwait.
     def cmd_cselbtn
