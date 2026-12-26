@@ -1031,6 +1031,10 @@ module RGSS
   # built-in shinonome bitmap font when no font file is available. Only the
   # attributes scripts read/write are modelled here.
   class Font
+    # Explicit placeholder path selecting the built-in 12px shinonome bitmap
+    # font without scanning Fonts/ or consulting Font.default_path.
+    SHINONOME = "builtin:shinonome".freeze
+
     @default_name = "Arial"
     @default_size = 22
     @default_bold = false
@@ -1048,16 +1052,9 @@ module RGSS
                     :default_color, :default_out_color
 
       # Path to a font file draw_text falls back to when the project itself
-      # ships none — nil (no fallback) unless a runtime sets it. A font found
-      # under the project's own Fonts/ still wins; this is only reached when
-      # there is nothing there.
-      #
-      # Opt-in per maker, because there is no single right answer: RPG Maker
-      # XP/VX want a real TrueType face at the size the window asked for, so
-      # their boot points this at RGSS.default_font_path (the bundled default
-      # font, assets/fonts). RPG2000 leaves it nil — its text renders with the
-      # built-in shinonome bitmap font, whose metrics match RPG_RT's MS Gothic
-      # and which the render-parity comparisons are checked against.
+      # ships none — nil (no fallback) unless a runtime sets it, or SHINONOME
+      # to force the built-in shinonome bitmap font. A project font under
+      # Fonts/ still wins when default_path is a file path.
       attr_accessor :default_path
 
       def exist?(name)
@@ -1066,7 +1063,7 @@ module RGSS
     end
 
     attr_accessor :name, :size, :bold, :italic, :outline, :shadow,
-                  :color, :out_color
+                  :color, :out_color, :path
 
     def initialize(name = Font.default_name, size = Font.default_size)
       @name = name
@@ -1079,6 +1076,7 @@ module RGSS
       @color = Color.new(c.red, c.green, c.blue, c.alpha)
       oc = Font.default_out_color
       @out_color = Color.new(oc.red, oc.green, oc.blue, oc.alpha)
+      @path = nil
     end
   end
 
