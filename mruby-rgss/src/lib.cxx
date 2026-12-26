@@ -2891,22 +2891,24 @@ inline uint32_t mix_px(uint32_t a, uint32_t b, uint32_t w) {
   return static_cast<uint32_t>(r | r >> 24);
 }
 
-// Bitmap#_warp_blt(src, x, y, w, h, m0..m8, near, far, nearest = false): this
-// bitmap redrawn as
+// Bitmap#_warp_blt(src, x, y, w, h, m0..m8, near, far, nearest = false,
+// d0, d1, d2): this bitmap redrawn as
 // the w x h part of `src` at (x, y) seen in perspective. m is the 3x3 map, row
 // by row, from a pixel here to one of the part, whose third row gives one over
 // the distance; what is not between near and far is left out. A part drawn
 // smaller is averaged over up to 4x4 samples a pixel; `nearest` takes the one
-// pixel at each place instead.
+// pixel at each place instead. With the row d only pixels where it gives -1 to
+// 1 are drawn.
 mrb_value bmp_warp_blt(mrb_state* M, V self) {
   Bitmap& dst = bmp_raw(M, self);
   V src_v;
   mrb_int sx, sy, sw, sh;
   mrb_float m[9], nearest, farthest;
   mrb_bool crisp = false;
-  mrb_get_args(M, "oiiiifffffffffff|b", &src_v, &sx, &sy, &sw, &sh, &m[0],
+  mrb_float d[3] = {0, 0, 0};
+  mrb_get_args(M, "oiiiifffffffffff|bfff", &src_v, &sx, &sy, &sw, &sh, &m[0],
                &m[1], &m[2], &m[3], &m[4], &m[5], &m[6], &m[7], &m[8], &nearest,
-               &farthest, &crisp);
+               &farthest, &crisp, &d[0], &d[1], &d[2]);
   Bitmap& src = DataType<Bitmap>::get(M, src_v);
   ensure_pixels(src);
   const int x0 = std::max<int>(sx, 0), y0 = std::max<int>(sy, 0);
@@ -3014,6 +3016,8 @@ mrb_value bmp_warp_blt(mrb_state* M, V self) {
       const int run = std::min<int>(kRun, dst.width - x);
       for (int i = 0; i < run; ++i) {
         uint32_t p = 0;
+        if (std::fabs(d[0] * (x + i + 0.5) + d[1] * dy + d[2]) > 1)
+          continue;
         if (crisp) {
           if (cs[i] >= lo && cs[i] <= hi && ox + us[i] >= x0 &&
               oy + vs[i] >= y0 && ox + us[i] < x1 && oy + vs[i] < y1)
@@ -14603,7 +14607,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(bmp_matrix_blt, MRB_SYM(_matrix_blt), MRB_ARGS_REQ(17))  //
       MRB_MT_ENTRY(bmp_blur_blt, MRB_SYM(_blur_blt), MRB_ARGS_REQ(2))       //
       MRB_MT_ENTRY(bmp_shader_blt, MRB_SYM(_shader_blt), MRB_ARGS_REQ(5))   //
-      MRB_MT_ENTRY(bmp_warp_blt, MRB_SYM(_warp_blt), MRB_ARGS_ARG(16, 1))   //
+      MRB_MT_ENTRY(bmp_warp_blt, MRB_SYM(_warp_blt), MRB_ARGS_ARG(16, 4))   //
       MRB_MT_ENTRY(bmp_mesh_blt, MRB_SYM(_mesh_blt), MRB_ARGS_REQ(3))       //
 #endif
       MRB_MT_ENTRY(bmp_stretch_blt, MRB_SYM(stretch_blt),
