@@ -335,6 +335,7 @@ class RenpyVN
       # re-shows without `at`, dropped by hide/scene, as Ren'Py does.
       @shown_at = {}
       @shown_from = {}
+      @shown_kept = {}
       # Tag -> the Renpy::ATL playing on its sprite, stepped every frame.
       @atl = {}
       @bg_rel = nil
@@ -1037,6 +1038,7 @@ class RenpyVN
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
         @shown_at.each { |tag, t| f.puts "at=#{tag}:#{t}" }
         @shown_from.each { |tag, t| f.puts "from=#{tag}:#{t}" }
+        kept_rows.each { |tag, k| f.puts "kept=#{tag}:#{Renpy::Expr.dump(k)}" }
         layer_rows.each { |row| f.puts "layer=#{row.join('|')}" }
         vars.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.dump(v, refs)}" }
         Renpy.save_music_lines(music_state).each { |l| f.puts l }
@@ -1072,7 +1074,9 @@ class RenpyVN
       at = {}
       state["at"].each { |tag, t| at[tag] = t }
       @shown_from = {}
+      @shown_kept = {}
       (state["from"] || []).each { |tag, t| @shown_from[tag] = t }
+      (state["kept"] || []).each { |tag, k| @shown_kept[tag] = k.is_a?(String) ? Renpy::Expr.value(k, @store) : k }
       state["shown"].each do |tag, rel|
         begin
           spr = RGSS::Sprite.new(@viewport)
@@ -1088,7 +1092,7 @@ class RenpyVN
             t = "default"
           end
           @shown_at[tag] = t
-          position_sprite(tag, spr, @shown_from[tag])
+          position_sprite(tag, spr)
         rescue StandardError => e
           $stderr.puts "[RENPY] restore sprite #{tag} failed: #{e.class}"
         end
@@ -2515,6 +2519,7 @@ class RenpyVN
       begin
         spr = @shown[tag]
         shown = !spr.nil?
+        was = shown ? spr.bitmap : nil
         drop_hiding(tag)
         # A re-show with no `at` or block keeps a running ATL going, as
         # Ren'Py keeps the transform's state across an image change.
@@ -2530,17 +2535,17 @@ class RenpyVN
         note_shown(tag, name, rel, spec, spr)
         @shown_rel[tag] = rel
         prev = @shown_at[tag]
-        # A built-in position named beside an ATL transform, or over a show
-        # block, is where that ATL starts.
-        at = Renpy.show_at(desc.to_s)
-        base = at.take_while { |n| Renpy::TRANSFORMS.key?(n) }.last
+        # A built-in position named inside an ATL transform or a show block
+        # is where that ATL starts.
+        base = Renpy.show_at(desc.to_s).take_while { |n| Renpy::TRANSFORMS.key?(n) }.last
+        kept = keep || !shown ? [] : kept_state(prev, @atl[tag], was)
         @shown_at[tag] = pick_transform(desc.to_s, prev, atl_key)
-        base ||= prev if Renpy::TRANSFORMS.key?(prev)
-        base ||= @shown_from[tag] if at.empty?
-        base.nil? ? @shown_from.delete(tag) : @shown_from[tag] = base
-        prev = base unless base.nil?
+        unless keep
+          base.nil? ? @shown_from.delete(tag) : @shown_from[tag] = base
+          kept.empty? ? @shown_kept.delete(tag) : @shown_kept[tag] = kept
+        end
         $stderr.puts "[RENPY-SHOW] #{name} -> #{rel}"
-        position_sprite(tag, spr, prev, shown ? "replace" : "show") unless keep
+        position_sprite(tag, spr, shown ? "replace" : "show") unless keep
         place_by_image(tag, spr, spec)
         place_widget(tag, spr, spec) unless keep
       rescue StandardError => e
@@ -2585,29 +2590,54 @@ class RenpyVN
       moving.empty? ? known.last || "default" : moving.join(", ")
     end
 
+    # @shown_kept without what a save cannot hold.
+    def kept_rows
+      @shown_kept.map do |tag, layers|
+        [tag, layers.map { |k| k.select { |p, v| Renpy.slot_var?("#{tag} transform #{p}", v) } }]
+      end
+    end
+
+    # What the transforms a tag is shown under now hand to the next ones, the
+    # outermost first (ATL#kept).
+    def kept_state(at, player, bmp)
+      return player.kept if player.is_a?(Renpy::Nest)
+      return [player.kept(Renpy::Nest.around(nil, player, bmp.width, bmp.height))] unless player.nil?
+      Renpy::TRANSFORMS.key?(at) ? [Renpy::ATL.kept_place(at, RGSS::Graphics.width, RGSS::Graphics.height)] : []
+    end
+
+    # player, new for tag, with what the tag's last transforms hand on, and
+    # started from the built-in position named inside it.
+    def start_kept(tag, player)
+      layers = player.is_a?(Renpy::Nest) ? player.players : [player]
+      (@shown_kept[tag] || []).each_with_index { |k, i| layers[-1 - i].take(k) if i < layers.size }
+      from = @shown_from[tag]
+      layers[0].take(Renpy::ATL.kept_place(from, RGSS::Graphics.width, RGSS::Graphics.height), true) if Renpy::TRANSFORMS.key?(from)
+      player
+    end
+
     # Moves the tag's sprite to where its (known) transform puts its bitmap,
-    # or starts its ATL from where the built-in `prev` (else default) put it.
-    def position_sprite(tag, spr, prev = nil, event = "show")
+    # or starts its ATL. Without a position of its own that is the top left
+    # corner, or where the tag was: only a plain show is put at `default`.
+    def position_sprite(tag, spr, event = "show")
       t = @shown_at[tag]
       b = spr.bitmap
       w = RGSS::Graphics.width
       h = RGSS::Graphics.height
       @atl.delete(tag)
       drop_kids(spr)
-      unless Renpy::TRANSFORMS.key?(t)
+      # A built-in position leaves the rest as the transform before it set it.
+      if !Renpy::TRANSFORMS.key?(t) || (@shown_kept[tag] || []).any? { |k| !Renpy::ATL.only_place?(k) }
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
-        from = Renpy::TRANSFORMS.key?(prev) ? prev : "default"
         names = @project.transforms.key?(t) ? [t] : Renpy.transform_names(t)
         if names.size > 1
-          player = nest_player(tag, names, w, h, b, from, event)
+          player = start_kept(tag, nest_player(tag, names, w, h, b, event))
           player.base_rotate(@turned[tag][0], @turned[tag][1]) unless (@turned || {})[tag].nil?
           @atl[tag] = player
           apply_atl(spr, player.advance(0.0))
           $stderr.puts "[RENPY-AT] #{tag} #{t} #{spr.x},#{spr.y}"
           return
         end
-        instrs = transform_instrs(t)
-        player = Renpy::ATL.new(instrs, label, w, h, b.width, b.height, from, event)
+        player = start_kept(tag, Renpy::ATL.new(layer_instrs(t), label, w, h, b.width, b.height, "topleft", event))
         player.base_rotate(@turned[tag][0], @turned[tag][1]) unless (@turned || {})[tag].nil?
         @atl[tag] = player
         apply_atl(spr, player.advance(0.0))
@@ -2650,6 +2680,7 @@ class RenpyVN
       @shown_rel.delete(tag)
       @shown_at.delete(tag)
       @shown_from.delete(tag)
+      @shown_kept.delete(tag)
       player = @atl.delete(tag)
       forget_tag(tag)
       if spr.nil?
@@ -2668,6 +2699,7 @@ class RenpyVN
       @shown_rel = {}
       @shown_at = {}
       @shown_from = {}
+      @shown_kept = {}
       @atl = {}
       forget_scene
     end

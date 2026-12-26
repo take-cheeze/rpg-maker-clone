@@ -534,9 +534,9 @@ class RenpyVN
       return [b[1] / 2.0, b[3] / 2.0] unless b.nil?
       pl = @atl[tag]
       return [0.5, 1.0] if pl.nil? || spr.bitmap.nil?
-      pd = pl.placed(spr.bitmap.width, spr.bitmap.height)
-      [["xanchor", spr.bitmap.width, 0.5], ["yanchor", spr.bitmap.height, 1.0]].map do |k, size, d|
-        pd[k].nil? || size <= 0 ? d : Renpy::ATL.in_box(pd[k], size) / size.to_f
+      pd = pl.is_a?(Renpy::Nest) ? pl.placed(spr.bitmap.width, spr.bitmap.height) : Renpy::Nest.around(nil, pl, spr.bitmap.width, spr.bitmap.height)
+      [["xanchor", spr.bitmap.width], ["yanchor", spr.bitmap.height]].map do |k, size|
+        pd[k].nil? || size <= 0 ? 0.0 : Renpy::ATL.in_box(pd[k], size) / size.to_f
       end
     end
 
