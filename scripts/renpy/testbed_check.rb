@@ -5307,8 +5307,18 @@ SHADER_SRC = <<~'RPY'
       """, fragment_300="""
           gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.gbr, u_amount);
       """)
+      renpy.register_shader("demo.mask", variables="""
+          uniform sampler2D u_mask;
+          uniform float u_time;
+          in vec2 v_tex_coord;
+      """, fragment_300="""
+          fragment_color *= texture(u_mask, v_tex_coord).a * sin(u_time);
+      """)
+      from renpy.uguu import GL_REPEAT
   image bg a = Solid("#888")
   image bars = Solid("#f00")
+  image dots = Solid("#0f08")
+  image masked bars = Transform("bars", shader="demo.mask", u_mask="dots", mesh=(4, 4), gl_texture_wrap=(GL_REPEAT, GL_REPEAT))
   image still bars = Transform("bars", shader="demo.swap", u_amount=1.0)
   transform swapped(a):
       mesh True
@@ -5317,6 +5327,10 @@ SHADER_SRC = <<~'RPY'
   label start:
       scene bg a
       show still bars at topleft
+      show masked bars at topright
+      show bars at center as m:
+          shader "demo.mask"
+          u_mask "dots"
       show bars at top, swapped(0.5) as t
       show bars at left as f:
           shader "demo.swap"
@@ -5336,15 +5350,15 @@ Dir.mktmpdir do |tmp|
     3.times { scene.update }
   end
   errs = []
-  ["[RENPY-SHADER] registered demo.swap", '[RENPY-IMAGE] still bars: transform shader=[["demo.swap"], {"u_amount"',
+  ["[RENPY-SHADER] registered demo.swap", '[RENPY-IMAGE] still bars: displayable Transform',
    "[RENPY-AT] t swapped(0.5)", "[RENPY-ATL] f (show block): linear 0.5 u_amount 1.0",
    "[RENPY-SHADER] demo.nowhere: no such shader registered; drawn without",
    "[RENPY-DIALOGUE] shaders"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
-  errs.push "two shaded sprites expected: #{log.scan('shader: a picture drawn').size}" unless log.scan("shader: a picture drawn").size == 2
+  errs.push "three shaded sprites expected: #{log.scan('shader: a picture drawn').size}" unless log.scan("shader: a picture drawn").size == 3
   errs.push "something was left out: #{log[/^.*(ignored|not read|not applied|not a number|unsupported).*$/]}" if log.match?(/ignored|not read|not applied|not a number|unsupported/)
   if errs.empty?
     puts "== Shaders"
-    puts "  ok: register_shader; shader and uniforms in ATL, from a transform argument and on a Transform image"
+    puts "  ok: register_shader; shader, uniforms and a texture in ATL, from a transform argument and on Transform images"
   else
     errs.each { |m| warn "  FAIL #{m}" }
     warn log

@@ -1478,6 +1478,8 @@ module Renpy
       end
       [:composite, size[0], size[1], parts]
     when "Transform"
+      # A shader runs in the displayable's own drawing (PyLib.render_transform).
+      return nil if kw.key?("shader")
       props = {}
       ignored = []
       kw.each do |k, v|
@@ -1490,22 +1492,6 @@ module Renpy
         if k == "blur"
           n = Expr.value(v, {})
           n.is_a?(Numeric) ? props[k] = n.to_f : ignored.push(k)
-          next
-        end
-        if k == "shader" || k.start_with?("u_")
-          # [part names, uniforms]: the parts are registered after images load.
-          lit = ColorMatrix.literal(v)
-          got = lit == :bad ? nil : (k == "shader" ? Shader.names(lit) : Shader.floats(lit))
-          if got.nil?
-            ignored.push(k)
-          else
-            props["shader"] ||= [[], {}]
-            if k == "shader"
-              props["shader"][0] = got
-            else
-              props["shader"][1][k] = got
-            end
-          end
           next
         end
         next if k == "mesh" || k == "mesh_pad"

@@ -2358,10 +2358,9 @@ class RenpyVN
         c = build_image(spec[1], w, h)
         pr = spec[2]
         c = crop_bitmap(c, pr["crop"]) unless pr["crop"].nil?
-        sh = pr["shader"].nil? ? nil : Renpy::Shader.effect(pr["shader"][0], pr["shader"][1])
-        unless pr["matrixcolor"].nil? && pr["blur"].to_f <= 0 && sh.nil?
+        unless pr["matrixcolor"].nil? && pr["blur"].to_f <= 0
           out = RGSS::Bitmap.new(c.width, c.height)
-          recolour(out, c, [pr["matrixcolor"], pr["blur"].to_f, sh])
+          recolour(out, c, [pr["matrixcolor"], pr["blur"].to_f, nil])
           c.dispose
           c = out
         end

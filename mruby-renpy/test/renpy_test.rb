@@ -1270,7 +1270,7 @@ assert "Renpy::Shader builds a program from registered parts" do
                              "vertex_250" => "v_tex_coord.x += u_amount;",
                              "fragment_300" => "gl_FragColor.rgb *= sin(u_time);",
                              "fragment_functions" => "float twice(float x) { return x * 2.0; }" })
-  v, f, clocked = sh.program(["test.wave"])
+  v, f, clocked, = sh.program(["test.wave"])
   assert_true clocked
   assert_true v.start_with?("#version 100\n")
   assert_true v.include?("attribute vec4 a_position;")
@@ -1296,12 +1296,79 @@ assert "Renpy::Shader builds a program from registered parts" do
   assert_nil sh.effect(nil, {})
 end
 
+assert "Renpy::Shader takes GLSL ES 3.00 parts, defaults and names of its own" do
+  sh = Renpy::Shader
+  sh.register("test.new", { "variables" => "uniform vec4 u__tint; uniform float u__list[3]; flat out int v__n; in vec2 a_tex_coord;",
+                            "vertex_300" => "v__n = 1;", "local" => ["u__tint"],
+                            "fragment_300" => "fragment_color *= u__tint__premul * u__list[0]; vec4 l__x = texture(tex0, vec2(0.0));",
+                            "default_u__tint" => [1, 0.5, 0, 0.5] })
+  sh.register("test.old", { "fragment_400" => "gl_FragColor = texture2DLod(tex0, vec2(0.0), 0.0);" })
+  v, f, = sh.program(["test.new", "test.old"])
+  assert_true v.start_with?("#version 300 es\n")
+  assert_true v.include?("flat out int v_test_new_n;")
+  assert_true v.include?("in vec4 a_position;")
+  assert_true f.include?("flat in int v_test_new_n;")
+  assert_true f.include?("uniform float u_test_new_list[3];")
+  assert_true f.include?("out vec4 fragment_color;")
+  assert_true f.include?("fragment_color = textureLod(tex0, vec2(0.0), 0.0);")
+  assert_true f.include?("vec4 l_test_new_x")
+  assert_false f.include?("gl_FragColor")
+  # The default, and the premultiplied copy the part reads.
+  lines = sh.effect(["test.new"], {})[2].split("\n")
+  assert_true lines.include?("u_test_new_tint 1.0 0.5 0.0 0.5")
+  assert_true lines.include?("u_test_new_tint__premul 0.5 0.25 0.0 0.5")
+  assert_true sh.program(["test.old"])[0].start_with?("#version 100\n")
+end
+
+assert "Renpy::Shader's inputs: textures, meshes and matrices" do
+  sh = Renpy::Shader
+  assert_equal "mask.png", sh.value("u_mask", "mask.png")
+  assert_equal [1.0, 0.0, 0.0, 1.0], sh.value("u_mask", "#f00")
+  assert_nil sh.value("gl_color_mask", "mask.png")
+  assert_equal [4.0, 8.0], sh.value("mesh", [4, 8])
+  assert_nil sh.value("mesh", [1, 8])
+  assert_equal [1.0, 2.0, 3.0, 4.0], sh.floats([[1, 2], [3, 4]])
+  m = [2.0, 0.0, 0.0, 5.0, 0.0, 4.0, 0.0, 6.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+  assert_equal [0.0, 0.0, 0.0, 1.0], [m[1], m[4], m[8], m[15]]
+  assert_equal m, sh.transposed(sh.transposed(m))
+  assert_equal [0.5, 0.0, 0.0, -2.5, 0.0, 0.25, 0.0, -1.5], sh.inverted(m)[0, 8].map { |x| x + 0.0 }
+  assert_equal ["u_a", "inverse_transpose"], sh.suffix("u_a__inverse_transpose")
+  assert_nil sh.suffix("u_plain")
+  sh.register("test.sized", { "variables" => "uniform sampler2D u_mask; uniform vec2 u_mask__res;",
+                              "fragment_300" => "gl_FragColor *= u_mask__res.x;" })
+  e = sh.effect(["test.sized"], { "u_mask" => "mask.png" })
+  assert_equal({ "u_mask" => "mask.png" }, e[4])
+  lines = sh.standard(e, { "tex0" => [10, 20], "u_mask" => [3, 4] }).split("\n")
+  assert_true lines.include?("u_mask__res 3 4")
+  assert_true lines.include?("res0 10 20")
+end
+
+assert "Renpy::PyLib Models build a mesh of textures" do
+  st = {}
+  m = Renpy::Expr.value('Model((40, 30)).grid_mesh(5, 6).child("#f00").texture("#0f0").shader("test.wave").uniform("u_amount", 1.0).property("gl_mipmap", True)', st)
+  r = Renpy::PyLib.render(m, 100, 100, 0.0, st)
+  assert_equal [40, 30], [r.data[:w], r.data[:h]]
+  assert_equal ["test.wave"], r.data[:shaders]
+  assert_equal [5.0, 6.0], r.data[:uniforms]["mesh"]
+  assert_equal [1.0], r.data[:uniforms]["u_amount"]
+  assert_equal :render, r.data[:uniforms]["tex1"].kind
+  assert_equal 3, r.data[:uniforms].size
+  # test.wave reads u_time, so the Model is drawn every frame.
+  assert_true Renpy::PyLib.live?(m)
+  assert_false Renpy::PyLib.live?(Renpy::Expr.value('Model((40, 30)).texture("#f00")', st))
+  # No texture: nothing for the base part to sample.
+  bare = Renpy::PyLib.render(Renpy::Expr.value('Model((4, 4)).shader("test.wave")', st), 100, 100, 0.0, st)
+  assert_equal ["-renpy.texture", "test.wave"], bare.data[:shaders]
+end
+
 assert "Renpy::ATL sets and interpolates a shader's uniforms" do
   assert_equal [:set, [["shader", ["test.wave"]], ["u_amount", [0.5]]]],
                Renpy::ATL.parse_line('shader "test.wave" u_amount 0.5')
   assert_equal [:set, [["shader", ["a", "b"]], ["u_tint", [1.0, 0.0, 0.0, 1.0]], ["u_at", [0.5, 2.0]]]],
                Renpy::ATL.parse_line('shader ["a", "b"] u_tint "#f00" u_at (0.5, 2)')
   assert_equal [:pass], Renpy::ATL.parse_line("mesh True")
+  assert_equal [:set, [["mesh", [9.0, 2.0]], ["u_mask", "mask.png"], ["gl_texture_scaling", [0.0]]]],
+               Renpy::ATL.parse_line('mesh (9, 2) u_mask "mask.png" gl_mipmap True gl_texture_scaling "nearest"')
   ins, bad = Renpy::ATL.parse([[1, 4, 'shader "test.wave" u_amount 0.0'], [2, 4, "linear 2.0 u_amount 1.0 alpha 0.0"]])
   assert_equal [], bad
   pl = Renpy::ATL.new(ins, "e", 1280, 720, 0, 0).advance(0.0)
@@ -1329,10 +1396,8 @@ assert "Renpy::PyLib Renders take a shader and its uniforms" do
   assert_equal({ "u_amount" => [0.5], "u_at" => [1.0, 2.0] }, r.data[:uniforms])
 end
 
-assert "Renpy image specs take a Transform's shader and uniforms" do
-  spec = Renpy.call_spec(nil, "Transform", ['"a.png"', 'shader="test.wave"', "u_amount=0.5", "mesh=True"], 0)
-  assert_equal [["test.wave"], { "u_amount" => [0.5] }], spec[2]["shader"]
-  assert_equal [], spec[3]
+assert "Renpy image specs leave a Transform with a shader to Python" do
+  assert_nil Renpy.call_spec(nil, "Transform", ['"a.png"', 'shader="test.wave"', "u_amount=0.5", "mesh=True"], 0)
 end
 
 assert "Renpy::ATL time cuts the step before it short and restarts with repeat" do

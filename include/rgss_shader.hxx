@@ -21,20 +21,33 @@ struct RgssShaderUniform {
   const float* values;
 };
 
+struct RgssShaderTexture {
+  const char* name;  // the sampler's
+  int width, height;
+  const uint8_t* pixels;  // premultiplied RGBA, top row first
+  int wrap_s, wrap_t;     // GL's own numbers
+  int nearest;            // sampled without filtering
+};
+
+struct RgssShaderPass {
+  const char* vertex;
+  const char* fragment;
+  // The first is tex0, the picture drawn; the result has its size.
+  const struct RgssShaderTexture* textures;
+  int texture_count;
+  const struct RgssShaderUniform* uniforms;
+  int uniform_count;
+  int mesh_x, mesh_y;  // points across and down the grid drawn, 2 or more
+  int color_mask[4];   // the channels written; the others stay 0
+};
+
 struct RgssShaderBackend {
-  // Draws the width x height picture `src` (premultiplied RGBA, top row first)
-  // into `dst`, same layout, through a GLSL ES 1.00 program. The backend feeds
-  // a_position (pixels), a_tex_coord, tex0 and u_transform; every other
-  // uniform comes from `uniforms`. 1 when drawn, 0 (logged) when the program
-  // does not build or there is no GL.
-  int (*run)(const char* vertex,
-             const char* fragment,
-             const uint8_t* src,
-             int width,
-             int height,
-             const struct RgssShaderUniform* uniforms,
-             int uniform_count,
-             uint8_t* dst);
+  // Draws a pass into `dst`: premultiplied RGBA of tex0's size, *bottom* row
+  // first, as GL reads a framebuffer. The backend feeds a_position (pixels),
+  // a_tex_coord and the samplers; every other uniform comes from `uniforms`.
+  // 1 when drawn, 0 (logged) when the program does not build or there is no
+  // GL.
+  int (*run)(const struct RgssShaderPass* pass, uint8_t* dst);
 };
 
 // Install (copy) the backend, or detach it by passing null.

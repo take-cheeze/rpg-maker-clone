@@ -955,8 +955,8 @@
   `renpy.Render` has `blit`, `place`, `fill`, `zoom`, `subsurface` and
   `canvas()` (rectangles, polygons, circles, ellipses, lines), and Python can
   make `Text`, `Transform`, `Composite`, `Fixed`, `HBox`/`VBox`, `Crop`,
-  `Tile`, `Frame` and `DynamicDisplayable`; shaders other than `matrixcolor`
-  and `blur`, and pygame surfaces, are not supported. Sets support `add`, `discard`,
+  `Tile`, `Frame`, `Model` and `DynamicDisplayable`; pygame surfaces are not
+  supported. Sets support `add`, `discard`,
   `remove`, `update`, `clear`, `copy` and `pop`. Class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
@@ -1130,14 +1130,15 @@
   `Transform(...)`, and `im.Grayscale` / `im.Sepia` work. `blur` softens the image (three
   box passes, close to Ren'Py's Gaussian but not the same pixels). Both apply
   to a `Movie` too. `shader` draws the image through parts registered with
-  `renpy.register_shader` (GLSL ES 1.00: `variables`, `vertex_N`,
-  `fragment_N`, `*_functions`), with `u_...` uniforms set and interpolated by
-  ATL and `u_time`, `u_model_size`, `u_random`, `tex0`, `u_transform`
-  supplied; it needs GL, so the desktop program and the browser run it and
-  the other builds draw the image unshaded. A Python `Render` takes
-  `add_shader` and `add_uniform` too. One texture (`tex0`) only; a
-  shader on a `Transform(...)` image or in a screen is drawn once, so
-  `u_time` stands still there.
+  `renpy.register_shader` (GLSL ES 1.00 or 3.00), with `u_...` uniforms set
+  and interpolated by ATL; it needs GL (ES 3 or WebGL 2 for a 3.00 part), so the desktop
+  program and the browser run it and the other builds draw the image
+  unshaded. A sampler uniform takes an image or a displayable, `mesh (x, y)`
+  a grid for vertex shaders, and `Model` and a Python `Render`'s
+  `add_shader`, `add_uniform` and `add_property` work too. The result is cut
+  to the picture's own box. Of the `gl_` properties only
+  `gl_texture_wrap`, `gl_texture_scaling` and `gl_color_mask` are applied;
+  3D meshes and `perspective` are not.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.
