@@ -1389,6 +1389,11 @@ class RenpyVN
         return
       end
       tf[kind] = [players, text, atl_key]
+      lens = players.map { |pl| pl.lens(@store) }.compact.first
+      unless lens.nil?
+        $stderr.puts "[RENPY-LAYER] #{layer} #{what}: perspective #{lens.map { |v| milli(v) }.join(' ')}"
+        return
+      end
       a, b, tx, ty, alpha = layer_map(layer)
       deg = Math.atan2(b, a) * 180.0 / Math::PI
       $stderr.puts "[RENPY-LAYER] #{layer} #{what}: origin #{tx.round},#{ty.round} zoom #{milli(Math.sqrt(a * a + b * b))} " \
@@ -1490,6 +1495,8 @@ class RenpyVN
       if layer == "master"
         sprites = [@bg] + @shown.values
         @hiding.each_value { |entry| sprites.push(entry[0]) } unless @hiding.nil?
+        # A `contains` child drawn for a transition has its pictures ([3]).
+        (@atl_kids || []).each { |rec| rec[2].each { |k, _| sprites.push(k) } if rec[3].nil? }
         return sprites
       end
       out = []
@@ -1503,47 +1510,86 @@ class RenpyVN
     # (undone by unplace_layers at the next frame's start, so every other
     # part of the scene keeps working in layer coordinates).
     def place_layers
-      return if @layer_tf.nil? || @layer_tf.empty?
-      @layer_tf.each_value do |tf|
-        tf.each_value { |e| e[0].each { |pl| pl.advance(Renpy::ATL::FRAME) unless pl.done? } }
+      unless @layer_tf.nil?
+        @layer_tf.each_value do |tf|
+          tf.each_value { |e| e[0].each { |pl| pl.advance(Renpy::ATL::FRAME) unless pl.done? } }
+        end
       end
       put_layers
     end
 
     def put_layers
-      return if @layer_tf.nil? || @layer_tf.empty? || !@layer_saved.nil?
-      @layer_saved = []
-      @layer_tf.each do |layer, tf|
-        next if tf.empty?
-        m = layer_map(layer)
-        layer_sprites(layer).each { |spr| put_on_layer(spr, m) } unless m == LAYER_IDENTITY
+      return unless @layer_saved.nil?
+      staged = []
+      LAYERS_DRAWN.each do |layer|
+        sp = layer_space(layer)
+        next if sp.nil? && ((@layer_tf || {})[layer] || {}).empty?
+        @layer_saved ||= []
+        sprites = layer_sprites(layer)
+        if sp.nil?
+          m = layer_map(layer)
+          sprites.each { |spr| put_on_layer(spr, m) } unless m == LAYER_IDENTITY
+        else
+          sprites.each { |spr| stage_sprite(spr, sp, layer == "screens") }
+          staged.concat(sprites)
+        end
       end
+      drop_warped(staged)
     end
 
-    # The sprite turns and scales about its pivot (ox, oy) at (x + ox,
-    # y + oy), so the pivot point is mapped and the rest follows it.
+    # The point of its picture a sprite turns and scales about: the one
+    # `turn` set, else the middle.
+    def sprite_pivot(spr)
+      ox = sprite_num(spr.ox, 0)
+      oy = sprite_num(spr.oy, 0)
+      return [ox, oy] if ox != 0 || oy != 0 || spr.bitmap.nil?
+      box = spr.src_rect
+      [sprite_num(box.width, 0) / 2, sprite_num(box.height, 0) / 2]
+    end
+
+    # Assigning angle also pins the native pivot to (ox, oy).
+    def pin_sprite(spr, ox, oy, angle)
+      spr.ox = ox
+      spr.oy = oy
+      spr.angle = angle
+    end
+
+    # Everything drawing a sprite on its layer may change (unplace_layers
+    # puts it back).
+    def save_sprite(spr, px, py)
+      b = spr.bitmap
+      box = b.nil? ? nil : spr.src_rect
+      @layer_saved.push([spr, { x: spr.x, y: spr.y, zoom_x: sprite_num(spr.zoom_x, 1.0), zoom_y: sprite_num(spr.zoom_y, 1.0),
+                                ox: sprite_num(spr.ox, 0), oy: sprite_num(spr.oy, 0), px: px, py: py,
+                                angle: sprite_num(spr.angle, 0), opacity: sprite_num(spr.opacity, 255),
+                                mirror: spr.mirror ? true : false, visible: spr.visible ? true : false,
+                                bitmap: b, box: box.nil? ? nil : [box.x, box.y, box.width, box.height] }])
+    end
+
+    def fade_sprite(spr, alpha)
+      return if alpha == 1.0
+      op = (sprite_num(spr.opacity, 255) * alpha).round
+      spr.opacity = op < 0 ? 0 : (op > 255 ? 255 : op)
+    end
+
+    # The sprite turns and scales about its pivot, so that point is mapped
+    # and the rest follows it.
     def put_on_layer(spr, m)
       a, b, tx, ty, alpha = m
       z = Math.sqrt(a * a + b * b)
       deg = Math.atan2(b, a) * 180.0 / Math::PI
-      turns = z != 1.0 || deg != 0.0
-      @layer_saved.push([spr, spr.x, spr.y, turns ? [spr.zoom_x, spr.zoom_y, spr.angle] : nil,
-                         alpha != 1.0 ? spr.opacity : nil])
-      ox = sprite_num(spr.ox, 0)
-      oy = sprite_num(spr.oy, 0)
+      ox, oy = sprite_pivot(spr)
+      save_sprite(spr, ox, oy)
       px = sprite_num(spr.x, 0) + ox
       py = sprite_num(spr.y, 0) + oy
       spr.x = (a * px - b * py + tx - ox).round
       spr.y = (b * px + a * py + ty - oy).round
-      if turns
+      if z != 1.0 || deg != 0.0
         spr.zoom_x = sprite_num(spr.zoom_x, 1.0) * z
         spr.zoom_y = sprite_num(spr.zoom_y, 1.0) * z
-        # Assigning angle also pins the native pivot to (ox, oy).
-        spr.angle = sprite_num(spr.angle, 0) - deg
+        pin_sprite(spr, ox, oy, sprite_num(spr.angle, 0) - deg)
       end
-      return if alpha == 1.0
-      op = (sprite_num(spr.opacity, 255) * alpha).round
-      spr.opacity = op < 0 ? 0 : (op > 255 ? 255 : op)
+      fade_sprite(spr, alpha)
     end
 
     # A screen redrawn meanwhile has a new sprite; the old one is gone.
@@ -1552,16 +1598,25 @@ class RenpyVN
       return if saved.nil?
       @layer_saved = nil
       live = layer_sprites("master") + layer_sprites("screens")
-      saved.each do |spr, x, y, zoomed, op|
+      saved.each do |spr, was|
         next unless live.any? { |s| s.equal?(spr) }
-        spr.x = x
-        spr.y = y
-        unless zoomed.nil?
-          spr.zoom_x = zoomed[0]
-          spr.zoom_y = zoomed[1]
-          spr.angle = zoomed[2]
+        unless was[:bitmap].equal?(spr.bitmap)
+          spr.bitmap = was[:bitmap]
+          x, y, w, h = was[:box]
+          spr.src_rect = RGSS::Rect.new(x, y, w, h)
         end
-        spr.opacity = op unless op.nil?
+        spr.mirror = was[:mirror] unless (spr.mirror ? true : false) == was[:mirror]
+        spr.x = was[:x]
+        spr.y = was[:y]
+        unless spr.zoom_x == was[:zoom_x] && spr.zoom_y == was[:zoom_y] && spr.angle == was[:angle] && spr.ox == was[:ox] && spr.oy == was[:oy]
+          spr.zoom_x = was[:zoom_x]
+          spr.zoom_y = was[:zoom_y]
+          pin_sprite(spr, was[:px], was[:py], was[:angle])
+          spr.ox = was[:ox]
+          spr.oy = was[:oy]
+        end
+        spr.opacity = was[:opacity]
+        spr.visible = was[:visible]
       end
     end
 

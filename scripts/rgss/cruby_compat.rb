@@ -1255,6 +1255,45 @@ module RGSS
       self
     end
 
+    # src/lib.cxx's bmp_warp_blt: the w x h part of src at (sx, sy) in
+    # perspective, m the map from a pixel here to one of the part.
+    def _warp_blt(src, sx, sy, w, h, *m, near, far)
+      tap = lambda do |x, y|
+        inside = x >= [sx, 0].max && y >= [sy, 0].max && x < [sx + w, src.width].min && y < [sy + h, src.height].min
+        next [0.0] * 4 unless inside
+        r, g, b, a = src.bmp_read(x, y)
+        [r * a / 255.0, g * a / 255.0, b * a / 255.0, a.to_f]
+      end
+      mix = ->(p, q, k) { p.zip(q).map { |c, d| c + (d - c) * k } }
+      # [one over the distance, x, y in src's pixels] of a point here.
+      at = lambda do |x, y|
+        d = m[6] * x + m[7] * y + m[8]
+        [d, sx + (m[0] * x + m[1] * y + m[2]) / d, sy + (m[3] * x + m[4] * y + m[5]) / d]
+      end
+      sample = lambda do |x, y|
+        d, u, v = at.call(x, y)
+        next [0.0] * 4 unless d >= 1.0 / far && d <= 1.0 / near
+        iu = (u - 0.5).floor
+        iv = (v - 0.5).floor
+        rows = [0, 1].map { |j| mix.call(tap.call(iu, iv + j), tap.call(iu + 1, iv + j), u - 0.5 - iu) }
+        mix.call(rows[0], rows[1], v - 0.5 - iv)
+      end
+      clear
+      @height.times do |y|
+        @width.times do |x|
+          d, u, v = at.call(x + 0.5, y + 0.5)
+          next unless d > 0
+          step = [m[0] - (u - sx) * m[6], m[1] - (u - sx) * m[7],
+                  m[3] - (v - sy) * m[6], m[4] - (v - sy) * m[7]].map(&:abs).max / d
+          n = step < 1.5 ? 1 : [(step + 0.5).to_i, 4].min
+          got = Array.new(n * n) { |i| sample.call(x + (i % n + 0.5) / n, y + (i / n + 0.5) / n) }
+          r, g, b, a = got.transpose.map { |c| c.sum / (n * n) }
+          bmp_put(x, y, *[r, g, b].map { |c| (c * 255 / a).round }, a.round) if a.round > 0
+        end
+      end
+      self
+    end
+
     def wave_blt(src, depth, phase)
       bmp_require!
       src.bmp_require!

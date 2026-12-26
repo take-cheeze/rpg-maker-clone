@@ -1142,7 +1142,11 @@
   `add_shader`, `add_uniform` and `add_property` work too. The result is cut
   to the picture's own box. Of the `gl_` properties only
   `gl_texture_wrap`, `gl_texture_scaling` and `gl_color_mask` are applied;
-  3D meshes and `perspective` are not.
+  3D meshes are not. The 3D stage works in ATL: `perspective` on a `camera`,
+  `zpos`, `zzoom`, `xrotate`/`yrotate`/`zrotate`, `orientation`, `point_to`,
+  `matrixanchor` and `matrixtransform` (`OffsetMatrix`, `RotateMatrix`,
+  `ScaleMatrix`). Images keep their show order (no `gl_depth`), and these
+  properties do nothing on a `Transform(...)` object or inside a screen.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.

@@ -2890,6 +2890,164 @@ std::vector<uint8_t> premultiplied(Bitmap& b) {
   return out;
 }
 
+// Two 32-bit pixels mixed, w out of 256 of the second.
+inline uint32_t mix_px(uint32_t a, uint32_t b, uint32_t w) {
+  constexpr uint64_t kEven = 0x00ff00ff00ff00ffULL;
+  const uint64_t wa = (a | static_cast<uint64_t>(a) << 24) & kEven;
+  const uint64_t wb = (b | static_cast<uint64_t>(b) << 24) & kEven;
+  const uint64_t r = ((wa * (256 - w) + wb * w) >> 8) & kEven;
+  return static_cast<uint32_t>(r | r >> 24);
+}
+
+// Bitmap#_warp_blt(src, x, y, w, h, m0..m8, near, far): this bitmap redrawn as
+// the w x h part of `src` at (x, y) seen in perspective. m is the 3x3 map, row
+// by row, from a pixel here to one of the part, whose third row gives one over
+// the distance; what is not between near and far is left out. A part drawn
+// smaller is averaged over up to 4x4 samples a pixel.
+mrb_value bmp_warp_blt(mrb_state* M, V self) {
+  Bitmap& dst = bmp_raw(M, self);
+  V src_v;
+  mrb_int sx, sy, sw, sh;
+  mrb_float m[9], nearest, farthest;
+  mrb_get_args(M, "oiiiifffffffffff", &src_v, &sx, &sy, &sw, &sh, &m[0], &m[1],
+               &m[2], &m[3], &m[4], &m[5], &m[6], &m[7], &m[8], &nearest,
+               &farthest);
+  Bitmap& src = DataType<Bitmap>::get(M, src_v);
+  ensure_pixels(src);
+  const int x0 = std::max<int>(sx, 0), y0 = std::max<int>(sy, 0);
+  const int x1 = static_cast<int>(std::min<mrb_int>(sx + sw, src.width));
+  const int y1 = static_cast<int>(std::min<mrb_int>(sy + sh, src.height));
+  // Premultiplied pixels as words, in a 32-bit buffer's own order: blue low.
+  std::vector<uint32_t> px(static_cast<size_t>(src.width) * src.height);
+  const bool words = !src.indexed() && pixel_size(src.format) == 4;
+  for (int y = y0; y < y1; ++y) {
+    const size_t row = static_cast<size_t>(y) * src.width;
+    for (int x = x0; x < x1; ++x) {
+      uint32_t p;
+      if (words) {
+        std::memcpy(&p, src.buffer.data() + (row + x) * 4, 4);
+      } else {
+        int r, g, b, al;
+        bmp_read(src, x, y, r, g, b, al);
+        p = static_cast<uint32_t>(b) | static_cast<uint32_t>(g) << 8 |
+            static_cast<uint32_t>(r) << 16 | static_cast<uint32_t>(al) << 24;
+      }
+      const uint32_t al = p >> 24;
+      if (al != 255) {
+        p = ((p & 255) * al + 127) / 255 |
+            ((p >> 8 & 255) * al + 127) / 255 << 8 |
+            ((p >> 16 & 255) * al + 127) / 255 << 16 | al << 24;
+      }
+      px[row + x] = p;
+    }
+  }
+  settle_for_access(dst);
+  promote_to_direct(dst, /* keep = */ false);
+  ensure_pixels(dst);
+  std::fill(dst.buffer.begin(), dst.buffer.end(), 0);
+  dst.dirty = true;
+
+  float a[9];
+  std::copy(m, m + 9, a);
+  const float ox = static_cast<float>(sx), oy = static_cast<float>(sy);
+  const float lo = static_cast<float>(1 / farthest);
+  const float hi = static_cast<float>(1 / nearest);
+  const auto tap = [&](int x, int y) -> uint32_t {
+    return x < x0 || y < y0 || x >= x1 || y >= y1
+               ? 0
+               : px[static_cast<size_t>(y) * src.width + x];
+  };
+  // The bilinear sample at (u, v) in src's pixels, clear past the edge.
+  const auto sample = [&](float u, float v) -> uint32_t {
+    u += 0.5f;
+    v += 0.5f;
+    if (!(u > x0 && v > y0 && u < x1 + 1 && v < y1 + 1))
+      return 0;
+    const int fx = static_cast<int>(u * 256), iu = (fx >> 8) - 1;
+    const int fy = static_cast<int>(v * 256), iv = (fy >> 8) - 1;
+    const uint32_t wx = fx & 255, wy = fy & 255;
+    if (iu >= x0 && iv >= y0 && iu + 1 < x1 && iv + 1 < y1) {
+      const uint32_t* p = &px[static_cast<size_t>(iv) * src.width + iu];
+      const uint32_t* q = p + src.width;
+      return mix_px(mix_px(p[0], p[1], wx), mix_px(q[0], q[1], wx), wy);
+    }
+    return mix_px(mix_px(tap(iu, iv), tap(iu + 1, iv), wx),
+                  mix_px(tap(iu, iv + 1), tap(iu + 1, iv + 1), wx), wy);
+  };
+  const auto many = [&](int x, int y, int n) -> uint32_t {
+    uint32_t sum[4] = {};
+    for (int j = 0; j < n * n; ++j) {
+      const float qx = x + (j % n + 0.5f) / n, qy = y + (j / n + 0.5f) / n;
+      const float d = a[6] * qx + a[7] * qy + a[8];
+      if (!(d >= lo && d <= hi))
+        continue;
+      const uint32_t p = sample(ox + (a[0] * qx + a[1] * qy + a[2]) / d,
+                                oy + (a[3] * qx + a[4] * qy + a[5]) / d);
+      for (int i = 0; i < 4; ++i)
+        sum[i] += p >> (i * 8) & 255;
+    }
+    uint32_t out = 0;
+    for (int i = 0; i < 4; ++i)
+      out |= (sum[i] + n * n / 2) / (n * n) << (i * 8);
+    return out;
+  };
+  const bool direct = pixel_size(dst.format) == 4;
+  for (int32_t y = 0; y < dst.height; ++y) {
+    const float dy = y + 0.5f;
+    const float ru = a[1] * dy + a[2], rv = a[4] * dy + a[5];
+    const float rc = a[7] * dy + a[8];
+    // In runs, so that the compiler does the divisions several at a time.
+    constexpr int kRun = 16;
+    for (int32_t x = 0; x < dst.width; x += kRun) {
+      float us[kRun], vs[kRun], cs[kRun], steps[kRun];
+      for (int i = 0; i < kRun; ++i) {
+        const float dx = x + i + 0.5f;
+        const float c = a[6] * dx + rc, k = 1 / c;
+        const float u = (a[0] * dx + ru) * k, v = (a[3] * dx + rv) * k;
+        us[i] = u;
+        vs[i] = v;
+        cs[i] = c;
+        // How far apart in src the neighbouring pixels are.
+        const float e0 = std::fabs(a[0] - u * a[6]);
+        const float e1 = std::fabs(a[1] - u * a[7]);
+        const float e2 = std::fabs(a[3] - v * a[6]);
+        const float e3 = std::fabs(a[4] - v * a[7]);
+        const float f0 = e0 > e1 ? e0 : e1, f1 = e2 > e3 ? e2 : e3;
+        steps[i] = (f0 > f1 ? f0 : f1) * k;
+      }
+      const int run = std::min<int>(kRun, dst.width - x);
+      for (int i = 0; i < run; ++i) {
+        uint32_t p = 0;
+        if (cs[i] > 0 && steps[i] >= 1.5f)
+          p = many(x + i, y,
+                   steps[i] < 4 ? static_cast<int>(steps[i] + 0.5f) : 4);
+        else if (cs[i] >= lo && cs[i] <= hi)
+          p = sample(ox + us[i], oy + vs[i]);
+        const int al = p >> 24;
+        if (al == 0)
+          continue;
+        int b = p & 255, g = p >> 8 & 255, r = p >> 16 & 255;
+        if (al != 255) {
+          r = std::min(255, (r * 255 + al / 2) / al);
+          g = std::min(255, (g * 255 + al / 2) / al);
+          b = std::min(255, (b * 255 + al / 2) / al);
+        }
+        if (direct) {
+          uint8_t* q =
+              &dst.buffer[(static_cast<size_t>(y) * dst.width + x + i) * 4];
+          q[0] = static_cast<uint8_t>(b);
+          q[1] = static_cast<uint8_t>(g);
+          q[2] = static_cast<uint8_t>(r);
+          q[3] = static_cast<uint8_t>(al);
+        } else {
+          bmp_put(dst, x + i, y, r, g, b, al);
+        }
+      }
+    }
+  }
+  return self;
+}
+
 // Bitmap#_shader_blt(src, vertex, fragment, uniforms, textures): draw `src`
 // into this bitmap, same size, through a GLSL program (include/
 // rgss_shader.hxx). `uniforms` is text, one "name v v ..." line each, with
@@ -14268,6 +14426,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(bmp_matrix_blt, MRB_SYM(_matrix_blt), MRB_ARGS_REQ(17))  //
       MRB_MT_ENTRY(bmp_blur_blt, MRB_SYM(_blur_blt), MRB_ARGS_REQ(2))       //
       MRB_MT_ENTRY(bmp_shader_blt, MRB_SYM(_shader_blt), MRB_ARGS_REQ(5))   //
+      MRB_MT_ENTRY(bmp_warp_blt, MRB_SYM(_warp_blt), MRB_ARGS_REQ(16))      //
 #endif
       MRB_MT_ENTRY(bmp_stretch_blt, MRB_SYM(stretch_blt),
                    MRB_ARGS_REQ(3) | MRB_ARGS_OPT(1))                     //

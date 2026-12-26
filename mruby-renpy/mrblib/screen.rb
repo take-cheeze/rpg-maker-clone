@@ -1247,8 +1247,8 @@ module Renpy
           moves = true if ins[0] == :interp || ins[0] == :repeat
           pairs = ins[0] == :set ? ins[1] : (ins[0] == :interp ? ins[3] : [])
           pairs.each do |p, v|
-            if p == "zoom"
-              screen_note(ctx, "at #{name}: zoom not drawn")
+            if p == "zoom" || p == "zzoom" || Stage::NUMBERS.include?(p) || Stage::VALUES.include?(p)
+              screen_note(ctx, "at #{name}: #{p} not drawn")
             else
               props[p] = v.to_s
             end
