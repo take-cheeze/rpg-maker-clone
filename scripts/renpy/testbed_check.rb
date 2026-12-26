@@ -4132,6 +4132,79 @@ else
   exit 1
 end
 
+# 3D transforms, blends inside a frame and the pointer of a displayable under
+# a transform.
+SCREEN_3D_SRC = <<~RPY
+  init python:
+      spots = []
+      class Pad(renpy.Displayable):
+          def render(self, width, height, st, at):
+              return renpy.Render(50, 50)
+          def event(self, ev, x, y, st):
+              if ev.type == pygame.MOUSEMOTION:
+                  spots.append((round(x), round(y)))
+  transform turn:
+      yrotate 60
+      linear 1.0 yrotate 60 alpha 0.5
+  screen deep():
+      textbutton "0123456789" at turn, Transform(perspective=(100, 600, 3000)), Transform(xzoom=10.0, yzoom=10.0, xpos=100, ypos=100) action Return("tilted")
+      add Pad() at Transform(zoom=2.0, rotate=90, rotate_pad=False, xpos=300, ypos=300)
+      frame:
+          at Transform(xpos=600, zoom=1.5)
+          text "under"
+          text "glow" at Transform(additive=1.0)
+          text "over"
+  label start:
+      call screen deep
+      "got [_return]"
+RPY
+deep_errors = []
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", SCREEN_3D_SRC)
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  frame = lambda do |x, y, down = false|
+    RGSS::Input.mouse_x = x
+    RGSS::Input.mouse_y = y
+    RGSS::Input.mouse_down = down
+    RenpyVN::Pointer.poll
+    scene.update
+  end
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    view = scene.instance_variable_get(:@screen_call)
+    shown = view.instance_variable_get(:@group_sprites).map { |sprs, _, _| sprs.size }
+    deep_errors.push "sprites #{shown.inspect}" unless shown == [1, 1, 3]
+    button = view.items.find { |it| it.text == "0123456789" }
+    # Half as wide as the 180 x 280 it has upright, its near end higher.
+    x, y, w, h = view.shown_rect(button)
+    deep_errors.push "tilted at #{[x, y, w, h]}" unless x > 140 && (88..92).cover?(w) && y < 100 && h > 280
+    frame.call(130, 240)
+    deep_errors.push "hit beside a tilted button" unless view.stop_at_pointer.nil?
+    # 20 px left of the top right corner, 10 px down: a quarter turn and twice the size.
+    frame.call(380, 310)
+    spots = scene.instance_variable_get(:@store)["spots"]
+    deep_errors.push "pointer #{spots.inspect}" unless spots.last == [5, 10]
+    frame.call(200, 240)
+    deep_errors.push "no hit on a tilted button" if view.stop_at_pointer.nil?
+    frame.call(200, 240, true)
+    3.times { frame.call(200, 240) }
+  end
+  RGSS::Input.mouse_x = 0
+  RGSS::Input.mouse_y = 0
+  RGSS::Input.mouse_down = false
+  2.times { RenpyVN::Pointer.poll }
+  deep_errors.push "dialogue: #{log}" unless log.include?("[RENPY-DIALOGUE] got tilted")
+end
+if deep_errors.empty?
+  puts "== 3D screens"
+  puts "  ok: a tilted button is hit where it is drawn, a blend in a frame, a displayable's own pointer"
+else
+  deep_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
 # Typed text and the wheel (RGSS::Input.text / scroll_y): the wheel advances,
 # rolls back and scrolls a mousewheel viewport under the pointer; typing
 # edits a shown screen's input, a called screen's input returns on Enter,

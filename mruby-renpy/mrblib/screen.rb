@@ -2875,7 +2875,7 @@ module Renpy
   # { player:, instrs:, state: the button state it was last told }. clip and
   # vp are as a ScreenItem's; units are the items and groups right inside.
   class ScreenGroup
-    attr_accessor :x, :y, :clip, :vp, :parent, :slot, :units, :stale, :base, :pic, :pic_key, :origin, :seen
+    attr_accessor :x, :y, :clip, :vp, :parent, :slot, :units, :stale, :base, :pic, :pic_key, :origin, :seen, :parts
     attr_reader :rec, :cw, :ch, :w, :h
 
     def initialize(rec, cw, ch)
@@ -2895,7 +2895,125 @@ module Renpy
     end
 
     def measure
-      @w, @h = player.extent(*player.child_size).map { |v| v.round }
+      @w, @h = extent.map { |v| v.round }
+    end
+
+    # The box the child takes. A camera's `rotate` turns its view instead.
+    def extent
+      pl = player
+      return pl.extent(*pl.child_size) unless camera?
+      w, h = pl.child_size
+      [w * pl.zoom_x, h * pl.zoom_y]
+    end
+
+    # Whether its transform has `perspective`, and so is a camera in front of
+    # the child.
+    def camera?
+      !player.space("perspective").nil?
+    end
+
+    def staged?
+      player.staged?
+    end
+
+    # Whether an effect needs the child as one picture first; what is 3D in
+    # there is flat from here on.
+    def flat?
+      player.blur > 0 || !player.layout.nil? || !player.shader.nil?
+    end
+
+    # A GLTFModel right inside it.
+    def models
+      @units.select { |u, i| !i.nil? && !Renpy.screen_model(u).nil? }
+    end
+
+    # Whether one flat picture cannot show it: it leaves the plane, or
+    # something in it does, is a model or blends with what is on the screen.
+    def deep?
+      return true if staged?
+      return false if flat?
+      @units.any? { |u, i| i.nil? ? u.apart? : !Renpy.screen_model(u).nil? }
+    end
+
+    # Whether what it lies in cannot have it drawn into its own picture.
+    def apart?
+      player.blend_type != 0 || deep?
+    end
+
+    # [4x4 matrix, 4x4 matrix but for the projection]: from the child's
+    # coordinates to [x * w, y * w, z, w] of the parent's, in the order of
+    # Ren'Py's RenderTransform. outer: the lens around it, nil for none;
+    # near things have the smaller z / w, and only -1 to 1 is seen.
+    def stand(outer, store)
+      st = Renpy::Stage
+      pl = player
+      pw, ph = pl.picture
+      cx, cy = child_crop
+      down = pl.mirror_y
+      sx = pl.mirror? == down ? pl.zoom_x : -pl.zoom_x
+      sy = down ? -pl.zoom_y : pl.zoom_y
+      z = pl.zoom
+      if camera?
+        lens = lens(store)
+        see = st.mul(pl.view(@w, @h, lens), st.mul(st.scale(sx, sy, z), st.offset(-cx, -cy, 0)))
+        # A crop or a flip moves the picture the camera took.
+        to = st.offset(@x + (sx < 0 ? @w : 0) - out_crop(0) * sx, @y + (sy < 0 ? @h : 0) - out_crop(1) * sy, 0)
+        return [st.mul(to, st.mul(ScreenGroup.projection(@w, @h, lens), see)), st.mul(to, see)]
+      end
+      r = pl.placement[3] * Math::PI / 180.0
+      c = Math.cos(r)
+      s = Math.sin(r)
+      a = c * sx
+      b = -s * sy
+      d = s * sx
+      e = c * sy
+      px = pw / 2.0 + cx + out_crop(0)
+      py = ph / 2.0 + cy + out_crop(1)
+      m = [a, b, 0.0, @x + @w / 2.0 - a * px - b * py, d, e, 0.0, @y + @h / 2.0 - d * px - e * py,
+           0.0, 0.0, z.to_f, 0.0, 0.0, 0.0, 0.0, 1.0]
+      if pl.staged?
+        w = RGSS::Graphics.width.to_f
+        h = RGSS::Graphics.height.to_f
+        eye = [w / 2.0, h / 2.0, (outer || st.lens(true, w, store))[1]]
+        m = st.mul(pl.stand(@x, @y, @w, @h, outer, eye), m)
+      end
+      [m, m]
+    end
+
+    def lens(store)
+      Renpy::Stage.lens(player.space("perspective"), RGSS::Graphics.width.to_f, store)
+    end
+
+    # Matrix.perspective of Ren'Py over its middle number.
+    def self.projection(w, h, lens)
+      m = Renpy::Stage.projection(w, h, lens)
+      n, p, f = lens
+      m[10] = -(f + n) / (f - n).to_f / p
+      m[11] = (f + n - 2.0 * f * n / p) / (f - n)
+      m
+    end
+
+    # The crop's corner where it cuts the child (as rotate has it), and where
+    # it cuts the transformed picture to the box instead.
+    def child_crop
+      c = player.crop_box
+      c.nil? || !turned? ? [0, 0] : [c[0], c[1]]
+    end
+
+    def out_crop(i)
+      c = player.crop_box
+      c.nil? || turned? ? 0 : c[i]
+    end
+
+    def turned?
+      !player.sprite[4].nil?
+    end
+
+    # What cuts its child: [whether in the child's coordinates, rect].
+    def cut
+      c = player.crop_box
+      return nil if c.nil?
+      turned? ? [true, c] : [false, [@x, @y, @w, @h]]
     end
 
     def top
@@ -2906,8 +3024,9 @@ module Renpy
 
     # What moves the box, and so may move its neighbours.
     def spot
-      e = player.extent(*player.child_size)
-      pl = player.placed(@cw, @ch)
+      e = extent
+      # A camera stays where it is and looks elsewhere.
+      pl = camera? ? {} : player.placed(@cw, @ch)
       [e[0].round, e[1].round, pl.map { |k, v| v.is_a?(Array) ? [k, v] : [k, v.nil? ? nil : v.round] }]
     end
 
@@ -2916,7 +3035,13 @@ module Renpy
       pl = player
       _, _, opacity, _, turned, crop = pl.sprite
       [opacity, pl.zoom_x, pl.zoom_y, pl.mirror?, turned, crop, pl.layout, pl.matrix, pl.blur, pl.shader,
-       pl.uniforms.dup, pl.blend_type, pl.nearest]
+       pl.uniforms.dup, pl.blend_type, pl.nearest] + (pl.staged? ? [placed_in_space(pl)] : [])
+    end
+
+    # The 3D state of a player: where it stands does not count.
+    def placed_in_space(pl)
+      Renpy::Stage::NUMBERS.map { |p| pl.number(p) } + Renpy::Stage::VALUES.map { |p| pl.space(p) } +
+        (camera? ? pl.camera_at(@w, @h) : [])
     end
 
     # Whether the child's own box is all the picture has: a crop, tiles and a
@@ -3017,6 +3142,11 @@ module Renpy
 
     def img_size
       @img
+    end
+
+    # The value of one of Stage::NUMBERS.
+    def number(name)
+      @state[name]
     end
 
     # The child is now w x h: a fraction it is anchored by stays the same.
@@ -3121,7 +3251,7 @@ module Renpy
     used = {}
     screen_count_props(instrs, used)
     # These read or work out the position themselves.
-    unless used[:function] || (ATL::POLAR + %w[transform_anchor]).any? { |p| used.key?(p) }
+    unless used[:function] || (ATL::POLAR + %w[transform_anchor perspective point_to]).any? { |p| used.key?(p) }
       first = {}
       screen_count_props(lead, first)
       take = SCREEN_PLACES.select { |p| used[p] == first[p] && used.key?(p) }
@@ -3155,7 +3285,14 @@ module Renpy
     first = place
     g = nil
     tfs.each do |key, label, instrs|
-      g = ScreenGroup.new(screen_player(ctx, key, label, instrs, aw, ah, box.w, box.h), box.w, box.h)
+      rec = screen_player(ctx, key, label, instrs, aw, ah, box.w, box.h)
+      inner = screen_shown_child(rec, key, label, scope, ctx, aw, ah)
+      unless inner.nil?
+        box = inner
+        rec[:player].resize(box.w, box.h) if rec[:player].img_size != [box.w, box.h]
+        place = box.place || {}
+      end
+      g = ScreenGroup.new(rec, box.w, box.h)
       box.items.each do |it|
         t = it.tf.nil? ? nil : it.tf.top
         if t.nil?
@@ -3173,6 +3310,46 @@ module Renpy
     box
   end
 
+  # The box of the displayable or the `contains` blocks a step of rec's
+  # player put in its child's place; nil while the child is its own.
+  def self.screen_shown_child(rec, key, label, scope, ctx, aw, ah)
+    pl = rec[:player]
+    return nil if pl.children.zero?
+    if rec[:shown] != pl.children
+      rec[:shown] = pl.children
+      rec[:bodies] = pl.take_contains
+    end
+    return screen_child_box(pl.child, scope, ctx, aw, ah) if rec[:bodies].nil?
+    # Each is a transform of its own in a box as big as the room there is.
+    items = []
+    rec[:bodies].each_with_index do |body, i|
+      own = "#{key}:#{pl.children}:#{i}"
+      box = screen_group_box(ScreenBox.new(0, 0, []), {}, [[own, "#{label} contains #{i + 1}", body]], scope, ctx, aw, ah)
+      screen_note(ctx, "at #{label}: contains block #{i + 1}: no displayable to draw") if box.items.empty?
+      x = screen_place(box.place, scope, "x", box.w, aw)
+      y = screen_place(box.place, scope, "y", box.h, ah)
+      screen_slot(box, aw, ah, x, y)
+      screen_shift(box, x, y, items)
+    end
+    ScreenBox.new(aw, ah, items)
+  end
+
+  # What a step's displayable is as a screen's child: a call, a colour or an
+  # image's name.
+  def self.screen_child_box(src, scope, ctx, aw, ah)
+    return ScreenBox.new(0, 0, []) unless src.is_a?(String)
+    d = PyLib.displayable_of(src.match?(/\A[A-Za-z_][\w.]*\(/) ? src : Expr.repr(src), scope)
+    return PyLib.displayable_box(d, scope, {}, aw, ah) unless d.nil?
+    w, h = ctx[:image].call(src) || [0, 0]
+    ScreenBox.new(w, h, [ScreenItem.new(:image, 0, 0, w, h, src, nil, scope, {}, nil)])
+  end
+
+  # The GLTFModel an item shows, as its data; nil for any other item.
+  def self.screen_model(it)
+    d = it.kind == :cdd ? it.extra[:cdd] : nil
+    d.is_a?(PyNative) && d.kind == :disp && d.data[:type] == "GLTFModel" ? d.data : nil
+  end
+
   # The record of the transform key stands for, made or brought up to date.
   # What a transform is told with changed arguments starts it over.
   def self.screen_player(ctx, key, label, instrs, aw, ah, w, h)
@@ -3182,9 +3359,7 @@ module Renpy
     if rec.nil? || rec[:instrs] != instrs
       pl = ATL.new(instrs, "screen #{label}", aw, ah, w, h, "topleft").advance(0.0)
       rec = recs[key] = { player: pl, instrs: instrs, state: nil }
-      screen_note(ctx, "at #{label}: 3D properties not drawn in a screen") if pl.staged?
-      screen_note(ctx, "at #{label}: a displayable step is not drawn in a screen") if pl.children > 0
-    elsif rec[:player].img_size != [w, h]
+    elsif rec[:player].children.zero? && rec[:player].img_size != [w, h]
       rec[:player].resize(w, h)
     end
     rec
@@ -3193,6 +3368,12 @@ module Renpy
   # place with what g's transform sets over it; offsets add up.
   def self.screen_group_place(place, g, scope)
     out = place.dup
+    # As in Ren'Py, a camera's position is its own, not the picture's.
+    if g.camera?
+      %w[align xalign yalign xcenter ycenter pos anchor area].each { |k| out.delete(k) }
+      SCREEN_PLACES.each { |k| out[k] = "0" }
+      return out
+    end
     pl = g.player.placed(g.cw, g.ch)
     { "x" => g.w, "y" => g.h }.each do |ax, size|
       out["#{ax}pos"] = pl["#{ax}pos"].round.to_s unless pl["#{ax}pos"].nil?
@@ -3245,6 +3426,7 @@ class RenpyVN
     # The box item it is seen in on screen, [x, y, w, h].
     def shown_rect(it)
       r = local_rect(it)
+      return deep_rect(it, r) if in_depth?(it.tf)
       g = it.tf
       until g.nil?
         r = seen_rect(g, r)
@@ -3263,6 +3445,8 @@ class RenpyVN
         clock = Renpy::Shader.clocked?(pl.shader)
         pl.advance(Renpy::ATL::FRAME) unless pl.done?
         next if pl.done? && !clock && g.seen == true
+        # Another child has another size.
+        again = true if !pl.children.zero? && pl.children != g.rec[:shown]
         spot = g.spot
         if spot != g.rec[:spot]
           g.rec[:spot] = spot
@@ -3270,7 +3454,7 @@ class RenpyVN
             again = true
           else
             g.settle
-            g.parent.stale = true unless g.parent.nil?
+            redo_parent(g)
             moved = true
           end
         end
@@ -3278,15 +3462,18 @@ class RenpyVN
         if clock || look != g.rec[:look]
           g.rec[:look] = look
           g.pic_key = nil if clock
-          g.parent.stale = true unless g.parent.nil?
+          redo_parent(g)
           moved = true
         end
         g.seen = pl.done?
       end
       return refresh(@store) if again
       return unless moved
+      # Sprites are drawn in the order they were made: one more or less
+      # needs them all again.
       mark_outer
-      @group_sprites.each { |spr, g| place_group(spr, g) }
+      return draw if @group_sprites.any? { |_, g, plan| sprite_plan(g) != plan }
+      @group_sprites.each { |sprs, g, _| place_group(sprs, g) }
     end
 
     # Tells the transforms the screen goes away; true when one has something
@@ -3335,6 +3522,7 @@ class RenpyVN
     def pointer_at(it, strict = false)
       p = [Pointer.x, Pointer.y]
       return p if it.tf.nil?
+      return deep_pointer(it.tf, p, strict) if in_depth?(it.tf)
       chain = []
       g = it.tf
       until g.nil?
@@ -3391,7 +3579,12 @@ class RenpyVN
 
     # A changed picture is drawn into every one around it.
     def mark_outer
-      @groups.each { |g| g.parent.stale = true if g.stale && !g.parent.nil? }
+      @groups.each { |g| redo_parent(g) if g.stale }
+    end
+
+    # g looks different, and so does the picture it is drawn into.
+    def redo_parent(g)
+      g.parent.stale = true unless g.parent.nil? || (g.apart? && !g.parent.flat?)
     end
 
     # `hover`, `idle`, `insensitive` and their selected_ kinds, to the
@@ -3434,6 +3627,7 @@ class RenpyVN
       end
       @sprites = []
       @group_sprites = []
+      @deep_shown = {}
       @sprite = nil
     end
 
@@ -3443,6 +3637,7 @@ class RenpyVN
         g.base.dispose unless g.base.nil?
         g.pic = nil
         g.base = nil
+        drop_parts(g)
         g.stale = true
       end
       @drawn_groups = []
@@ -3462,11 +3657,15 @@ class RenpyVN
         draw_run(run) unless run.empty?
         run = []
         next if u.nil?
-        spr = RGSS::Sprite.new
-        spr.z = @z
-        @sprites.push(spr)
-        @group_sprites.push([spr, u[0]])
-        place_group(spr, u[0])
+        plan = sprite_plan(u[0])
+        sprs = plan.map do
+          spr = RGSS::Sprite.new
+          spr.z = @z
+          @sprites.push(spr)
+          spr
+        end
+        @group_sprites.push([sprs, u[0], plan])
+        place_group(sprs, u[0])
       end
       @groups.each { |g| g.rec[:look] = g.look }
       @sprite = @sprites[0]
@@ -3507,7 +3706,9 @@ class RenpyVN
 
     # A group's picture on its sprite, which does the scaling and turning; a
     # clipped one is drawn cut to its viewport instead.
-    def place_group(spr, g)
+    def place_group(sprs, g)
+      return place_deep(sprs, g) if g.deep?
+      spr = sprs[0]
       pic = group_picture(g)
       own = spr.bitmap
       own = nil if own.equal?(g.pic) || own.equal?(g.base) || (!own.nil? && own.disposed?)
@@ -3561,10 +3762,12 @@ class RenpyVN
       end
       return nil if g.base.nil?
       pl = g.player
-      crop = pl.crop_box
+      # Out of the plane the crop is not the picture's (ScreenGroup#cut), and
+      # what the colours change is drawn with them (draw_batch).
+      crop = g.staged? ? nil : pl.crop_box
       return nil if !crop.nil? && (crop[2] < 1 || crop[3] < 1)
       shader = Renpy::Shader.effect(pl.shader, pl.uniforms)
-      key = [crop, pl.layout, pl.matrix, pl.blur, shader]
+      key = [crop, pl.layout, g.staged? ? nil : pl.matrix, pl.blur, shader]
       return g.pic if !g.pic.nil? && key == g.pic_key
       g.pic.dispose unless g.pic.nil? || g.pic.equal?(g.base)
       g.pic_key = key
@@ -3597,7 +3800,7 @@ class RenpyVN
           to.blt(0, 0, from, RGSS::Rect.new(0, 0, from.width, from.height)) unless painter.shade(to, from, shader)
         end
       end
-      m = pl.matrix
+      m = g.staged? ? nil : pl.matrix
       return pic if m.nil?
       through(g, pic, pic.width, pic.height) { |to, from| to._matrix_blt(from, *m) }
     end
@@ -3618,9 +3821,13 @@ class RenpyVN
             else around([whole] + g.units.map { |u, _| u.is_a?(Renpy::ScreenGroup) ? group_rect(u) : local_rect(u) })
             end
       g.origin = [box[0], box[1]]
+      units_picture(g.units, box)
+    end
+
+    def units_picture(units, box)
       return nil if box[2] < 1 || box[3] < 1
       b = RGSS::Bitmap.new(box[2], box[3])
-      g.units.each do |u, i|
+      units.each do |u, i|
         if i.nil?
           put_group(b, u, box[0], box[1])
         else
@@ -3631,6 +3838,7 @@ class RenpyVN
     end
 
     def group_rect(g)
+      return deep_box(plates_of(g), RGSS::Graphics.width, RGSS::Graphics.height) if g.deep?
       pic = group_picture(g)
       return [0, 0, 0, 0] if pic.nil?
       r = g.cover(pic.width, pic.height)
@@ -3639,6 +3847,8 @@ class RenpyVN
 
     # g on dst, whose corner is at (ox, oy) of what g lies in.
     def put_group(dst, g, ox, oy)
+      note("additive or blend under a blur, tile or shader: covers instead") if g.player.blend_type != 0
+      return draw_plates(dst, plates_of(g), ox, oy) if g.deep?
       pic = group_picture(g)
       return if pic.nil?
       alpha = g.player.sprite[2]
@@ -3661,6 +3871,380 @@ class RenpyVN
                     0.0, 0.0, 1.0, 0.5, 2.0)
       dst.blt(x - ox, y - oy, tmp, RGSS::Rect.new(0, 0, w, h), alpha)
       tmp.dispose
+    end
+  end
+
+  # Groups one flat picture cannot show (ScreenGroup#deep?), drawn as plates:
+  # flat pictures and models, each with its own way onto the screen. A plate
+  # is { pic:, at: [x, y] in the coordinates m takes, m:, see: (ScreenGroup's
+  # stand, up to where it is drawn), cuts: [[matrix, rect], ...], colors:,
+  # alpha:, blend:, near:, cull:, depth: the group whose gl_depth it is in,
+  # model:, lens: }.
+  class ScreenView
+    private
+
+    # What all of a group's plates inherit from around it.
+    PLATE = { m: Renpy::Stage::IDENTITY, see: Renpy::Stage::IDENTITY, cuts: [], colors: [], alpha: 1.0, mode: nil,
+              over: 1.0, near: nil, cull: nil, depth: nil, lens: nil }.freeze
+
+    # The plates of g in the coordinates of what g lies in, in the order
+    # they are drawn.
+    def plates_of(g, up = PLATE)
+      pl = g.player
+      alpha = up[:alpha] * pl.sprite[2] / 255.0
+      return [] if alpha <= 0
+      st = Renpy::Stage
+      at = up.dup
+      at[:alpha] = alpha
+      at[:mode] = pl.blend_mode || up[:mode]
+      at[:over] = up[:over] * (1.0 - pl.additive)
+      at[:near] = pl.nearest unless pl.nearest.nil?
+      at[:cull] = pl.space("gl_cull_face") || up[:cull]
+      at[:depth] = up[:depth] || (pl.space("gl_depth") ? g : nil)
+      at[:lens] = g.lens(@store) if g.camera?
+      deep = g.deep?
+      cut = deep ? g.cut : nil
+      own = [[st::IDENTITY, g.clip], [st::IDENTITY, cut.nil? || cut[0] ? nil : cut[1]]].reject { |c| c[1].nil? }
+      m, see = g.stand(up[:lens], @store)
+      at[:cuts] = (up[:cuts] + own).map { |c, r| [st.mul(c, m), r] }
+      at[:cuts].push([st::IDENTITY, cut[1]]) if !cut.nil? && cut[0]
+      at[:m] = st.mul(up[:m], m)
+      at[:see] = st.mul(up[:see], see)
+      at[:colors] = up[:colors] + [pl.matrix] if deep && !pl.matrix.nil?
+      return whole_plate(g, at, deep) if !deep || g.flat?
+      parts_of(g).flat_map do |u, pic, corner|
+        next plate(at, pic, corner) unless pic.nil?
+        next plates_of(u, at) if u.is_a?(Renpy::ScreenGroup)
+        model_plate(at, u)
+      end
+    end
+
+    def plate(at, pic, corner, more = {})
+      blend = Renpy::ATL.blend_type(at[:mode], 1.0 - at[:over])
+      [at.merge({ pic: pic, at: corner, blend: blend }).merge(more)]
+    end
+
+    # g's picture with its effects, a crop and colours in it unless deep.
+    def whole_plate(g, at, deep)
+      pic = group_picture(g)
+      return [] if pic.nil?
+      crop = deep ? nil : g.player.crop_box
+      x, y = g.picture_at
+      plate(at, pic, crop.nil? ? [x, y] : [x + crop[0], y + crop[1]])
+    end
+
+    # A model fills the depth it is drawn in, so without a camera Ren'Py
+    # shows but the sliver of it that lies in the plane.
+    def model_plate(at, it)
+      if at[:lens].nil?
+        note("GLTFModel without perspective around it: not drawn")
+        return []
+      end
+      st = Renpy::Stage
+      to = st.offset(it.x, it.y, 0)
+      plate(at, nil, [0, 0], { model: Renpy.screen_model(it), m: st.mul(at[:m], to), see: st.mul(at[:see], to) })
+    end
+
+    # What lies in g as [thing, picture, its corner]: runs of what is flat on
+    # one picture, the rest as it is with no picture.
+    def parts_of(g)
+      return g.parts unless g.stale || g.parts.nil?
+      drop_parts(g)
+      out = []
+      run = []
+      (g.units + [nil]).each do |u|
+        alone = !u.nil? && (u[1].nil? ? u[0].apart? : !Renpy.screen_model(u[0]).nil?)
+        next run.push(u) unless u.nil? || alone
+        unless run.empty?
+          box = around(run.map { |x, _| x.is_a?(Renpy::ScreenGroup) ? group_rect(x) : local_rect(x) })
+          pic = units_picture(run, box)
+          out.push([nil, pic, box[0, 2]]) unless pic.nil?
+          run = []
+        end
+        out.push([u[0], nil, nil]) if alone
+      end
+      g.stale = false
+      g.parts = out
+    end
+
+    def drop_parts(g)
+      (g.parts || []).each { |_, pic, _| pic.dispose unless pic.nil? }
+      g.parts = nil
+    end
+
+    # What each sprite of a group outside any other shows, as [how it blends,
+    # whether by the nearest pixel]: one for the plates that cover, one for
+    # each that does not.
+    def sprite_plan(g)
+      return [nil] unless g.deep?
+      (@deep_runs ||= {})[g.object_id] = runs = []
+      plates_of(g).each do |p|
+        last = runs.last
+        if p[:blend] == 0 && !last.nil? && last[0] == 0
+          last[2].push(p)
+        else
+          runs.push([p[:blend], p[:blend] == 0 ? nil : p[:near], [p]])
+        end
+      end
+      runs.push([0, nil, []]) if runs.empty?
+      runs.map { |r| r[0, 2] }
+    end
+
+    def place_deep(sprs, g)
+      runs = (@deep_runs || {}).delete(g.object_id)
+      if runs.nil?
+        sprite_plan(g)
+        runs = @deep_runs.delete(g.object_id)
+      end
+      @deep_shown ||= {}
+      sprs.each_with_index do |spr, i|
+        _, _, list = runs[i]
+        old = @deep_shown[spr.object_id]
+        # The list holds the pictures, so a new one is never taken for an old.
+        next if !old.nil? && old == list
+        @deep_shown[spr.object_id] = list
+        x, y, w, h = deep_box(list, RGSS::Graphics.width, RGSS::Graphics.height, 0)
+        b = RGSS::Bitmap.new(w < 1 ? 1 : w, h < 1 ? 1 : h)
+        draw_plates(b, list, x, y) if w > 0 && h > 0
+        spr.bitmap.dispose unless spr.bitmap.nil?
+        spr.bitmap = b
+        spr.x = x
+        spr.y = y
+        spr.blend_type = runs[i][0]
+      end
+    end
+
+    # The box plates cover, within a screen and `rim` of them on each side.
+    def deep_box(list, sw, sh, rim = 1)
+      room = [-sw * rim, -sh * rim, sw * (2 * rim + 1), sh * (2 * rim + 1)]
+      around(list.map { |p| Renpy.screen_clip(plate_box(p, room), room) })
+    end
+
+    def plate_box(p, room)
+      pts = if p[:model].nil?
+              plate_outline(p).map { |u, v| seen_point(p[:m], u, v, 0.0) }
+            else
+              box = Renpy::Model.box(p[:model])
+              return [0, 0, 0, 0] if box.nil?
+              Renpy::Model.corners(box).map { |c| seen_point(p[:m], *c) }
+            end
+      return [0, 0, 0, 0] if pts.size < 3
+      return room if pts.any? { |q| q[2] < 1.0e-4 }
+      xs = pts.map { |q| q[0] / q[2] }
+      ys = pts.map { |q| q[1] / q[2] }
+      # Rounding dust must not add a row (ScreenGroup#cover).
+      x0, x1 = xs.minmax
+      y0, y1 = ys.minmax
+      x0 = (x0 + 0.001).floor
+      y0 = (y0 + 0.001).floor
+      box = [x0, y0, (x1 - 0.001).ceil - x0, (y1 - 0.001).ceil - y0]
+      p[:model].nil? ? box : flat_cuts(p, box)
+    end
+
+    def seen_point(m, u, v, z)
+      [0, 4, 12].map { |r| m[r] * u + m[r + 1] * v + m[r + 2] * z + m[r + 3] }
+    end
+
+    # A model is cut to the box of each cut on the screen.
+    def flat_cuts(p, box)
+      p[:cuts].each do |c, r|
+        back = Renpy::Stage.inverse(Renpy::Stage.plane(c, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]))
+        next if back.nil?
+        pts = [[r[0], r[1]], [r[0] + r[2], r[1]], [r[0], r[1] + r[3]], [r[0] + r[2], r[1] + r[3]]].map do |x, y|
+          u, v, k = Renpy::Stage.point(back, x, y)
+          seen_point(p[:m], u / k, v / k, 0.0)
+        end
+        next if pts.any? { |q| q[2] < 1.0e-4 }
+        xs = pts.map { |q| (q[0] / q[2]).round }
+        ys = pts.map { |q| (q[1] / q[2]).round }
+        box = Renpy.screen_clip(box, [xs.min, ys.min, xs.max - xs.min, ys.max - ys.min])
+      end
+      box
+    end
+
+    # What of a flat plate is seen, as an outline in the coordinates m takes:
+    # inside its cuts and from -1 to 1 in depth. Without `perspective` that
+    # leaves but the line where a turned picture crosses the plane.
+    def plate_outline(p)
+      x, y = p[:at]
+      w = p[:pic].width
+      h = p[:pic].height
+      pts = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map { |q| q.map(&:to_f) }
+      p[:cuts].each do |c, r|
+        [[0, 1.0, r[0]], [0, -1.0, r[0] + r[2]], [4, 1.0, r[1]], [4, -1.0, r[1] + r[3]]].each do |row, sign, edge|
+          pts = Renpy::Stage.clip(pts) { |u, v| sign * (row_at(c, row, u, v) - edge * row_at(c, 12, u, v)) }
+        end
+      end
+      m = p[:m]
+      [1.0, -1.0].each { |s| pts = Renpy::Stage.clip(pts) { |u, v| row_at(m, 12, u, v) + s * row_at(m, 8, u, v) } }
+      pts = Renpy::Stage.clip(pts) { |u, v| row_at(m, 12, u, v) - 1.0e-4 }
+      Renpy::Stage.culled?(p[:cull], Renpy::Stage.plane(m, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0])) ? [] : pts
+    end
+
+    def row_at(m, r, u, v)
+      m[r] * u + m[r + 1] * v + m[r + 3]
+    end
+
+    # The plates on dst, whose corner is at (ox, oy): those of one gl_depth
+    # together, any other alone.
+    def draw_plates(dst, list, ox, oy)
+      batch = []
+      (list + [nil]).each do |p|
+        next batch.push(p) if !p.nil? && !batch.empty? && !p[:depth].nil? && p[:depth].equal?(batch[0][:depth])
+        draw_batch(dst, batch, ox, oy) unless batch.empty?
+        batch = [p]
+      end
+    end
+
+    def draw_batch(dst, batch, ox, oy)
+      room = [ox, oy, dst.width, dst.height]
+      x, y, w, h = around(batch.map { |p| Renpy.screen_clip(plate_box(p, room), room) })
+      return if w <= 0 || h <= 0
+      first = batch[0]
+      return blt_plate(dst, first, x, y, w, h, ox, oy) if batch.size == 1 && still?(first)
+      # Colours and opacity go over the result where all share them.
+      same = batch.all? { |p| p[:alpha] == first[:alpha] && p[:colors] == first[:colors] }
+      drop = []
+      list = batch.flat_map do |p|
+        next model_meshes(p, x, y) unless p[:model].nil?
+        pic = same ? p[:pic] : colored(p[:pic], p[:colors])
+        drop.push(pic) unless pic.equal?(p[:pic])
+        [flat_mesh(p, pic, x, y, same ? 1.0 : p[:alpha])]
+      end
+      near, far = first[:lens].nil? ? [1.0e-4, 1.0e6] : Renpy::Stage.range(first[:lens])
+      tmp = RGSS::Bitmap.new(w, h)
+      if batch.size == 1 && !first[:model].nil?
+        Renpy::PyLib.painter.model_onto(tmp, first[:model], facing(first[:m]), first[:see], x, y, near, far)
+      else
+        tmp._mesh_blt(list, near, far)
+      end
+      drop.each(&:dispose)
+      out = same ? colored(tmp, first[:colors]) : tmp
+      dst.blt(x - ox, y - oy, out, RGSS::Rect.new(0, 0, w, h), same ? (first[:alpha] * 255).round : 255)
+      out.dispose unless out.equal?(tmp)
+      tmp.dispose
+    end
+
+    # Bitmap#_mesh_blt takes the greater z for the nearer.
+    def facing(m)
+      Renpy::Stage.mul(Renpy::Stage.scale(1, 1, -1), m)
+    end
+
+    def model_meshes(p, x, y)
+      painter = Renpy::PyLib.painter
+      return [] if painter.nil?
+      m = Renpy::Stage.mul(Renpy::Stage.offset(-x, -y, 0), facing(p[:m]))
+      Renpy::Model.meshes(p[:model], m, p[:see], painter.model_base(p[:model]))
+    end
+
+    def flat_mesh(p, pic, x, y, alpha)
+      pts = plate_outline(p)
+      pts = [[0.0, 0.0]] * 3 if pts.size < 3
+      ax, ay = p[:at]
+      list = lambda { |a, n| [a.pack("e*"), 0, 0, 5126, n, pts.size] }
+      [pic, [1.0, 1.0, 1.0, alpha], nil, false, 0, Renpy::Stage.mul(Renpy::Stage.offset(-x, -y, 0), facing(p[:m])), 2,
+       list.call(pts.flat_map { |u, v| [u, v, 0.0] }, 3),
+       list.call(pts.flat_map { |u, v| [(u - ax) / pic.width.to_f, (v - ay) / pic.height.to_f] }, 2), nil, nil]
+    end
+
+    # Whether a plate is only moved, by whole pixels, and cut to a box.
+    def still?(p)
+      return false unless p[:model].nil?
+      m = p[:m]
+      [m[0] - 1.0, m[1], m[4], m[5] - 1.0, m[12], m[13], m[15] - 1.0].all? { |v| v.abs < 1.0e-6 } &&
+        p[:cuts].all? { |c, _| c[1].abs < 1.0e-6 && c[4].abs < 1.0e-6 && c[12].abs < 1.0e-6 && c[13].abs < 1.0e-6 }
+    end
+
+    def blt_plate(dst, p, x, y, w, h, ox, oy)
+      pic = colored(p[:pic], p[:colors])
+      left = (p[:m][3] + p[:at][0]).round
+      top = (p[:m][7] + p[:at][1]).round
+      dst.blt(x - ox, y - oy, pic, RGSS::Rect.new(x - left, y - top, w, h), (p[:alpha] * 255).round)
+      pic.dispose unless pic.equal?(p[:pic])
+    end
+
+    # A picture through colour matrices, the innermost last; itself for none.
+    def colored(pic, colors)
+      return pic if colors.empty?
+      out = RGSS::Bitmap.new(pic.width, pic.height)
+      out._matrix_blt(pic, *colors.inject { |a, b| Renpy::ColorMatrix.mul(a, b) })
+      out
+    end
+
+    # ---- the pointer there
+
+    def in_depth?(g)
+      until g.nil?
+        return true if g.staged?
+        g = g.parent
+      end
+      false
+    end
+
+    # As pointer_at: the point of g's child seen at p of the screen. Ren'Py
+    # maps the pointer as if every picture stood upright; this takes the
+    # point that is drawn there.
+    def deep_pointer(g, p, strict)
+      st = Renpy::Stage
+      chain = []
+      until g.nil?
+        chain.push(g)
+        g = g.parent
+      end
+      m = st::IDENTITY
+      lens = nil
+      at = p
+      chain.reverse.each do |h|
+        cut = h.cut
+        return nil if strict && !([h.clip] + (cut.nil? || cut[0] ? [] : [cut[1]])).compact.all? { |r| in_rect?(at, r) }
+        m = st.mul(m, h.stand(lens, @store)[0])
+        lens = h.lens(@store) if h.camera?
+        at = seen_at(m, p)
+        return strict ? nil : p if at.nil?
+        return nil if strict && !cut.nil? && cut[0] && !in_rect?(at, cut[1])
+        lay = h.player.layout
+        next if lay.nil?
+        hit = lay[2].find { |x, y| in_rect?(at, [x, y, h.cw, h.ch]) }
+        return strict ? nil : at if hit.nil?
+        m = st.mul(m, st.offset(hit[0], hit[1], 0))
+        at = [at[0] - hit[0], at[1] - hit[1]]
+      end
+      return nil if strict && row_at(m, 8, *at).abs > row_at(m, 12, *at)
+      at
+    end
+
+    def in_rect?(p, r)
+      p[0] >= r[0] && p[1] >= r[1] && p[0] < r[0] + r[2] && p[1] < r[1] + r[3]
+    end
+
+    # The point of the plane m stands somewhere that is seen at p; nil for
+    # one behind the viewer or a plane seen edge on.
+    def seen_at(m, p)
+      back = Renpy::Stage.inverse(Renpy::Stage.plane(m, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]))
+      return nil if back.nil?
+      u, v, k = Renpy::Stage.point(back, p[0], p[1])
+      k <= 0 ? nil : [u / k, v / k]
+    end
+
+    # As shown_rect.
+    def deep_rect(it, r)
+      m = Renpy::Stage::IDENTITY
+      lens = nil
+      chain = []
+      g = it.tf
+      until g.nil?
+        chain.push(g)
+        g = g.parent
+      end
+      chain.reverse.each do |h|
+        m = Renpy::Stage.mul(m, h.stand(lens, @store)[0])
+        lens = h.lens(@store) if h.camera?
+      end
+      pts = [[r[0], r[1]], [r[0] + r[2], r[1]], [r[0], r[1] + r[3]], [r[0] + r[2], r[1] + r[3]]].map { |u, v| seen_point(m, u, v, 0.0) }
+      return [0, 0, 0, 0] if pts.any? { |q| q[2] < 1.0e-4 }
+      xs = pts.map { |q| (q[0] / q[2]).round }
+      ys = pts.map { |q| (q[1] / q[2]).round }
+      [xs.min, ys.min, xs.max - xs.min, ys.max - ys.min]
     end
   end
 

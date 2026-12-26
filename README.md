@@ -1152,8 +1152,7 @@
   stage: node transforms, textures and base colours, drawn in software with a
   depth buffer. `renpy.texture` shows the bare texture; the game's own model
   shaders do not run, and a plain light stands in. Animations, skins, morph targets,
-  sparse accessors and Draco or meshopt compression are not supported, and
-  models do not work inside screens. A
+  sparse accessors and Draco or meshopt compression are not supported. A
   `Transform(...)` object used as an image takes the 3D
   properties too, drawn on its own: it does not see the layer's camera, what
   leaves its box is cut, and `additive` and `blend` count only on the outermost one.
@@ -1164,8 +1163,9 @@
   in one `at` clause wrap each other.
   In a screen, `at` takes any of this on a displayable or the whole screen,
   also as an `at transform:` block, with `on show`/`hide`/`hover`/`idle`; the
-  mouse hits a button where it is drawn. The 3D stage, `contains` and
-  displayable steps are not drawn there.
+  mouse hits a button where it is drawn. A transform with `perspective` is a
+  camera for what is inside it: without one a tilted picture shows only the line
+  where it crosses the screen, as in Ren'Py, and a model nothing.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.
