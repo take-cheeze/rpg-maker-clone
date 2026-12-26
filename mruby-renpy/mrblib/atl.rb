@@ -606,7 +606,14 @@ module Renpy
           bad.push([ln, text])
           next
         end
-        if text.end_with?(":")
+        if text.end_with?(":") && warper?(text)
+          # `linear 1.0:` over lines of properties is one long line.
+          text = text[0...-1].strip
+          while i < to && lines[i][1] > indent
+            text += " #{lines[i][2]}" unless lines[i][2] == "pass"
+            i += 1
+          end
+        elsif text.end_with?(":")
           j = i
           j += 1 while j < to && lines[j][1] > indent
           kind, arg = opener(text[0...-1].strip)
@@ -643,6 +650,11 @@ module Renpy
           out.push(ins)
         end
       end
+    end
+
+    def self.warper?(text)
+      head = text[/\A\w+/]
+      head == "warp" || WARPERS.include?(head)
     end
 
     # [kind, argument] of a block opener: [:block], [:parallel], [:choice,

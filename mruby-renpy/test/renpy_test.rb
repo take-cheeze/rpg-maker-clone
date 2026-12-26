@@ -2810,6 +2810,15 @@ assert "Renpy::ATL#resize tiles the child at its new size" do
   assert_equal [120, 40, [[0, 0], [60, 0]]], pl.layout
 end
 
+assert "Renpy::ATL reads a warper's properties from a block" do
+  lines = [[1, 4, "linear 1.0 zoom 2.0:"], [2, 8, "xpos 100 ypos 50"], [3, 8, "pass"], [4, 8, "alpha 0.5"], [5, 4, "ease 0.5:"], [6, 8, "xpos 0"],
+           [7, 4, "repeat"]]
+  flat = [[1, 4, "linear 1.0 zoom 2.0 xpos 100 ypos 50 alpha 0.5"], [5, 4, "ease 0.5 xpos 0"], [7, 4, "repeat"]]
+  assert_equal Renpy::ATL.parse(flat), Renpy::ATL.parse(lines)
+  assert_equal [], Renpy::ATL.parse(lines)[1]
+  assert_equal [[1, "linear 1.0 bogus 3"]], Renpy::ATL.parse([[1, 4, "linear 1.0:"], [2, 8, "bogus 3"]])[1]
+end
+
 assert "Renpy::Nest gives the stage the inner culling and all of the zoom" do
   nest = Renpy::Nest.new(["zoom 2.0", 'gl_cull_face "cw" zoom 0.5', 'gl_cull_face "ccw"'].map do |t|
     Renpy::ATL.new(Renpy::ATL.parse([[1, 4, t]])[0], "e", 1280, 720, 200, 100)
