@@ -530,13 +530,27 @@ module Renpy
   end
 
   class ATL
-    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate angle radius blur].freeze
+    PROPS = %w[xpos ypos xanchor yanchor xoffset yoffset alpha zoom xzoom yzoom rotate angle radius blur
+               zpos xrotate yrotate zrotate].freeze
     CHILD_CALLS = %w[Solid Image Composite LiveComposite Transform im\.Scale im\.Flip].freeze
     # Polar placement: the position is radius from the around point, angle
     # degrees clockwise from straight up.
     POLAR = %w[angle radius xaround yaround].freeze
     # True/False properties: set by a step, never interpolated.
-    FLAGS = %w[rotate_pad transform_anchor].freeze
+    FLAGS = %w[rotate_pad transform_anchor zzoom crop_relative show_cancels_hide fit nearest blend].freeze
+    # The size, tiling and drawing properties, whose None or absence leaves
+    # the image as it is; maxsize and the corners are kept an axis each.
+    LAYOUT = { "xsize" => nil, "ysize" => nil, "xmaxsize" => nil, "ymaxsize" => nil,
+               "xcorner1" => nil, "ycorner1" => nil, "xcorner2" => nil, "ycorner2" => nil,
+               "xpan" => nil, "ypan" => nil, "xtile" => 1, "ytile" => 1, "additive" => 0.0, "fps" => nil }.freeze
+    SIZES = %w[xsize ysize xmaxsize ymaxsize].freeze
+    # `blend` modes as Sprite#blend_type=; "normal" leaves it to additive.
+    BLENDS = { "normal" => nil, "add" => 511, "multiply" => 8, "min" => 10, "max" => 11 }.freeze
+    # gl_blend_func's colour half for each of them.
+    BLEND_FUNCS = { "GL_FUNC_ADD,GL_ONE,GL_ONE_MINUS_SRC_ALPHA" => "normal", "GL_FUNC_ADD,GL_ONE,GL_ONE" => "add",
+                    "GL_FUNC_ADD,GL_DST_COLOR,GL_ONE_MINUS_SRC_ALPHA" => "multiply",
+                    "GL_MIN,GL_ONE,GL_ONE" => "min", "GL_MAX,GL_ONE,GL_ONE" => "max" }.freeze
+    FITS = %w[contain cover fill scale-down scale-up].freeze
     # The shapes the ease*_x warpers share; easeout_x is the function
     # itself, easein_x its mirror and ease_x one half of each.
     WARP_SHAPES = %w[quad cubic quart quint expo circ back elastic bounce].freeze
@@ -671,17 +685,19 @@ module Renpy
         warper = words[1]
         wt = value(words[2], vars)
         return nil if wt.nil?
-        wpairs = props(words[3..], vars)
+        plain, knots = knots_of(words[3..], vars)
+        wpairs = plain.nil? ? nil : props(plain, vars)
         return nil if wpairs.nil? || wpairs.any? { |p, _| FLAGS.include?(p) }
-        return [:interp, warper, wt.is_a?(Array) ? wt : wt.to_f, wpairs, text]
+        return [:interp, warper, wt.is_a?(Array) ? wt : wt.to_f, wpairs, text] + (knots.empty? ? [] : [knots])
       end
       if WARPERS.include?(head)
         t = words.size >= 2 ? value(words[1], vars) : nil
         return nil if t.nil?
-        pairs = props(words[2..], vars)
+        plain, knots = knots_of(words[2..], vars)
+        pairs = plain.nil? ? nil : props(plain, vars)
         # The flags are set, never interpolated.
         return nil if pairs.nil? || pairs.any? { |p, _| FLAGS.include?(p) }
-        return [:interp, head, t.is_a?(Array) ? t : t.to_f, pairs, text]
+        return [:interp, head, t.is_a?(Array) ? t : t.to_f, pairs, text] + (knots.empty? ? [] : [knots])
       end
       return [:pass] if text == "pass"
       return [:event, words[1]] if head == "event" && words.size == 2 && words[1].match(/\A[A-Za-z_]\w*\z/)
@@ -692,6 +708,51 @@ module Renpy
       return nil if pairs.nil?
       # Only no-op properties (subpixel): a step that sets nothing.
       pairs.empty? ? [:pass] : [:set, pairs]
+    end
+
+    # The words without `knot v`, and the knots as [[property, value], ...]
+    # in their order; nil when one is no number of the property before it.
+    def self.knots_of(words, vars)
+      return [words, []] unless words.include?("knot")
+      out = []
+      knots = []
+      i = 0
+      while i < words.size
+        if words[i] == "knot"
+          pairs = out.size < 2 || words[i + 1].nil? ? nil : props([out[-2], words[i + 1]], vars)
+          return nil if pairs.nil? || pairs.empty? || pairs.any? { |p, v| FLAGS.include?(p) || (v.is_a?(Array) && !%i[var expr].include?(v[0])) || v.is_a?(String) || v.nil? }
+          knots.concat(pairs)
+          i += 2
+        else
+          out.push(words[i])
+          i += 1
+        end
+      end
+      [out, knots]
+    end
+
+    # The value at k of the curve through pts, the start and end ones first
+    # and last (atl.py's interpolate_spline): a Bezier curve with one or two
+    # knots, Catmull-Rom with more.
+    def self.spline(pts, k)
+      u = 1.0 - k
+      case pts.size
+      when 2 then u * pts[0] + k * pts[1]
+      when 3 then u * u * pts[0] + 2 * u * k * pts[1] + k * k * pts[2]
+      when 4 then u * u * u * pts[0] + 3 * u * u * k * pts[1] + 3 * u * k * k * pts[2] + k * k * k * pts[3]
+      else
+        return pts[0] if k <= 0
+        return pts.last if k >= 1
+        q = [pts[1], pts[0]] + pts[2...-2] + [pts.last, pts[-2]]
+        n = q.size - 3
+        i = (k * n).floor
+        i = n - 1 if i >= n
+        t = k * n - i
+        a, b, c, d = q[i, 4]
+        t2 = t * t
+        t3 = t2 * t
+        ((2 * t2 - t3 - t) * a + (3 * t3 - 5 * t2 + 2) * b + (4 * t2 - 3 * t3 + t) * c + (t3 - t2) * d) / 2.0
+      end
     end
 
     # A number, or [:var, name] for a transform parameter; nil otherwise.
@@ -761,6 +822,14 @@ module Renpy
           # Arguments that are not written out wait for the store and the
           # transform's own arguments (Player#matrix_of).
           pairs.push(["matrixcolor", ColorMatrix.parse(arg) || [:mexpr, arg]])
+        elsif Stage::VALUES.include?(name)
+          while words[i + 2] == "*" && !words[i + 3].nil?
+            arg = "#{arg} * #{words[i + 3]}"
+            i += 2
+          end
+          pairs.push([name, [:mexpr, arg]])
+        elsif arg == "None" && Stage::NUMBERS.include?(name)
+          pairs.push([name, 0.0])
         elsif name == "shader"
           v = ColorMatrix.literal(arg)
           names = v == :bad ? nil : Shader.names(v)
@@ -774,6 +843,8 @@ module Renpy
           pairs.push([name, f.nil? ? [:mexpr, arg] : f]) unless name == "mesh" && %w[True False None].include?(arg)
         elsif Shader::MOOT.include?(name)
           # Nothing to do.
+        elsif name == "gl_blend_func" && !blend_func(arg).nil?
+          pairs.push(["blend", blend_func(arg)])
         elsif name.start_with?("gl_")
           $stderr.puts "[RENPY-ATL] #{name} #{arg}: not applied"
         elsif name == "crop"
@@ -786,10 +857,30 @@ module Renpy
           # Sub-pixel placement only refines drawing; sprites sit on whole
           # pixels. events: a still takes none either way.
           return nil unless arg == "True" || arg == "False"
+        elsif name == "nearest"
+          return nil unless %w[True False None].include?(arg)
+          pairs.push([name, arg == "None" ? nil : arg == "True"])
+        elsif name == "blend"
+          v = arg == "None" ? "normal" : arg.gsub(/\A["']|["']\z/, "")
+          return nil unless BLENDS.key?(v)
+          pairs.push([name, v])
+        elsif name == "fit"
+          v = arg == "None" ? nil : arg.gsub(/\A["']|["']\z/, "")
+          return nil unless v.nil? || FITS.include?(v)
+          pairs.push(["fit", v])
+        elsif %w[xysize size maxsize corner1 corner2].include?(name)
+          q = pair_of(arg, vars)
+          return nil if q.nil?
+          # size and maxsize are whole pixels.
+          q = q.map { |v| v.is_a?(Float) ? v.to_i : v } if name == "size" || name == "maxsize"
+          base = name == "xysize" ? "size" : name
+          pairs.push(["x#{base}", q[0]], ["y#{base}", q[1]])
+        elsif arg == "None" && LAYOUT.key?(name)
+          pairs.push([name, LAYOUT[name]])
         elsif FLAGS.include?(name)
           return nil unless arg == "True" || arg == "False"
           pairs.push([name, arg == "True"])
-        elsif %w[pos anchor align offset around alignaround].include?(name)
+        elsif %w[pos anchor align offset around alignaround xycenter].include?(name)
           m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
           return nil if m.nil?
           x = value(m[1], vars)
@@ -799,6 +890,8 @@ module Renpy
             pairs.push(["xpos", x], ["xanchor", x], ["ypos", y], ["yanchor", y])
           elsif name == "alignaround"
             pairs.push(["xaround", x], ["xanchor", x], ["yaround", y], ["yanchor", y])
+          elsif name == "xycenter"
+            pairs.push(["xpos", x], ["xanchor", 0.5], ["ypos", y], ["yanchor", 0.5])
           else
             pairs.push(["x#{name}", x], ["y#{name}", y])
           end
@@ -809,7 +902,7 @@ module Renpy
             pairs.push(["#{name[0]}pos", v], ["#{name[0]}anchor", v])
           elsif name == "xcenter" || name == "ycenter"
             pairs.push(["#{name[0]}pos", v], ["#{name[0]}anchor", 0.5])
-          elsif PROPS.include?(name)
+          elsif PROPS.include?(name) || LAYOUT.key?(name)
             pairs.push([name, v])
           else
             return nil
@@ -817,7 +910,23 @@ module Renpy
         end
         i += 2
       end
-      pairs
+      # crop_relative says how the crop beside it reads.
+      pairs.select { |p, _| p == "crop_relative" } + pairs.reject { |p, _| p == "crop_relative" }
+    end
+
+    # The `blend` mode a written out gl_blend_func tuple is, else nil.
+    def self.blend_func(arg)
+      BLEND_FUNCS[arg.scan(/GL_\w+/)[0, 3].join(",")]
+    end
+
+    # `(x, y)` as two values, nil for a None in it; `None` is a pair of
+    # them. nil when it is neither.
+    def self.pair_of(arg, vars)
+      return [nil, nil] if arg == "None"
+      m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
+      return nil if m.nil?
+      out = [m[1], m[2]].map { |c| c == "None" ? nil : value(c, vars) }
+      out[0].nil? && m[1] != "None" || out[1].nil? && m[2] != "None" ? nil : out
     end
 
     # Inlines inherited transforms: a built-in TRANSFORMS name becomes its
@@ -992,11 +1101,63 @@ module Renpy
           out.push(["xpos", v[0]], ["xanchor", v[0]], ["ypos", v[1]], ["yanchor", v[1]])
         elsif (k == "xalign" || k == "yalign") && v.is_a?(Numeric)
           out.push(["#{k[0]}pos", v], ["#{k[0]}anchor", v])
-        elsif (PROPS.include?(k) || POLAR.include?(k)) && v.is_a?(Numeric)
+        elsif (k == "xysize" || k == "size") && v.is_a?(Array) && v.size == 2
+          out.push(["xsize", v[0]], ["ysize", v[1]])
+        elsif (PROPS.include?(k) || POLAR.include?(k) || LAYOUT.key?(k)) && v.is_a?(Numeric)
           out.push([k, v])
         end
       end
       out.select { |_, v| v.is_a?(Numeric) }
+    end
+
+    # A Transform object's properties (values, not source) as instructions;
+    # its function runs as a `function` statement does.
+    def self.object_instrs(props, label)
+      pairs = []
+      out = []
+      props.each do |k, v|
+        next if v.nil?
+        if k == "function"
+          out.push([:function, v])
+          next
+        end
+        got = object_pairs(k, v)
+        got.nil? ? $stderr.puts("[RENPY-ATL] #{label}: #{k}=#{Expr.repr(v)}: not applied") : pairs.concat(got)
+      end
+      pairs.empty? ? out : [[:set, pairs]] + out
+    end
+
+    def self.object_pairs(k, v)
+      if k == "matrixcolor"
+        return v.is_a?(PyNative) && v.kind == :matrix ? [[k, v.data[:m]]] : nil
+      end
+      if Stage::VALUES.include?(k)
+        got = Stage.value(k, v)
+        return got == :bad ? nil : [[k, [:value, got]]]
+      end
+      if k == "shader"
+        names = Shader.names(v)
+        return names.nil? ? nil : [[k, names]]
+      end
+      if Shader.input?(k)
+        f = Shader.value(k, v)
+        return f.nil? ? nil : [[k, f]]
+      end
+      props([k, literal(v)])
+    end
+
+    # A value as ATL writes it.
+    def self.literal(v)
+      case v
+      when nil then "None"
+      when true then "True"
+      when false then "False"
+      when Array then "(#{v.map { |x| literal(x) }.join(', ')})"
+      when String then v.inspect
+      # A tiny Float would print with an exponent, which number does not read.
+      when Float then v.abs < 0.0001 ? "0.0" : v.to_s
+      else v.to_s
+      end
     end
 
     # A fresh run through one instruction list: its step, time into that
@@ -1070,19 +1231,23 @@ module Renpy
       @instrs = instrs
       @label = label
       @dims = { "xpos" => scr_w, "ypos" => scr_h, "xanchor" => img_w, "yanchor" => img_h,
-                "xaround" => scr_w, "yaround" => scr_h, "radius" => scr_w < scr_h ? scr_w : scr_h }
+                "xsize" => scr_w, "ysize" => scr_h, "xaround" => scr_w, "yaround" => scr_h, "radius" => scr_w < scr_h ? scr_w : scr_h }
       b = TRANSFORMS[from] || TRANSFORMS["default"]
       @state = { "xpos" => scr_w * b[0] / 2.0, "xanchor" => img_w * b[1] / 2.0,
                  "ypos" => scr_h * b[2] / 2.0, "yanchor" => img_h * b[3] / 2.0,
                  "xoffset" => 0.0, "yoffset" => 0.0, "alpha" => 1.0, "zoom" => 1.0,
                  "xzoom" => 1.0, "yzoom" => 1.0, "rotate" => 0.0,
-                 "xaround" => 0.0, "yaround" => 0.0, "angle" => 0.0, "radius" => 0.0, "blur" => 0.0 }
+                 "xaround" => 0.0, "yaround" => 0.0, "angle" => 0.0, "radius" => 0.0, "blur" => 0.0,
+                 "zpos" => 0.0, "xrotate" => 0.0, "yrotate" => 0.0, "zrotate" => 0.0 }.merge(LAYOUT)
       # angle and radius hold the position (a step that sets xpos or ypos
       # ends that), and the `contains` blocks a step put in the child's place.
       @polar = false
       @contains = nil
       @contained = 0
       @img = [img_w, img_h]
+      # The child's size now: the image's, or the box a Nest gives.
+      @child_box = @img
+      @scr = [scr_w, scr_h]
       # Rotation and crop reach the sprite only once a step names them, so
       # a plain transform leaves the sprite's own angle and src_rect alone.
       @rotates = false
@@ -1092,7 +1257,11 @@ module Renpy
       # shader: its part names, nil until a step names some; and its uniforms.
       @shader = nil
       @uniforms = {}
-      @flags = { "rotate_pad" => true, "transform_anchor" => false }
+      # The Stage::VALUES set.
+      @space = {}
+      @flags = { "rotate_pad" => true, "transform_anchor" => false, "zzoom" => false,
+                 "crop_relative" => true, "show_cancels_hide" => true, "fit" => nil,
+                 "nearest" => nil, "blend" => "normal" }
       # The rotated image's own [degrees, rotate_pad] (base_rotate), nil: none.
       @base = nil
       # Properties a step wrote (a wrapping transform inherits the rest),
@@ -1100,6 +1269,8 @@ module Renpy
       @set = {}
       @anchor_px = {}
       @elapsed = 0.0
+      # Seconds given but not yet played, below 0 for played ahead (fps).
+      @late = 0.0
       # The displayable a [:child] step showed last, and how many it has.
       @child = nil
       @children = 0
@@ -1154,6 +1325,8 @@ module Renpy
 
     # A property value in pixels (Float) or as is for alpha/zoom.
     def resolve(prop, v)
+      return corner_px(prop, v) if prop.include?("corner")
+      return v if v.nil?
       total = @dims[prop]
       return v.to_f if total.nil? || v.is_a?(Integer)
       v * total
@@ -1161,8 +1334,8 @@ module Renpy
 
     # Advances dt seconds; returns self.
     def advance(dt)
-      left = dt
-      @elapsed += dt unless @done
+      left = due(dt)
+      @elapsed += left unless @done
       @hide_busy = false
       until @done
         r = run(@instrs, @top, left)
@@ -1177,6 +1350,24 @@ module Renpy
       end
       @events = []
       self
+    end
+
+    # The seconds to play now: with `fps` time moves in whole frames of it,
+    # each from half a frame before (adjust_for_fps).
+    def due(dt)
+      total = @late + dt
+      fps = @state["fps"]
+      left = total
+      left = ATL.frame_time(@elapsed + total, fps) - @elapsed unless fps.nil? || fps <= 0
+      left = 0.0 if left < 0
+      @late = total - left
+      left
+    end
+
+    # t at the nearest of fps frames a second.
+    def self.frame_time(t, fps)
+      step = 1.0 / fps
+      (t / step + 0.5).floor * step
     end
 
     # Runs th through instrs for left seconds: the time left over when the
@@ -1225,9 +1416,11 @@ module Renpy
             if p == "crop"
               @crop = crop_px(v)
             elsif p == "matrixcolor"
-              @matrix = matrix_of(v)
+              @matrix = matrix_of(v)[0]
             elsif p == "shader"
               @shader = v
+            elsif Stage::VALUES.include?(p)
+              set_space(p, space_of(p, v))
             elsif Shader.input?(p)
               @uniforms[p] = uniform_of(p, v)
             elsif FLAGS.include?(p)
@@ -1278,19 +1471,25 @@ module Renpy
           if left < need
             th[:t] += left
             k = ATL.warp(ins[1], th[:t] / ins[2])
-            to.each { |p, v| @state[p] = from[p] + (v - from[p]) * k }
+            to.each do |p, v|
+              a = from[p] || 0.0
+              pts = th[:knots].nil? ? nil : th[:knots][p]
+              @state[p] = v.nil? ? from[p] : (pts.nil? ? a + (v - a) * k : ATL.spline([a, *pts, v], k))
+            end
             polar_pos if th[:polar]
             lerp_crop(th[:crop], k)
-            @matrix = ColorMatrix.lerp(th[:matrix][0], th[:matrix][1], k) unless th[:matrix].nil?
+            lerp_matrix(th[:matrix], k)
             lerp_uniforms(th[:uniforms], k)
+            lerp_space(th[:space], k)
             return nil
           end
           left -= need
           to.each { |p, v| @state[p] = v }
           polar_pos if th[:polar]
           lerp_crop(th[:crop], 1.0)
-          @matrix = th[:matrix][1] unless th[:matrix].nil?
+          lerp_matrix(th[:matrix], 1.0)
           lerp_uniforms(th[:uniforms], 1.0)
+          lerp_space(th[:space], 1.0)
           next_step(th)
         when :repeat
           n = (th[:counts][th[:pc]] || 0) + 1
@@ -1335,24 +1534,122 @@ module Renpy
       flip = mirror_y
       turned = @rotates || !@base.nil? || flip
       cx, cy, _, deg = placement
-      hw = turned ? @img[0] / 2.0 : @img[0] * zoom_x / 2.0
-      hh = turned ? @img[1] / 2.0 : @img[1] * zoom_y / 2.0
+      pw, ph = picture
+      hw = turned ? pw / 2.0 : pw * zoom_x / 2.0
+      hh = turned ? ph / 2.0 : ph * zoom_y / 2.0
+      crop = crop_box
+      # A source rectangle without an area would show the whole picture.
+      alpha = !crop.nil? && (pw < 1 || ph < 1) ? 0 : (@state["alpha"] * 255).round
       [(cx - hw).round, (cy - hh).round,
-       [[(@state["alpha"] * 255).round, 0].max, 255].min, z,
-       turned ? deg + (flip ? 180.0 : 0.0) : nil, @crop]
+       [[alpha, 0].max, 255].min, z,
+       turned ? deg + (flip ? 180.0 : 0.0) : nil, crop]
+    end
+
+    # The image once tiled and panned: a panned axis is one image long.
+    def tiled
+      w, h = @child_box
+      [@state["xpan"].nil? ? w * tiles("xtile") : w, @state["ypan"].nil? ? h * tiles("ytile") : h]
+    end
+
+    # What of it is shown, [x, y, w, h] in pixels: crop, else the box
+    # between the corners; nil for all.
+    def crop_box
+      return @crop unless @crop.nil?
+      x1, y1, x2, y2 = %w[xcorner1 ycorner1 xcorner2 ycorner2].map { |p| @state[p] }
+      return nil if x1.nil? || y1.nil? || x2.nil? || y2.nil?
+      x1, x2 = [x1, x2].minmax.map { |v| v.round }
+      y1, y2 = [y1, y2].minmax.map { |v| v.round }
+      [x1, y1, x2 - x1, y2 - y1]
+    end
+
+    # The size of the picture the sprite shows, before size and zoom.
+    def picture
+      c = crop_box
+      c.nil? ? tiled : [c[2], c[3]]
+    end
+
+    # xtile, ytile, xpan and ypan as [w, h, [[x, y], ...]]: the picture's
+    # size and where copies of the image go on it; nil without any.
+    def layout
+      px = @state["xpan"]
+      py = @state["ypan"]
+      nx = tiles("xtile")
+      ny = tiles("ytile")
+      return nil if px.nil? && py.nil? && nx == 1 && ny == 1
+      w, h = tiled
+      xs = starts(px, nx, @child_box[0])
+      ys = starts(py, ny, @child_box[1])
+      [w, h, ys.flat_map { |y| xs.map { |x| [x, y] } }]
+    end
+
+    # What xsize / ysize / maxsize and `fit` scale the image by, per axis
+    # (accelerator.pyx's size_zoom_rotate).
+    def size_scale
+      fit = @flags["fit"]
+      sx, sy, mx, my = SIZES.map { |p| @state[p] }
+      return [1.0, 1.0] if fit.nil? && sx.nil? && sy.nil? && (mx.nil? || my.nil?)
+      w, h = child_size
+      return [1.0, 1.0] if w <= 0 || h <= 0
+      scale = []
+      scale.push(sx / w.to_f) unless sx.nil?
+      scale.push(sy / h.to_f) unless sy.nil?
+      scale = [@dims["xpos"] / w.to_f, @dims["ypos"] / h.to_f] if scale.empty? && !fit.nil?
+      mul = mx.nil? || my.nil? ? nil : [mx / w.to_f, my / h.to_f].min
+      unless scale.empty?
+        case fit
+        when "scale-up" then mul = [1.0, scale.max].max
+        when "scale-down" then mul = [1.0, scale.min].min
+        when "contain" then mul = scale.min
+        when "cover" then mul = scale.max
+        end
+      end
+      return [mul, mul] unless mul.nil?
+      [sx.nil? ? 1.0 : sx / w.to_f, sy.nil? ? 1.0 : sy / h.to_f]
+    end
+
+    # Sprite#blend_type=: that of `blend`, else 256 and up for the share of
+    # additive blending `additive` gives.
+    def self.blend_type(own, additive)
+      return own unless own.nil?
+      share = (additive * 255).round
+      share <= 0 ? 0 : 256 + (share > 255 ? 255 : share)
+    end
+
+    def blend_type
+      ATL.blend_type(blend_mode, @state["additive"])
+    end
+
+    # The Sprite#blend_type= of `blend`, nil for "normal".
+    def blend_mode
+      BLENDS[@flags["blend"]]
+    end
+
+    def additive
+      @state["additive"]
+    end
+
+    # nil leaves it to config.nearest_neighbor.
+    def nearest
+      @flags["nearest"]
+    end
+
+    # Whether showing the tag again removes this image while it is hiding.
+    def cancels_hide?
+      @flags["show_cancels_hide"]
     end
 
     def blur
       @state["blur"]
     end
 
-    # The scale per axis, zoom times xzoom / yzoom, without its sign.
+    # The scale per axis, zoom times xzoom / yzoom and the size's, without
+    # its sign.
     def zoom_x
-      (@state["zoom"] * @state["xzoom"]).abs
+      (@state["zoom"] * @state["xzoom"]).abs * size_scale[0]
     end
 
     def zoom_y
-      (@state["zoom"] * @state["yzoom"]).abs
+      (@state["zoom"] * @state["yzoom"]).abs * size_scale[1]
     end
 
     # A negative yzoom flips the image upside down: sprite turns it half
@@ -1380,9 +1677,9 @@ module Renpy
        @state["zoom"], angle + (@base.nil? ? 0.0 : @base[0]), @state["alpha"]]
     end
 
-    # The image as this transform's child: a rotated image is its box.
+    # The picture as this transform's child: a rotated image is its box.
     def child_size
-      return @img if @base.nil?
+      return picture if @base.nil?
       Renpy.rotate_extent(@img[0], @img[1], @base[0], @base[1])
     end
 
@@ -1402,8 +1699,8 @@ module Renpy
       bw, bh = extent(cw, ch)
       ax = ATL.in_box(raw[0], cw) - cw / 2.0
       ay = ATL.in_box(raw[1], ch) - ch / 2.0
-      ax *= @state["zoom"] * @state["xzoom"]
-      ay *= @state["zoom"] * @state["yzoom"]
+      ax *= @state["zoom"] * @state["xzoom"] < 0 ? -zoom_x : zoom_x
+      ay *= @state["zoom"] * @state["yzoom"] < 0 ? -zoom_y : zoom_y
       r = angle * Math::PI / 180.0
       c = Math.cos(r)
       s = Math.sin(r)
@@ -1412,13 +1709,36 @@ module Renpy
 
     # For a transform wrapped by another (layer transforms): the placement
     # properties a step set, nil for the ones the wrapper inherits, and the
-    # offsets, which add up.
-    def placed(cw, ch)
+    # offsets, which add up. all: the ones no step set too.
+    def placed(cw, ch, all = false)
       ax, ay = anchor_raw(cw, ch)
       tfa = @flags["transform_anchor"]
-      { "xpos" => @set["xpos"] ? @state["xpos"] : nil, "ypos" => @set["ypos"] ? @state["ypos"] : nil,
-        "xanchor" => @set["xanchor"] || tfa ? ax : nil, "yanchor" => @set["yanchor"] || tfa ? ay : nil,
+      { "xpos" => all || @set["xpos"] ? @state["xpos"] : nil, "ypos" => all || @set["ypos"] ? @state["ypos"] : nil,
+        "xanchor" => all || @set["xanchor"] || tfa ? ax : nil, "yanchor" => all || @set["yanchor"] || tfa ? ay : nil,
         "xoffset" => @state["xoffset"], "yoffset" => @state["yoffset"] }
+    end
+
+    # Takes what no step set of a placement (placed) from the transform
+    # inside this one.
+    def inherit(at)
+      %w[xpos ypos].each { |p| @state[p] = at[p] unless @set[p] }
+      %w[xanchor yanchor].each_with_index do |p, i|
+        next if @set[p]
+        @anchor_px[p] = at[p][0] == :px
+        @state[p] = @anchor_px[p] ? at[p][1] : at[p][1] * @img[i]
+      end
+    end
+
+    def child_box(w, h)
+      @child_box = [w, h]
+    end
+
+    def screen
+      @scr
+    end
+
+    def signed_zoom
+      [@state["zoom"] * @state["xzoom"] < 0 ? -zoom_x : zoom_x, @state["zoom"] * @state["yzoom"] < 0 ? -zoom_y : zoom_y]
     end
 
     def zoom
@@ -1447,6 +1767,26 @@ module Renpy
 
     private
 
+    def tiles(p)
+      n = @state[p].to_i
+      n < 1 ? 1 : n
+    end
+
+    # Where the images of n tiles start along an axis size long, turned by
+    # pan degrees of a round trip.
+    def starts(pan, n, size)
+      at = (0...n).map { |i| i * size }
+      return at if pan.nil?
+      off = (size * (pan % 360) / 360.0).round
+      out = at.map { |v| v - off } + at.map { |v| v + size - off }
+      out.uniq.select { |v| v > -size && v < size }
+    end
+
+    def corner_px(prop, v)
+      return v if v.nil?
+      v.is_a?(Float) && @flags["crop_relative"] ? v * tiled[prop.start_with?("x") ? 0 : 1] : v.to_f
+    end
+
     # angle and radius from where the image is now.
     def sync_polar
       dx = @state["xpos"] - @state["xaround"]
@@ -1469,7 +1809,7 @@ module Renpy
     # positions in pixels, anchors as fractions of the image.
     def function_props
       h = {}
-      (PROPS - POLAR).each { |p| h[p] = @state[p] }
+      (PROPS - POLAR + LAYOUT.keys).each { |p| h[p] = @state[p] }
       %w[xpos ypos].each { |p| h[p] = @state[p].round }
       2.times { |i| h[%w[xanchor yanchor][i]] = anchor_of(%w[xanchor yanchor][i], i)[1] }
       h
@@ -1482,13 +1822,21 @@ module Renpy
       store = PyRef.store || {}
       given = function_props
       t = PyLib.disp("Transform", { child: nil, props: given.dup })
-      r = Python.call_value(Expr.value(src, store), [t, st, @elapsed], [], store)
+      fn = src.is_a?(String) ? Expr.value(src, store) : src
+      src = "of a Transform" unless src.is_a?(String)
+      r = Python.call_value(fn, [t, st, @elapsed], [], store)
       pairs = ATL.function_pairs(t.data[:props], given)
       polar = pairs.any? { |p, _| POLAR.include?(p) }
       sync_polar if polar && !@polar
       pairs.each do |p, v|
         note_set(p, v)
         @state[p] = resolve(p, v)
+      end
+      Stage::VALUES.each do |p|
+        v = t.data[:props][p]
+        next if v == given[p]
+        got = Stage.value(p, v)
+        got == :bad ? $stderr.puts("[RENPY-ATL] #{@label}: function #{src}: #{p} is no value for it; not applied") : set_space(p, got)
       end
       polar_pos if polar
       r.is_a?(Numeric) ? r.to_f : nil
@@ -1498,18 +1846,28 @@ module Renpy
     end
 
     # A matrixcolor value: the matrix itself, or an expression over the
-    # store and the transform's arguments, read when the step runs.
+    # store and the transform's arguments, read when the step runs; and a
+    # SplineMatrix's knots, nil for any other.
     def matrix_of(v)
-      return v unless v[0] == :mexpr
+      return [v, nil] unless v[0] == :mexpr
       scope = (PyRef.store || {}).dup
       (v[2] || {}).each { |k, x| scope[k] = x }
       r = Expr.value(v[1], scope)
-      return r.data[:m] if r.is_a?(PyNative) && r.kind == :matrix
+      knots = r.is_a?(PyNative) && r.kind == :spline ? r.data[:knots] : nil
+      r = r.data[:of] unless knots.nil?
+      return [r.data[:m], knots] if r.is_a?(PyNative) && r.kind == :matrix
       $stderr.puts "[RENPY-ATL] #{@label}: matrixcolor #{v[1]} is no colour matrix; not applied"
-      ColorMatrix::IDENTITY
+      [ColorMatrix::IDENTITY, nil]
     rescue ExprError => e
       $stderr.puts "[RENPY-ATL] #{@label}: matrixcolor #{v[1]}: #{e.message}"
-      ColorMatrix::IDENTITY
+      [ColorMatrix::IDENTITY, nil]
+    end
+
+    # q: [from, to, a SplineMatrix's knots or nil].
+    def lerp_matrix(q, k)
+      return if q.nil?
+      k = Stage.spline(k, q[2]) unless q[2].nil?
+      @matrix = k == 1.0 ? q[1] : ColorMatrix.lerp(q[0], q[1], k)
     end
 
     # A shader input's value (Shader.value): written out, or an expression
@@ -1553,26 +1911,32 @@ module Renpy
       [:frac, @img[i] == 0 ? 0.0 : @state[p] / @img[i]]
     end
 
-    # A Float is a fraction of the image, an Integer pixels.
+    # A Float is a fraction of the image (crop_relative False: pixels), an
+    # Integer pixels.
     def crop_px(q)
-      out = []
-      4.times { |i| out.push(q[i].is_a?(Float) ? (q[i] * @img[i % 2]).round : q[i]) }
-      out
+      size = @flags["crop_relative"] ? tiled : [1, 1]
+      (0...4).map { |i| q[i].is_a?(Float) ? (q[i] * size[i % 2]).round : q[i] }
     end
 
     # Only the properties the step names move, so parallel bodies each
     # interpolate their own.
     def start_interp(ins, th)
-      keys = ins[3].map { |p, _| p }.uniq.reject { |p| p == "crop" || p == "matrixcolor" || p == "shader" || Shader.input?(p) }
+      keys = ins[3].map { |p, _| p }.uniq.reject { |p| p == "crop" || p == "matrixcolor" || p == "shader" || Stage::VALUES.include?(p) || Shader.input?(p) }
       th[:polar] = keys.any? { |p| POLAR.include?(p) }
       sync_polar if th[:polar] && !@polar
       before = @state.dup
       th[:crop] = nil
       th[:matrix] = nil
       th[:uniforms] = nil
+      th[:space] = nil
       ins[3].each do |p, v|
         if p == "shader"
           @shader = v
+          next
+        end
+        if Stage::VALUES.include?(p)
+          th[:space] ||= {}
+          th[:space][p] = [@space[p], space_of(p, v)]
           next
         end
         if Shader.input?(p)
@@ -1581,12 +1945,14 @@ module Renpy
           next
         end
         if p == "matrixcolor"
-          th[:matrix] = [@matrix || ColorMatrix::IDENTITY, matrix_of(v)]
+          to, knots = matrix_of(v)
+          # A SplineMatrix does not come from nothing, but starts there.
+          th[:matrix] = [@matrix || (knots.nil? ? ColorMatrix::IDENTITY : to), to, knots]
           next
         end
         if p == "crop"
           # From the last crop, else the whole image.
-          th[:crop] = [@crop || [0, 0, @img[0], @img[1]], crop_px(v)]
+          th[:crop] = [@crop || [0, 0, *tiled], crop_px(v)]
           next
         end
         note_set(p, v)
@@ -1600,6 +1966,11 @@ module Renpy
       end
       $stderr.puts "[RENPY-ATL] #{@label}: #{ins[4]} (#{xy(before)} -> #{xy(@state)})"
       from.each { |p, v| @state[p] = v }
+      th[:knots] = nil
+      unless ins[5].nil?
+        th[:knots] = {}
+        ins[5].each { |p, v| (th[:knots][p] ||= []).push(resolve(p, v)) }
+      end
       th[:to] = [from, to]
     end
 
@@ -1671,13 +2042,245 @@ module Renpy
 
     def finish
       @done = true
-      $stderr.puts "[RENPY-ATL] #{@label}: end at #{xy(@state)}"
+      # No label: a displayable's own player, made anew for each render.
+      $stderr.puts "[RENPY-ATL] #{@label}: end at #{xy(@state)}" unless @label.nil?
     end
 
     def xy(st)
       zx = (st["zoom"] * st["xzoom"]).abs
       zy = (st["zoom"] * st["yzoom"]).abs
       "#{(st['xpos'] - st['xanchor'] * zx + st['xoffset']).round},#{(st['ypos'] - st['yanchor'] * zy + st['yoffset']).round}"
+    end
+  end
+
+  # Several transforms on one image, the innermost first, each around what the
+  # one before drew, as Ren'Py nests them. Stands in for the image's ATL
+  # player; PlayScene#apply_nest draws it.
+  class Nest
+    def initialize(players)
+      @players = players
+      @base = nil
+      @skewed = false
+      @boxes = nil
+    end
+
+    attr_accessor :skewed
+
+    def base_rotate(deg, pad = true)
+      @base = [deg.to_f, pad]
+    end
+
+    # An outer transform moves from where the ones inside put the image.
+    def advance(dt)
+      at = nil
+      @players.each_with_index do |pl, i|
+        pl.inherit(at) unless at.nil?
+        pl.advance(dt)
+        w, h = @boxes.nil? ? [0, 0] : @boxes[i]
+        at = Nest.around(at, pl, w, h)
+      end
+      self
+    end
+
+    # Placement at with pl's around it: per property the outer one's when it
+    # sets it; the offsets add up. pl's child is a w x h box.
+    def self.around(at, pl, w, h)
+      pd = pl.placed(w, h, at.nil?)
+      return pd if at.nil?
+      %w[xpos ypos xanchor yanchor].each { |p| pd[p] = at[p] if pd[p].nil? }
+      pd["xoffset"] += at["xoffset"]
+      pd["yoffset"] += at["yoffset"]
+      pd
+    end
+
+    def event(name)
+      @players.map { |pl| pl.event(name) }.any?
+    end
+
+    def hiding?
+      @players.any? { |pl| pl.hiding? }
+    end
+
+    def done?
+      @players.all? { |pl| pl.done? }
+    end
+
+    def cancels_hide?
+      @players.all? { |pl| pl.cancels_hide? }
+    end
+
+    # What covers is a share of each one's share; a `blend` or `nearest`
+    # further in wins (gl2draw's merge_properties).
+    def blend_type
+      ATL.blend_type(blend_mode, additive)
+    end
+
+    def blend_mode
+      @players.map { |pl| pl.blend_mode }.compact.first
+    end
+
+    def additive
+      1.0 - @players.inject(1.0) { |c, pl| c * (1.0 - pl.additive) }
+    end
+
+    def nearest
+      @players.map { |pl| pl.nearest }.compact.first
+    end
+
+    def alpha
+      @players.inject(1.0) { |a, pl| a * [[pl.alpha, 0.0].max, 1.0].min }
+    end
+
+    def children
+      @players.map { |pl| pl.children }.sum
+    end
+
+    # The outermost one that shows another displayable has its way.
+    def take_child
+      @players.map { |pl| pl.take_child }.compact.last
+    end
+
+    def take_contains
+      @players.map { |pl| pl.take_contains }.compact.last
+    end
+
+    def placed(w, h)
+      at = nil
+      @players.each do |pl|
+        pd = pl.placed(w, h)
+        at = at.nil? ? pd : Nest.around(at, pl, w, h)
+      end
+      at
+    end
+
+    def box_origin(w, h)
+      Nest.corner(@players.inject(nil) { |at, pl| Nest.around(at, pl, w, h) }, w, h)
+    end
+
+    def self.corner(at, w, h)
+      [at["xpos"] - ATL.in_box(at["xanchor"], w) + at["xoffset"], at["ypos"] - ATL.in_box(at["yanchor"], h) + at["yoffset"]]
+    end
+
+    # Whether the stage has to draw it: out of the plane, or turned and
+    # stretched in ways a sprite cannot be.
+    def staged?
+      @skewed || deep?
+    end
+
+    def deep?
+      @players.any? { |pl| pl.staged? }
+    end
+
+    # A model's own depth grows as it does.
+    def zoom
+      @players.inject(1.0) { |z, pl| z * pl.zoom }
+    end
+
+    # A drawing property further in wins (blend_type).
+    def space(name)
+      @players.map { |pl| pl.space(name) }.compact.first
+    end
+
+    # For the stage (PlayScene#sprite_stand), which finds the sprite as the
+    # plain picture at the corner of the layer.
+    def box
+      [0, 0, *@size]
+    end
+
+    def stand(_x, _y, _w, _h, lens, eye)
+      passes(@size[0], @size[1], lens, eye).last[:m]
+    end
+
+    # How a w x h image is drawn: each pass cuts :cut out of the last one's
+    # picture, coloured by :fx ([matrix, blur, shader, layout]), to :w x :h
+    # and puts it through :m onto a :bw x :bh box, a picture for the next;
+    # the last one's :m ends on the layer.
+    def passes(w, h, lens = nil, eye = nil)
+      @size = [w, h]
+      @boxes = []
+      out = []
+      m = Stage::IDENTITY
+      bw = w
+      bh = h
+      unless @base.nil?
+        bw, bh = Renpy.rotate_extent(w, h, @base[0], @base[1])
+        m = Nest.about_middle(Stage.rotate(0, 0, @base[0]), w, h, bw, bh)
+      end
+      cur = { fx: [nil, 0.0, nil, nil], cut: nil, w: w, h: h, m: m, bw: bw, bh: bh, new: @base.nil? }
+      at = nil
+      @players.each do |pl|
+        @boxes.push([cur[:bw], cur[:bh]])
+        cur = wrap(out, cur, pl)
+        at = Nest.around(at, pl, cur[:pw], cur[:ph])
+        x, y = Nest.corner(at, cur[:bw], cur[:bh])
+        next unless pl.staged?
+        eye ||= [pl.screen[0] / 2.0, pl.screen[1] / 2.0, Stage.lens(true, pl.screen[0], {})[1]]
+        up = pl.stand(x, y, cur[:bw], cur[:bh], lens, eye)
+        cur[:m] = Stage.mul(Stage.mul(Stage.offset(-x, -y, 0), Stage.mul(up, Stage.offset(x, y, 0))), cur[:m])
+      end
+      x, y = Nest.corner(at, cur[:bw], cur[:bh])
+      cur[:m] = Stage.mul(Stage.offset(x, y, 0), cur[:m])
+      out.push(cur)
+    end
+
+    def self.about_middle(m, w, h, bw, bh)
+      Stage.mul(Stage.offset(bw / 2.0, bh / 2.0, 0), Stage.mul(m, Stage.offset(-w / 2.0, -h / 2.0, 0)))
+    end
+
+    private
+
+    # Pass cur with pl's tiling, cut, size, zoom, turn and colours around
+    # it: in the same pass where that draws the same, else in one of its own
+    # over cur's picture, which goes on out.
+    def wrap(out, cur, pl)
+      pl.child_box(cur[:bw], cur[:bh])
+      shader = Shader.effect(pl.shader, pl.uniforms)
+      redraw = !pl.layout.nil? || pl.blur > 0 || !shader.nil?
+      cut = pl.crop_box
+      if redraw || (!cut.nil? && !cuttable?(cur[:m]))
+        unless cur[:new]
+          out.push(cur)
+          size = [[cur[:bw].round, 1].max, [cur[:bh].round, 1].max]
+          cur[:bw], cur[:bh] = size
+          pl.child_box(size[0], size[1])
+          cur = { fx: nil, cut: nil, w: size[0], h: size[1], m: Stage::IDENTITY, bw: size[0], bh: size[1], new: true }
+        end
+      end
+      pw, ph = pl.picture
+      if cur[:new]
+        cur = cur.merge(fx: [pl.matrix, pl.blur, shader, pl.layout], cut: pl.crop_box, w: pw, h: ph, new: false)
+      else
+        cur = cur.merge(fx: cur[:fx].dup)
+        cur[:fx][0] = cur[:fx][0].nil? ? pl.matrix : ColorMatrix.mul(pl.matrix, cur[:fx][0]) unless pl.matrix.nil?
+        trim(cur, cut) unless cut.nil?
+      end
+      bw, bh = pl.extent(pw, ph)
+      zx, zy = pl.signed_zoom
+      own = Stage.mul(Stage.rotate(0, 0, pl.angle), Stage.scale(zx, zy, 1))
+      cur[:m] = Stage.mul(Nest.about_middle(own, pw, ph, bw, bh), cur[:m])
+      cur[:pw] = pw
+      cur[:ph] = ph
+      cur[:bw] = bw
+      cur[:bh] = bh
+      cur
+    end
+
+    # Whether a cut of the box is a cut of the picture: only moved and scaled.
+    def cuttable?(m)
+      m[0] > 0 && m[5] > 0 && [1, 2, 4, 6, 8, 9, 11, 12, 13].all? { |i| m[i].abs < 1e-9 }
+    end
+
+    # Cuts the box of pass cur, moving its picture's own cut.
+    def trim(cur, cut)
+      m = cur[:m]
+      l, t = [[(cut[0] - m[3]) / m[0], 0].max.round, [(cut[1] - m[7]) / m[5], 0].max.round]
+      r = [(cut[0] + cut[2] - m[3]) / m[0], cur[:w]].min.round
+      b = [(cut[1] + cut[3] - m[7]) / m[5], cur[:h]].min.round
+      x, y = cur[:cut] || [0, 0]
+      cur[:w] = [r - l, 0].max
+      cur[:h] = [b - t, 0].max
+      cur[:cut] = [x + l, y + t, cur[:w], cur[:h]]
+      cur[:m] = Stage.mul(Stage.offset(-cut[0], -cut[1], 0), Stage.mul(m, Stage.offset(l, t, 0)))
     end
   end
 end

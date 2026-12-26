@@ -139,9 +139,11 @@ struct Node {
   PixelFormat format = kPixelARGB8888;
   uint8_t opa = 255;
   Blend blend = Blend::kNormal;
+  uint8_t share = 0;                // kShare's
   uint8_t color[4] = {0, 0, 0, 0};  // an overlay's B, G, R, A
   bool has_x : 1, has_y : 1, has_w : 1, has_h : 1;
   bool hidden : 1;
+  bool nearest : 1;
   bool layout_inv : 1;
   // FAST_LIST: changed since the last draw, and what the node covered then.
   bool touched : 1;
@@ -155,6 +157,7 @@ struct Node {
         has_w(false),
         has_h(false),
         hidden(false),
+        nearest(false),
         layout_inv(true),
         touched(true),
         part(false) {}
@@ -551,6 +554,7 @@ struct Target {
   int32_t stride;  // bytes
   bool argb;
   Blend layer = Blend::kNormal;
+  uint8_t share = 0;
   C32* layer_row = nullptr;
   uint8_t* at(int32_t x, int32_t y) const {
     return px + (y - r.y1) * stride + (x - r.x1) * (argb ? 4 : 2);
@@ -563,9 +567,11 @@ struct Target {
            uint8_t opa,
            Blend mode) const {
     if (argb)
-      px::row_to_8888(reinterpret_cast<C32*>(at(x, y)), s, n, f, opa, mode);
+      px::row_to_8888(reinterpret_cast<C32*>(at(x, y)), s, n, f, opa, mode,
+                      share);
     else
-      px::row_to_565(reinterpret_cast<uint16_t*>(at(x, y)), s, n, f, opa, mode);
+      px::row_to_565(reinterpret_cast<uint16_t*>(at(x, y)), s, n, f, opa, mode,
+                     share);
   }
   void row(int32_t x,
            int32_t y,
@@ -727,9 +733,9 @@ void draw_transformed(const Node* n,
   const unsigned bpp = pixel_size(n->format);
   for (int32_t y = r.y1; y <= r.y2; y += buf_h) {
     const int32_t yl = std::min<int32_t>(y + buf_h - 1, r.y2);
-    px::transform(n->px, n->iw, n->ih, n->iw * static_cast<int32_t>(bpp),
-                  n->format, x, r.x1 - img.x1, y - img.y1, r.x2 - img.x1,
-                  yl - img.y1, d.xform);
+    const auto sample = n->nearest ? px::transform_nearest : px::transform;
+    sample(n->px, n->iw, n->ih, n->iw * static_cast<int32_t>(bpp), n->format, x,
+           r.x1 - img.x1, y - img.y1, r.x2 - img.x1, yl - img.y1, d.xform);
     for (int32_t i = 0; i <= yl - y; ++i)
       t.row(r.x1, y + i, reinterpret_cast<const uint8_t*>(d.xform + i * bw), bw,
             kPixelARGB8888, opa);
@@ -776,6 +782,7 @@ void draw_sprite(const Node* n, const Target& t, const Area& clip) {
     return;
   Target lt = t;
   lt.layer = n->blend;
+  lt.share = n->share;
   lt.layer_row = g_disp->layer_row;
   const int32_t rows = 24 * 1024 / obj_clip.w() / 4;
   for (int32_t y = obj_clip.y1; y <= obj_clip.y2; y += rows) {
@@ -1354,12 +1361,21 @@ bool sprite_transformed(Node* n) {
 }
 
 // lv_obj_set_style_blend_mode: invalidates whatever the value.
-void sprite_set_blend(Node* n, Blend b) {
+void sprite_set_blend(Node* n, Blend b, uint8_t share) {
   if (b != Blend::kNormal)
     need_layer_row();
   n->touched = true;
   inv_obj(n);
   n->blend = b;
+  n->share = share;
+  inv_obj(n);
+}
+
+void sprite_set_nearest(Node* n, bool on) {
+  if (n->nearest == on)
+    return;
+  n->nearest = on;
+  n->touched = true;
   inv_obj(n);
 }
 

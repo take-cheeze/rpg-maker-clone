@@ -26,6 +26,15 @@
 // DLL finds them laid out as RGSS1 does; `F id` replies `R s<hex>` with the
 // pixels if a DLL changed them, else `R n`.
 //
+// The plugins of NScripter get pictures as 24-bit DIBs, bottom row first:
+// `D id dll width height [hex]` has a layer's `Draw(pixels, RECT*)` draw on the
+// RGBA picture given, or on the last one of layer `id`, and replies `R s<hex>`.
+// `S dll args width height ms old new` (hex, with the NUL of `args`) starts its
+// `Effect` in
+// rgss-dll-host.exe, which has GDI (host.cpp), and replies `R 1`; then `S`
+// replies with the screen it has drawn so far, `R u` if that has not changed or
+// `R n` once the effect has ended.
+//
 // rgss-dll-emu also runs Ruby extensions (ruby_api.hpp). Ruby values are
 // `n`, `t`, `f`, `i<decimal>`, `d<hex of a double>`, `s<hex>`, `y<hex>` (a
 // Symbol), `a<count>` followed by that many values, and `o<id>` for any other
@@ -71,6 +80,7 @@ inline std::string dll_key(std::string name) {
 inline std::string to_hex(const std::string& bytes) {
   static const char digits[] = "0123456789abcdef";
   std::string out;
+  out.reserve(bytes.size() * 2);
   for (unsigned char c : bytes) {
     out.push_back(digits[c >> 4]);
     out.push_back(digits[c & 15]);
@@ -79,10 +89,21 @@ inline std::string to_hex(const std::string& bytes) {
 }
 
 inline std::string from_hex(const std::string& hex) {
+  const auto digit = [](char c) {
+    return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10;
+  };
   std::string out;
+  out.reserve(hex.size() / 2);
   for (size_t i = 0; i + 1 < hex.size(); i += 2)
-    out.push_back(char(strtoul(hex.substr(i, 2).c_str(), nullptr, 16)));
+    out.push_back(char(digit(hex[i]) << 4 | digit(hex[i + 1])));
   return out;
+}
+
+// stdout is unbuffered, and MinGW's printf then writes byte by byte: a picture
+// goes out in one write.
+inline void reply_picture(const std::string& rgba) {
+  const std::string line = "\n\x01R s" + to_hex(rgba) + "\n";
+  fwrite(line.data(), 1, line.size(), stdout);
 }
 
 const char* const WINDOWS_FUNCTIONS[][2] = {
@@ -314,12 +335,108 @@ bool answer_bitmap(Host& host, const std::string& line) {
       printf("\n\x01R n\n");
     } else {
       b.sent = now;
-      printf("\n\x01R s%s\n",
-             to_hex(swap_rows_and_channels(now, b.width, b.height)).c_str());
+      reply_picture(swap_rows_and_channels(now, b.width, b.height));
     }
     return true;
   }
   return false;
+}
+
+inline size_t dib24_stride(uint32_t width) {
+  return (size_t(width) * 3 + 3) / 4 * 4;
+}
+
+inline std::string rgba_to_dib24(const std::string& in,
+                                 uint32_t width,
+                                 uint32_t height) {
+  const size_t stride = dib24_stride(width);
+  std::string out(stride * height, '\0');
+  for (uint32_t y = 0; y < height; ++y) {
+    const char* from = in.data() + size_t(y) * width * 4;
+    char* to = &out[(height - 1 - y) * stride];
+    for (uint32_t x = 0; x < width; ++x, from += 4, to += 3) {
+      to[0] = from[2];
+      to[1] = from[1];
+      to[2] = from[0];
+    }
+  }
+  return out;
+}
+
+inline std::string dib24_to_rgba(const std::string& in,
+                                 uint32_t width,
+                                 uint32_t height) {
+  const size_t stride = dib24_stride(width);
+  std::string out(size_t(width) * height * 4, '\xff');
+  for (uint32_t y = 0; y < height; ++y) {
+    const char* from = in.data() + (height - 1 - y) * stride;
+    char* to = &out[size_t(y) * width * 4];
+    for (uint32_t x = 0; x < width; ++x, from += 3, to += 4) {
+      to[0] = from[2];
+      to[1] = from[1];
+      to[2] = from[0];
+    }
+  }
+  return out;
+}
+
+inline bool picture_size(uint32_t width, uint32_t height) {
+  return width && height && width <= 16384 && height <= 16384;
+}
+
+// A layer of NScripter: the DLL draws on a copy of the picture beneath it.
+template <class Host>
+bool answer_layer(Host& host, const std::string& line) {
+  struct Layer {
+    uint32_t pixels = 0, rect = 0, width = 0, height = 0;
+    std::string under;
+  };
+  static std::map<unsigned, Layer> layers;
+  unsigned id = 0, width = 0, height = 0;
+  int at = 0;
+  char name[256];
+  if (sscanf(line.c_str(), "D %u %255s %u %u%n", &id, name, &width, &height,
+             &at) != 4 ||
+      !picture_size(width, height))
+    return false;
+  const uint32_t draw = host.find(dll_key(unescape(name)), "Draw");
+  if (!draw)
+    return false;
+  Layer& layer = layers[id];
+  const size_t size = dib24_stride(width) * height;
+  if (size_t(at) < line.size()) {
+    const std::string rgba = from_hex(line.substr(at + 1));
+    if (rgba.size() != size_t(width) * height * 4)
+      return false;
+    layer.under = rgba_to_dib24(rgba, width, height);
+  }
+  if (layer.under.size() != size)
+    return false;
+  if (layer.width != width || layer.height != height) {
+    if (layer.pixels) {
+      host.drop(layer.pixels);
+      host.drop(layer.rect);
+    }
+    layer.pixels = host.put(layer.under);
+    layer.rect = host.put(std::string(16, '\0'));
+    layer.width = width;
+    layer.height = height;
+  } else {
+    host.poke(layer.pixels, layer.under);
+  }
+  // NScripter's rectangles hold their last column and row.
+  host.poke(layer.rect, words_of({0, 0, width - 1, height - 1}));
+  uint32_t result = 0;
+  std::string error = "the picture cannot be read", drawn;
+  if (host.call(draw, {layer.pixels, layer.rect}, result, error) &&
+      host.get(layer.pixels, size, drawn))
+    reply_picture(dib24_to_rgba(drawn, width, height));
+  else
+    printf(
+        "\n\x01"
+        "E %s\n",
+        error.c_str());
+  return true;
 }
 
 // `host.other(line)` answers what is not an `X`; false if it cannot.
@@ -330,7 +447,7 @@ void answer(Host& host, const std::string& line) {
   if (line.compare(0, 2, "X ") == 0)
     answer_call(host, line);
   else if (!answer_shared(host, line) && !answer_bitmap(host, line) &&
-           !host.other(line))
+           !answer_layer(host, line) && !host.other(line))
     printf("\n\x01U\n");
   printf("\n\x01.\n");
 }
