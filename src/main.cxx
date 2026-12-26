@@ -25,6 +25,7 @@
 #include "default_font.hxx"
 #include "error_dump.hxx"
 #include "ffmpeg_video.hxx"
+#include "gl_shader.hxx"
 #include "iterm.hxx"
 #include "log_bridge.hxx"
 #include "log_console.hxx"
@@ -1924,6 +1925,7 @@ int main(int argc, char** argv) {
 #else
   ffmpeg_video_install();
 #endif
+  gl_shader_install();
 
   // Zundamon message-window narration, opt-in: loading the VOICEVOX CORE
   // stack costs real disk IO and an ONNX Runtime session, so it only happens

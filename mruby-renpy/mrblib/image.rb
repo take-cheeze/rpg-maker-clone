@@ -875,18 +875,18 @@ class RenpyVN
     def apply_atl_extra(spr, player)
       _, _, _, _, rot, crop = player.sprite
       turn(spr, rot) unless rot.nil?
-      tint_sprite(spr, player.matrix, player.blur)
+      tint_sprite(spr, player.matrix, player.blur, Renpy::Shader.effect(player.shader, player.uniforms))
       spr.src_rect = RGSS::Rect.new(crop[0], crop[1], crop[2], crop[3]) unless crop.nil?
       src = player.take_child
       swap_child(spr, src, "transform", player.children) unless src.nil?
       take_contains(spr, player)
     end
 
-    # matrixcolor and blur: the sprite shows a copy of its picture, blurred
-    # and then put through the matrix. A record is [sprite, picture,
-    # [matrix, blur], copy].
-    def tint_sprite(spr, matrix, blur)
-      m = matrix.nil? && blur <= 0 ? nil : [matrix, blur]
+    # matrixcolor, blur and shader: the sprite shows a copy of its picture,
+    # blurred, drawn through the shader and then put through the matrix. A
+    # record is [sprite, picture, [matrix, blur, shader], copy].
+    def tint_sprite(spr, matrix, blur, shader = nil)
+      m = matrix.nil? && blur <= 0 && shader.nil? ? nil : [matrix, blur, shader]
       @tinted ||= []
       return if m.nil? && @tinted.empty?
       @tinted.reject! do |r|
@@ -913,7 +913,10 @@ class RenpyVN
       recolour(copy, src, m)
       # A movie's frames change under the copy: tick_movies redoes it.
       movie[:tint] = [copy, m] unless movie.nil?
-      $stderr.puts "[RENPY-ATL] #{matrix.nil? ? 'blur: a picture drawn blurred' : 'matrixcolor: a picture drawn through its matrix'}" if rec.nil?
+      if rec.nil?
+        what = !shader.nil? ? "shader: a picture drawn through its shader" : (matrix.nil? ? "blur: a picture drawn blurred" : "matrixcolor: a picture drawn through its matrix")
+        $stderr.puts "[RENPY-ATL] #{what}"
+      end
       @tinted.delete(rec) unless rec.nil?
       @tinted.push([spr, src, m, copy])
       # Assigning a bitmap resets the sprite's source rectangle.
@@ -923,10 +926,43 @@ class RenpyVN
       spr.src_rect = RGSS::Rect.new(keep[0], keep[1], keep[2], keep[3])
     end
 
-    # src into copy, blurred by m[1] and then through the matrix m[0].
+    # src into copy: blurred by m[1], through the shader m[2] (Shader.effect)
+    # and then through the matrix m[0]. A shader that cannot run is left out.
     def recolour(copy, src, m)
-      copy._blur_blt(src, m[1]) if m[1] > 0
-      copy._matrix_blt(m[1] > 0 ? copy : src, *m[0]) unless m[0].nil?
+      from = src
+      if m[1] > 0
+        copy._blur_blt(src, m[1])
+        from = copy
+      end
+      sh = m[2]
+      unless sh.nil?
+        uniforms = Renpy::Shader.standard(src.width, src.height, @shader_clock.to_i / 60.0) + sh[2]
+        if copy._shader_blt(from, sh[0], sh[1], uniforms)
+          from = copy
+        elsif !@shader_failed
+          @shader_failed = true
+          $stderr.puts "[RENPY-SHADER] a shader did not run (no GL here, or it does not build); pictures are drawn without"
+        end
+      end
+      if !m[0].nil?
+        copy._matrix_blt(from, *m[0])
+      elsif !from.equal?(copy)
+        copy.clear
+        copy.blt(0, 0, src, RGSS::Rect.new(0, 0, src.width, src.height))
+      end
+    end
+
+    # Every frame: the clock u_time reads, and each picture whose shader
+    # reads it drawn again (a movie's is redrawn by tick_movies).
+    def tick_shaders
+      @shader_clock = @shader_clock.to_i + 1
+      return if @tinted.nil?
+      @tinted.each do |r|
+        sh = r[2][2]
+        next if sh.nil? || !sh[3] || r[0].disposed?
+        next if !@movies.nil? && @movies.any? { |mv| r[1].equal?(mv[:bitmap]) }
+        recolour(r[3], r[1], r[2])
+      end
     end
 
     # `contains` blocks: each is a transform of its own on a sprite of its

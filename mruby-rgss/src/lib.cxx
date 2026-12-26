@@ -41,6 +41,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -205,6 +206,7 @@ void log_bridge_write_stderr(const char* msg);
 void window_title_set(const char* title);
 const std::string& window_title_get();
 
+#include "rgss_shader.hxx"
 #include "rgss_video.hxx"
 
 #if defined(WIO_TERMINAL)
@@ -2863,6 +2865,83 @@ mrb_value bmp_blur_blt(mrb_state* M, V self) {
     }
   }
   return self;
+}
+
+static RgssShaderBackend g_shader = {};
+
+extern "C" void rgss_shader_install_backend(const RgssShaderBackend* backend) {
+  g_shader = backend ? *backend : RgssShaderBackend{};
+}
+
+// Bitmap#_shader_blt(src, vertex, fragment, uniforms): draw `src` into this
+// bitmap, same size, through a GLSL ES 1.00 program (include/rgss_shader.hxx).
+// `uniforms` is text, one "name v v ..." line each. False -- and nothing
+// drawn -- when the build has no GL or the program does not build.
+mrb_value bmp_shader_blt(mrb_state* M, V self) {
+  Bitmap& dst = bmp_raw(M, self);
+  V src_v;
+  const char *vs, *fs, *us;
+  mrb_int vs_len, fs_len, us_len;
+  mrb_get_args(M, "osss", &src_v, &vs, &vs_len, &fs, &fs_len, &us, &us_len);
+  Bitmap& src = DataType<Bitmap>::get(M, src_v);
+  if (src.width != dst.width || src.height != dst.height) {
+    RClass* mod = mrb_module_get_id(M, MRB_SYM(RGSS));
+    RClass* err = mrb_class_get_under_id(M, mod, MRB_SYM(RGSSError));
+    mrb_raisef(M, err, "_shader_blt: size mismatch (self %dx%d, src %dx%d)",
+               dst.width, dst.height, src.width, src.height);
+  }
+  if (g_shader.run == nullptr)
+    return mrb_false_value();
+  const std::string vertex(vs, vs_len), fragment(fs, fs_len);
+  std::vector<std::string> names;
+  std::vector<std::vector<float>> values;
+  std::istringstream lines(std::string(us, us_len));
+  for (std::string line; std::getline(lines, line);) {
+    std::istringstream words(line);
+    std::string name;
+    if (!(words >> name))
+      continue;
+    names.push_back(name);
+    values.emplace_back();
+    for (float f; words >> f;)
+      values.back().push_back(f);
+  }
+  std::vector<RgssShaderUniform> uniforms;
+  for (size_t i = 0; i < names.size(); ++i)
+    uniforms.push_back({names[i].c_str(), static_cast<int>(values[i].size()),
+                        values[i].data()});
+  const int32_t w = src.width, h = src.height;
+  const size_t count = static_cast<size_t>(w) * h * 4;
+  std::vector<uint8_t> in(count), out(count);
+  for (int32_t y = 0; y < h; ++y) {
+    for (int32_t x = 0; x < w; ++x) {
+      int r, g, b, a;
+      bmp_read(src, x, y, r, g, b, a);
+      uint8_t* p = &in[(static_cast<size_t>(y) * w + x) * 4];
+      p[0] = static_cast<uint8_t>((r * a + 127) / 255);
+      p[1] = static_cast<uint8_t>((g * a + 127) / 255);
+      p[2] = static_cast<uint8_t>((b * a + 127) / 255);
+      p[3] = static_cast<uint8_t>(a);
+    }
+  }
+  if (!g_shader.run(vertex.c_str(), fragment.c_str(), in.data(), w, h,
+                    uniforms.data(), static_cast<int>(uniforms.size()),
+                    out.data()))
+    return mrb_false_value();
+  dst.dirty = true;
+  settle_for_access(dst);
+  for (int32_t y = 0; y < h; ++y) {
+    for (int32_t x = 0; x < w; ++x) {
+      const uint8_t* p = &out[(static_cast<size_t>(y) * w + x) * 4];
+      // Back to straight colour; a pixel left with no alpha keeps none.
+      const int a = p[3];
+      const auto straight = [a](int c) {
+        return a > 0 ? clamp_channel((c * 255 + a / 2) / a) : 0;
+      };
+      bmp_put(dst, x, y, straight(p[0]), straight(p[1]), straight(p[2]), a);
+    }
+  }
+  return mrb_true_value();
 }
 #endif  // !defined(WIO_TERMINAL)
 
@@ -14124,6 +14203,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
 #if !defined(WIO_TERMINAL)
       MRB_MT_ENTRY(bmp_matrix_blt, MRB_SYM(_matrix_blt), MRB_ARGS_REQ(17))  //
       MRB_MT_ENTRY(bmp_blur_blt, MRB_SYM(_blur_blt), MRB_ARGS_REQ(2))       //
+      MRB_MT_ENTRY(bmp_shader_blt, MRB_SYM(_shader_blt), MRB_ARGS_REQ(4))   //
 #endif
       MRB_MT_ENTRY(bmp_stretch_blt, MRB_SYM(stretch_blt),
                    MRB_ARGS_REQ(3) | MRB_ARGS_OPT(1))                     //

@@ -577,7 +577,7 @@ module Renpy
 
     # Transform properties read here; others are logged once.
     TRANSFORM_PROPS = %w[zoom xzoom yzoom rotate rotate_pad alpha crop xsize ysize xysize size subpixel function
-                         transform_anchor nearest additive matrixcolor blur].freeze
+                         transform_anchor nearest additive matrixcolor blur shader mesh mesh_pad].freeze
 
     # A Transform: its child cropped, sized, zoomed, turned and faded, in
     # that order. function(transform, st, at) sets its properties first and
@@ -589,7 +589,7 @@ module Renpy
         wait = Python.call_value(p["function"], [v, st, at], [], store)
         note_redraw(v, Expr.num(wait)) unless wait.nil?
       end
-      p.each_key { |k| note_once("Transform #{k}=: not applied") unless TRANSFORM_PROPS.include?(k) || PLACE_PROPS.include?(k) }
+      p.each_key { |k| note_once("Transform #{k}=: not applied") unless TRANSFORM_PROPS.include?(k) || PLACE_PROPS.include?(k) || k.start_with?("u_") }
       return new_render(0, 0) if d[:child].nil?
       r = render(d[:child], w, h, st, store, at)
       crop = p["crop"]
@@ -618,7 +618,8 @@ module Renpy
       note_once("Transform matrixcolor=: not a colour matrix; not applied") unless mc.nil? || (mc.is_a?(PyNative) && mc.kind == :matrix)
       mc = mc.is_a?(PyNative) && mc.kind == :matrix ? mc.data[:m] : nil
       blur = p["blur"].is_a?(Numeric) ? p["blur"].to_f : 0.0
-      r = new_render(r.data[:w], r.data[:h], matrix: [mc, blur], blits: [[r, 0, 0]]) unless mc.nil? && blur <= 0
+      sh = shader_effect(p)
+      r = new_render(r.data[:w], r.data[:h], matrix: [mc, blur, sh], blits: [[r, 0, 0]]) unless mc.nil? && blur <= 0 && sh.nil?
       alpha = p["alpha"]
       return r if !alpha.is_a?(Numeric) && r.data[:alpha].nil?
       faded = r.data.dup
@@ -633,6 +634,23 @@ module Renpy
     def self.alpha_of(v)
       return 1.0 unless v.is_a?(Numeric)
       v < 0 ? 0.0 : (v > 1 ? 1.0 : v)
+    end
+
+    # A Transform's shader= and u_...= as Shader.effect; nil without one.
+    def self.shader_effect(p)
+      return nil if p["shader"].nil?
+      names = Renpy::Shader.names(p["shader"])
+      if names.nil?
+        note_once("Transform shader=: not a name or a list of names; not applied")
+        return nil
+      end
+      uniforms = {}
+      p.each do |k, v|
+        next unless k.start_with?("u_")
+        f = Renpy::Shader.floats(v)
+        f.nil? ? note_once("Transform #{k}=: not a number, tuple or colour; not applied") : uniforms[k] = f
+      end
+      Renpy::Shader.effect(names, uniforms)
     end
 
     def self.note_once(msg)
@@ -702,8 +720,24 @@ module Renpy
         q = args[0]
         raise ExprError, "TypeError: subsurface needs (x, y, width, height)" unless q.is_a?(Array) && q.size == 4
         new_render(q[2], q[3], clip: true, blits: [[r, -q[0], -q[1]]])
-      when "add_shader", "add_uniform", "add_property"
-        note_once("Render.#{meth}(): shaders are not run here")
+      when "add_shader"
+        Expr.want_args(meth, args, 1, 1)
+        names = Renpy::Shader.names(args[0])
+        raise ExprError, "TypeError: add_shader() needs a shader's name" if names.nil?
+        d[:shaders] = (d[:shaders] || []) + names
+        nil
+      when "add_uniform"
+        Expr.want_args(meth, args, 2, 2)
+        f = Renpy::Shader.floats(args[1])
+        if f.nil?
+          note_once("Render.add_uniform(#{args[0]}): not a number, tuple or colour; not applied")
+        else
+          d[:uniforms] = {} if d[:uniforms].nil?
+          d[:uniforms][args[0].to_s] = f
+        end
+        nil
+      when "add_property"
+        note_once("Render.add_property(#{args[0]}): not applied")
         nil
       else nil # add_focus, depends_on
       end
@@ -1032,6 +1066,18 @@ class RenpyVN
         clip = clip.nil? ? box : [greater(clip[0], box[0]), greater(clip[1], box[1]), lesser(clip[2], box[2]), lesser(clip[3], box[3])]
         return if clip[2] <= clip[0] || clip[3] <= clip[1]
       end
+      sh = d[:shaders].nil? ? nil : Renpy::Shader.effect(d[:shaders], d[:uniforms] || {})
+      return put_body(dst, d, x, y, zx, zy, alpha, clip) if sh.nil?
+      w = (d[:w] * zx).round
+      h = (d[:h] * zy).round
+      return if w < 1 || h < 1
+      flat = temp(w, h)
+      put_body(flat, d, 0, 0, zx, zy, 255, nil)
+      put_effect(dst, flat, [nil, 0.0, sh], x, y, alpha, clip)
+    end
+
+    # A Render without the shader Render.add_shader gave it.
+    def put_body(dst, d, x, y, zx, zy, alpha, clip)
       return put_turned(dst, d, x, y, zx, zy, alpha, clip) unless d[:rotate].nil?
       return put_matrixed(dst, d, x, y, zx, zy, alpha, clip) unless d[:matrix].nil?
       z = d[:zoom]
@@ -1171,11 +1217,30 @@ class RenpyVN
       return if w < 1 || h < 1
       flat = temp(w, h)
       put(flat, d[:blits][0][0], 0, 0, zx, zy, 255, nil)
+      put_effect(dst, flat, d[:matrix], x, y, alpha, clip)
+    end
+
+    # flat onto dst through m, [matrix, blur, Shader.effect].
+    def put_effect(dst, flat, m, x, y, alpha, clip)
+      w = flat.width
+      h = flat.height
       out = temp(w, h)
-      m = d[:matrix]
-      out._blur_blt(flat, m[1]) if m[1] > 0
-      out._matrix_blt(m[1] > 0 ? out : flat, *m[0]) unless m[0].nil?
-      put_bitmap(dst, out, x, y, 1.0, 1.0, alpha, clip)
+      from = flat
+      if m[1] > 0
+        out._blur_blt(flat, m[1])
+        from = out
+      end
+      sh = m[2]
+      unless sh.nil?
+        # A screen is drawn when something changes, so u_time stands still.
+        if out._shader_blt(from, sh[0], sh[1], Renpy::Shader.standard(w, h, 0.0) + sh[2])
+          from = out
+        else
+          Renpy::PyLib.note_once("a shader did not run (no GL here, or it does not build); drawn without")
+        end
+      end
+      out._matrix_blt(from, *m[0]) unless m[0].nil?
+      put_bitmap(dst, m[0].nil? ? from : out, x, y, 1.0, 1.0, alpha, clip)
     end
 
     # A turned Render: its one child drawn flat, turned about its middle and

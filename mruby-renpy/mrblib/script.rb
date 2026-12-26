@@ -1492,6 +1492,23 @@ module Renpy
           n.is_a?(Numeric) ? props[k] = n.to_f : ignored.push(k)
           next
         end
+        if k == "shader" || k.start_with?("u_")
+          # [part names, uniforms]: the parts are registered after images load.
+          lit = ColorMatrix.literal(v)
+          got = lit == :bad ? nil : (k == "shader" ? Shader.names(lit) : Shader.floats(lit))
+          if got.nil?
+            ignored.push(k)
+          else
+            props["shader"] ||= [[], {}]
+            if k == "shader"
+              props["shader"][0] = got
+            else
+              props["shader"][1][k] = got
+            end
+          end
+          next
+        end
+        next if k == "mesh" || k == "mesh_pad"
         n = Expr.value(v, {})
         if IMAGE_PROPS.include?(k) && n.is_a?(Numeric)
           props[k] = n.to_f
