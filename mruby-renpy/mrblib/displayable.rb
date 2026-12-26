@@ -102,7 +102,7 @@ module Renpy
     # Displayable constructors besides Solid, Null and MouseDisplayable.
     DISP_CALLS = %w[Image Text Transform Composite LiveComposite Fixed HBox VBox Crop LiveCrop Flatten Tile LiveTile
                     Frame DynamicDisplayable Model renpy.displayable im.Scale im.FactorScale im.Flip im.Crop].freeze
-    WIDGET_CALLS = (DISP_CALLS + ColorMatrix::NAMES +
+    WIDGET_CALLS = (DISP_CALLS + ColorMatrix::NAMES + Stage::CALLS +
                     %w[_widget renpy.map_event renpy.get_mouse_pos renpy.get_physical_size define.move_transitions
                        im.Grayscale im.Sepia]).freeze
     # Where a displayable goes in the space it is given.
@@ -364,6 +364,7 @@ module Renpy
     def self.widget_call(name, args, kw, store)
       return disp_call(name, args, kw, store) if DISP_CALLS.include?(name)
       return color_matrix(name, args, kw) if ColorMatrix::NAMES.include?(name)
+      return Stage.call(name, args) if Stage::CALLS.include?(name)
       case name
       when "im.Grayscale", "im.Sepia"
         Expr.want_args(name, args, 1, 1)
