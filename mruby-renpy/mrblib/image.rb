@@ -1121,8 +1121,8 @@ class RenpyVN
     end
 
     # `contains` blocks: each is a transform of its own on a sprite of its
-    # own, laid out in the screen-sized box of its parent, whose sprite
-    # stays hidden. A record is [parent sprite, parent player, [[sprite,
+    # own, laid out in the screen-sized box of its parent and drawn through
+    # the parent's transforms, whose sprite stays hidden. A record is [parent sprite, parent player, [[sprite,
     # player], ...], the stills an ATL transition's children pick from].
     def take_contains(spr, player)
       bodies = player.take_contains
@@ -1142,7 +1142,8 @@ class RenpyVN
           k.dispose
           next
         end
-        kids.push([k, Renpy::ATL.new(body, "contains #{i + 1}", w, h, k.bitmap.width, k.bitmap.height, "topleft")])
+        pl = Renpy::ATL.new(body, "contains #{i + 1}", w, h, k.bitmap.width, k.bitmap.height, "topleft")
+        kids.push([k, Renpy::Nest.new([pl], player)])
       end
       $stderr.puts "[RENPY-ATL] contains: #{kids.size} of #{bodies.size} children"
       rec = [spr, player, kids, @atl_pick]
@@ -1160,17 +1161,13 @@ class RenpyVN
     end
 
     def place_kids(rec, dt)
-      ox, oy = rec[1].box_origin(RGSS::Graphics.width, RGSS::Graphics.height)
       rec[2].each do |k, pl|
         pl.advance(dt) unless pl.done? && dt > 0
         src = pl.take_child
         kid_child(k, src, rec[3]) unless src.nil?
         @atl_pick = rec[3]
-        apply_atl(k, pl)
+        apply_nest(k, pl)
         @atl_pick = nil
-        k.x += ox.round
-        k.y += oy.round
-        k.opacity = (k.opacity * rec[1].alpha).round
       end
     end
 
