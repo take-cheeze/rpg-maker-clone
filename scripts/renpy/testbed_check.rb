@@ -5254,6 +5254,50 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# blur, and matrixcolor arguments from a transform's own and the store.
+EFFECTS_SRC = <<~'RPY'
+  image bg a = Solid("#888")
+  image bars = Composite((300, 300), (0, 0), Transform(Solid("#f00"), crop=(0, 0, 100, 300)), (100, 0), Transform(Solid("#0f0"), crop=(0, 0, 100, 300)), (200, 0), Transform(Solid("#00f"), crop=(0, 0, 100, 300)))
+  image soft bars = Transform("bars", blur=30)
+  define night = "#4060c0"
+  transform tinted(c):
+      matrixcolor TintMatrix(c)
+  transform dusk:
+      matrixcolor TintMatrix(night) * SaturationMatrix(0.5)
+  label start:
+      scene bg a
+      show soft bars at topleft
+      show bars at top, tinted("#ff0") as t
+      show bars at topright, dusk as d
+      show bars at left as b:
+          linear 0.5 blur 16
+      "effects"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", EFFECTS_SRC)
+  proj = Renpy::Project.new(tmp)
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    3.times { scene.update }
+  end
+  errs = []
+  ["[RENPY-IMAGE] soft bars: transform blur=30.0 of composite", '[RENPY-AT] t tinted("#ff0") 640,0', "[RENPY-AT] d dusk 1280,0",
+   "[RENPY-ATL] b (show block): linear 0.5 blur 16", "[RENPY-ATL] blur: a picture drawn blurred",
+   "[RENPY-DIALOGUE] effects"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
+  errs.push "two matrices expected: #{log.scan('matrixcolor: a picture drawn').size}" unless log.scan("matrixcolor: a picture drawn").size == 2
+  errs.push "something was left out: #{log[/^.*(ignored|not read|not applied|not a number).*$/]}" if log.match?(/ignored|not read|not applied|not a number/)
+  if errs.empty?
+    puts "== Blur and matrix arguments"
+    puts "  ok: blur on a Transform image and in ATL; matrixcolor from a transform argument and a store name"
+  else
+    errs.each { |m| warn "  FAIL #{m}" }
+    warn log
+    exit 1
+  end
+end
+
 # Video: Movie images and renpy.movie_cutscene over a stand-in for the
 # decoder (RGSS.video_*), which gives 12 frames a pass.
 VIDEO_SRC = <<~RPY

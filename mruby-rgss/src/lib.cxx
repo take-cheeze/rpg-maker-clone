@@ -2793,6 +2793,77 @@ mrb_value bmp_matrix_blt(mrb_state* M, V self) {
   }
   return self;
 }
+
+// One box-blur pass over `n` premultiplied pixels `stride` apart.
+static void box_pass(const float* in, float* out, int n, int stride, int r) {
+  for (int c = 0; c < 4; ++c) {
+    float sum = 0;
+    for (int i = -r; i <= r; ++i)
+      sum += in[(i < 0 ? 0 : (i >= n ? n - 1 : i)) * stride + c];
+    for (int i = 0; i < n; ++i) {
+      out[i * stride + c] = sum / (2 * r + 1);
+      const int add = i + r + 1, drop = i - r;
+      sum += in[(add >= n ? n - 1 : add) * stride + c] -
+             in[(drop < 0 ? 0 : drop) * stride + c];
+    }
+  }
+}
+
+// Bitmap#_blur_blt(src, radius): copy `src` into this bitmap, same size,
+// blurred (Ren'Py's blur). Three box passes each way stand in for a
+// Gaussian; colour is premultiplied so clear pixels do not darken edges.
+mrb_value bmp_blur_blt(mrb_state* M, V self) {
+  Bitmap& dst = bmp_raw(M, self);
+  V src_v;
+  mrb_float radius;
+  mrb_get_args(M, "of", &src_v, &radius);
+  Bitmap& src = DataType<Bitmap>::get(M, src_v);
+  if (src.width != dst.width || src.height != dst.height) {
+    RClass* mod = mrb_module_get_id(M, MRB_SYM(RGSS));
+    RClass* err = mrb_class_get_under_id(M, mod, MRB_SYM(RGSSError));
+    mrb_raisef(M, err, "_blur_blt: size mismatch (self %dx%d, src %dx%d)",
+               dst.width, dst.height, src.width, src.height);
+  }
+  const int w = src.width, h = src.height;
+  int r = static_cast<int>(radius / 2 + 0.5);
+  if (r > 64)
+    r = 64;
+  std::vector<float> a(static_cast<size_t>(w) * h * 4), b(a.size());
+  for (int32_t y = 0; y < h; ++y) {
+    for (int32_t x = 0; x < w; ++x) {
+      int pr, pg, pb, pa;
+      bmp_read(src, x, y, pr, pg, pb, pa);
+      float* p = &a[(static_cast<size_t>(y) * w + x) * 4];
+      p[0] = pr * pa / 255.0f;
+      p[1] = pg * pa / 255.0f;
+      p[2] = pb * pa / 255.0f;
+      p[3] = static_cast<float>(pa);
+    }
+  }
+  if (r > 0) {
+    for (int pass = 0; pass < 3; ++pass) {
+      for (int32_t y = 0; y < h; ++y)
+        box_pass(&a[static_cast<size_t>(y) * w * 4],
+                 &b[static_cast<size_t>(y) * w * 4], w, 4, r);
+      for (int32_t x = 0; x < w; ++x)
+        box_pass(&b[static_cast<size_t>(x) * 4], &a[static_cast<size_t>(x) * 4],
+                 h, w * 4, r);
+    }
+  }
+  dst.dirty = true;
+  settle_for_access(dst);
+  for (int32_t y = 0; y < h; ++y) {
+    for (int32_t x = 0; x < w; ++x) {
+      const float* p = &a[(static_cast<size_t>(y) * w + x) * 4];
+      const float k = p[3] > 0 ? 255.0f / p[3] : 0;
+      bmp_put(dst, x, y, clamp_channel(static_cast<int>(p[0] * k + 0.5f)),
+              clamp_channel(static_cast<int>(p[1] * k + 0.5f)),
+              clamp_channel(static_cast<int>(p[2] * k + 0.5f)),
+              clamp_channel(static_cast<int>(p[3] + 0.5f)));
+    }
+  }
+  return self;
+}
 #endif  // !defined(WIO_TERMINAL)
 
 // RGSS Bitmap#gradient_fill_rect(rect, color1, color2, vertical=false) or
@@ -14052,6 +14123,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(bmp_tone_blt, MRB_SYM(tone_blt), MRB_ARGS_REQ(2))  //
 #if !defined(WIO_TERMINAL)
       MRB_MT_ENTRY(bmp_matrix_blt, MRB_SYM(_matrix_blt), MRB_ARGS_REQ(17))  //
+      MRB_MT_ENTRY(bmp_blur_blt, MRB_SYM(_blur_blt), MRB_ARGS_REQ(2))       //
 #endif
       MRB_MT_ENTRY(bmp_stretch_blt, MRB_SYM(stretch_blt),
                    MRB_ARGS_REQ(3) | MRB_ARGS_OPT(1))                     //

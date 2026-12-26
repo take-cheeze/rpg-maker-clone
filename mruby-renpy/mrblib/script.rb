@@ -1487,6 +1487,11 @@ module Renpy
           m.nil? ? ignored.push(k) : props[k] = m
           next
         end
+        if k == "blur"
+          n = Expr.value(v, {})
+          n.is_a?(Numeric) ? props[k] = n.to_f : ignored.push(k)
+          next
+        end
         n = Expr.value(v, {})
         if IMAGE_PROPS.include?(k) && n.is_a?(Numeric)
           props[k] = n.to_f
