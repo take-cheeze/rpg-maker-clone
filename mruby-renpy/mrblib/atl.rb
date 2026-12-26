@@ -1046,6 +1046,63 @@ module Renpy
       out.select { |_, v| v.is_a?(Numeric) }
     end
 
+    # A Transform object's properties (values, not source) as instructions;
+    # its function runs as a `function` statement does.
+    def self.object_instrs(props, label)
+      pairs = []
+      out = []
+      props.each do |k, v|
+        next if v.nil?
+        if k == "function"
+          out.push([:function, v])
+          next
+        end
+        got = object_pairs(k, v)
+        got.nil? ? $stderr.puts("[RENPY-ATL] #{label}: #{k}=#{Expr.repr(v)}: not applied") : pairs.concat(got)
+      end
+      pairs.empty? ? out : [[:set, pairs]] + out
+    end
+
+    def self.object_pairs(k, v)
+      if k == "matrixcolor"
+        return v.is_a?(PyNative) && v.kind == :matrix ? [[k, v.data[:m]]] : nil
+      end
+      if Stage::VALUES.include?(k)
+        got = Stage.value(k, v)
+        return got == :bad ? nil : [[k, [:value, got]]]
+      end
+      if k == "shader"
+        names = Shader.names(v)
+        return names.nil? ? nil : [[k, names]]
+      end
+      if Shader.input?(k)
+        f = Shader.value(k, v)
+        return f.nil? ? nil : [[k, f]]
+      end
+      props([k, literal(v)])
+    end
+
+    # A value as ATL writes it.
+    def self.literal(v)
+      case v
+      when nil then "None"
+      when true then "True"
+      when false then "False"
+      when Array then "(#{v.map { |x| literal(x) }.join(', ')})"
+      when String then v.inspect
+      else v.to_s
+      end
+    end
+
+    # Several transforms on one image, the innermost first: what they set at
+    # once in that order, then what takes time side by side.
+    def self.chain(lists)
+      still, timed = lists.partition { |l| l.all? { |i| i[0] == :set } }
+      out = still.flatten(1)
+      return out if timed.empty?
+      out + (timed.size == 1 && out.empty? ? timed[0] : [[:parallel, timed]])
+    end
+
     # A fresh run through one instruction list: its step, time into that
     # step, an interpolation's [from, to], repeat counts and nested runs.
     def self.thread
@@ -1653,7 +1710,9 @@ module Renpy
       store = PyRef.store || {}
       given = function_props
       t = PyLib.disp("Transform", { child: nil, props: given.dup })
-      r = Python.call_value(Expr.value(src, store), [t, st, @elapsed], [], store)
+      fn = src.is_a?(String) ? Expr.value(src, store) : src
+      src = "of a Transform" unless src.is_a?(String)
+      r = Python.call_value(fn, [t, st, @elapsed], [], store)
       pairs = ATL.function_pairs(t.data[:props], given)
       polar = pairs.any? { |p, _| POLAR.include?(p) }
       sync_polar if polar && !@polar

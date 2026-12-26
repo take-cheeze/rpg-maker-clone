@@ -303,8 +303,10 @@ module Renpy
       Stage.mul(Stage.about(Stage.scale(k, k, 1), w / 2.0, h / 2.0), m)
     end
 
-    # One of Stage::VALUES as the script gives it now.
+    # One of Stage::VALUES as the script gives it now, or [:value, v] read
+    # already.
     def space_of(name, v)
+      return v[1] if v[0] == :value
       scope = (PyRef.store || {}).dup
       (v[2] || {}).each { |k, x| scope[k] = x }
       got = Stage.value(name, Expr.value(v[1], scope))

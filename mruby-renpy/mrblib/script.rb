@@ -688,7 +688,11 @@ module Renpy
     return [] if i.nil?
     rest = words[(i + 1)..]
     cut = rest.index { |w| SHOW_PROPS.include?(w) } || rest.size
-    clause = rest[0...cut].join(" ")
+    transform_names(rest[0...cut].join(" "))
+  end
+
+  # The transforms of an at clause, split at its outer commas.
+  def self.transform_names(clause)
     names = []
     buf = ""
     depth = 0

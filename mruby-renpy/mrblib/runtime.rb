@@ -2568,22 +2568,19 @@ class RenpyVN
       $stderr.puts "[RENPY-SHOW] behind #{rest[0...stop].join(' ')}"
     end
 
-    # The transform a show leaves its tag under: its ATL block, else the
-    # last ATL name in its `at` clause, else the last built-in one; with no
-    # `at`, the tag's previous one, else default.
+    # What a show leaves its tag under: the transforms of its `at` clause and
+    # its ATL block, listed innermost first, else the last built-in one; with
+    # neither, the tag's previous one, else default.
     def pick_transform(desc, prev, atl_key = nil)
-      return atl_key if @project.transforms.key?(atl_key)
       names = Renpy.show_at(desc)
-      return prev || "default" if names.empty?
-      known = nil
-      names.each do |n|
-        if transform_known?(n)
-          known = n unless Renpy::TRANSFORMS.key?(n) && !known.nil? && !Renpy::TRANSFORMS.key?(known)
-        else
-          $stderr.puts "[RENPY] at: unknown transform #{n.inspect}; not applied"
-        end
-      end
-      known || "default"
+      block = @project.transforms.key?(atl_key)
+      return prev || "default" if names.empty? && !block
+      known, unknown = names.partition { |n| transform_known?(n) }
+      unknown.each { |n| $stderr.puts "[RENPY] at: unknown transform #{n.inspect}; not applied" }
+      # The caller starts the others from a built-in one's place.
+      moving = known.reject { |n| Renpy::TRANSFORMS.key?(n) }
+      moving.push(atl_key) if block
+      moving.empty? ? known.last || "default" : moving.join(", ")
     end
 
     # Moves the tag's sprite to where its (known) transform puts its bitmap,
