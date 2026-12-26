@@ -42,7 +42,8 @@ class NScripter
       @index = 0
       @heading = title.empty? ? [] : [title]
       @heading += text.split("\n")
-      @rows = [[labels[0], true], [labels[1], false]]
+      @rows = [[labels[0], true]]
+      @rows << [labels[1], false] if labels.size > 1
       @sprite.visible = true
       draw
     end

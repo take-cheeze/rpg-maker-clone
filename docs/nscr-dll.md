@@ -36,5 +36,5 @@ If Wine stops at once, start it with a clean environment:
 - The DLL is in another process: it gets no game window, and cannot reach NScripter's own.
 - A layer's `Finalize` is not called.
 - An effect that runs 10 seconds over its time is stopped.
-- `nslua.dll` works only inside NScripter and is not supported.
+- `nslua.dll` is never called: the engine runs `system.lua` itself, without the drawing functions (`NSD...`).
 - The web page runs a game's own DLLs in the emulator by itself, as for [RPG Maker](rgss-dll.md#in-the-browser).
