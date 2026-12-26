@@ -42,17 +42,17 @@ module NScr
     # Settings and features that change nothing this interpreter models; their
     # arguments are skipped.
     NOOPS = %w[
-      abssetcursor arc autoclick automode automode_time autosaveoff autosaveon
-      bcursor bdown bgmdownmode bgmfadein bgmfadeout btndown chvol clickvoice
-      defaultfont defbgmvol defmp3vol defsevol defvoicevol deletemenu effectcut
+      abssetcursor arc autoclick automode autosaveoff autosaveon bcursor bdown
+      bgmdownmode bgmfadein bgmfadeout btndown chvol clickvoice defaultfont
+      defbgmvol defmp3vol defsevol defvoicevol deletemenu effectcut
       erasetextbtn erasetextwindow filelog globalon insertmenu intlimit
       kidokumode kidokuskip killmenu labellog linepage linkcolor lookbackbutton
       lookbackcolor lookbackflush lookbackvoice maxkaisoupage menu_full
       menu_window menuselectcolor menuselectvoice menusetwindow mode_ext
-      mode_saya mode_wave_demo mousecursor mp3fadeout nsa nsadir play playonce
-      r_trap resetmenu roff rubyoff rubyon savedir saveoff saveon savepoint
-      selectcolor selectvoice setcursor shadedistance spfont textspeeddefault
-      versionstr voicevol windowback windoweffect
+      mode_saya mode_wave_demo mousecursor mp3fadeout nsa nsadir ofscpy play
+      playonce r_trap resetmenu roff rubyoff rubyon savedir saveoff saveon
+      savepoint selectcolor selectvoice setcursor shadedistance spfont
+      textspeeddefault versionstr voicevol windowback windoweffect
     ].freeze
 
     GLOBALS_FILE = "nscr_global.sav".freeze
@@ -74,7 +74,18 @@ module NScr
     # lets go of it (#release_key): scripts loop on it to wait for that.
     attr_reader :last_key
 
+    # Auto mode: whether the player has it on, how long it shows a page in ms
+    # (negative: for each character), and the characters shown at the last
+    # click wait.
+    attr_accessor :auto
+    attr_reader :auto_ms, :said_chars
+    # What getret answers next.
+    attr_writer :ret_int
+
     LOG_PAGES = 50
+    AUTO_MS = 3_000
+    # File types read without the plugin that a script declares for them.
+    PLUGIN_TYPES = %w[png jpg jpeg bmp spb wav ogg mp3 mid nbz].freeze
 
     # dir: the game directory `fchk` looks files up in, or nil.
     def initialize(script, dir = nil)
@@ -122,6 +133,15 @@ module NScr
       @text_wait = nil
       @skipping = false
       @reported = {}
+      @auto = false
+      @auto_ms = AUTO_MS
+      @said_chars = 0
+      @ret_int = 0
+      @ret_str = ""
+      @dlls = nil
+      @unknown_dlls = {}
+      @scene_monocro = nil
+      @scene_nega = 0
       @mouse_down = false
       @mouse_x = 0
       @mouse_y = 0
@@ -184,6 +204,7 @@ module NScr
 
     # Runs until something has to wait. Returns the wait:
     #   [:click, text]     a click; `text` is what was shown since the last wait
+    #                      (an `lrclick` adds true: a right click ends it)
     #   [:select, rows]    a choice; rows are [x, y, text]; answer with #choose
     #   [:button, pairs, picture, areas]  a button; pairs are [sprite, button]
     #                      and areas [button, x, y, w, h, sx, sy] of `picture`
@@ -1022,7 +1043,9 @@ module NScr
       when "lrclick"
         skip_statement
         @jumped = true
-        return click_wait(nil)
+        # a right click ends it too, and makes this 0
+        @ret_int = 1
+        return click_wait(nil) + [true]
       when "isdown"
         assign(var_target, @mouse_down ? 1 : 0)
       when "getmousepos"
@@ -1043,11 +1066,33 @@ module NScr
         @button_keys[name] = true
       when "skipoff"
         @skipping = false
+        @auto = false
         @ops << [:skipoff]
       when "itoa2"
         target = var_target
         comma!
         assign(target, Interpreter.wide_number(num_expr))
+      when "automode_time"
+        @auto_ms = num_expr
+      when "spi", "soundpressplgin"
+        declare_plugin(str_expr)
+      when "exec_dll"
+        exec_dll(str_expr)
+      when "getret"
+        target = var_target
+        assign(target, target[0] == :str ? @ret_str : @ret_int)
+      when "monocro"
+        cmd_monocro
+      when "nega"
+        @scene_nega = num_expr
+        @ops << [:nega, @scene_nega]
+      when "blt"
+        v = numbers(8)
+        if @btn_image.nil?
+          report("blt: no btndef picture")
+        else
+          @ops << [:blt, @btn_image, v]
+        end
       when "isfull"
         assign(var_target, 0)
       when "texthide"
@@ -1274,7 +1319,7 @@ module NScr
         @page.each { |ch| text += ch[2] }
         assign(var_target, text)
       when "isskip"
-        assign(var_target, @skipping ? 1 : 0)
+        assign(var_target, @skipping ? 1 : (@auto ? 2 : 0))
       when "checkkey"
         target = var_target
         comma!
@@ -1678,6 +1723,8 @@ module NScr
       @scene_ld = {}
       @scene_sprites = {}
       @scene_bgm = nil
+      @scene_monocro = nil
+      @scene_nega = 0
       @ops << [:reset]
       new_page
       jump_label("start")
@@ -1753,6 +1800,7 @@ module NScr
     end
 
     def click_wait(after)
+      @said_chars = NScr.utf8_chars(@text_log).size
       @after_click = after
       text = @text_log
       @text_log = ""
@@ -1763,6 +1811,7 @@ module NScr
     # which leaves the text line until its `return`.
     def text_wait(after)
       return click_wait(after) if @textgosub.nil?
+      @said_chars = NScr.utf8_chars(@text_log).size
       text = @text_log
       @text_log = ""
       @ops << [:said, text] unless text.empty?
@@ -2103,6 +2152,44 @@ module NScr
       [:delay, ms, true]
     end
 
+    # Whether the script's own click wait (`textgosub`) is running.
+    def text_waiting?
+      @stack.any? { |f| f[0] == :gosub && f[6] }
+    end
+
+    # spi "name.spi|EXT", soundpressplgin "name.dll|EXT"
+    def declare_plugin(spec)
+      bar = spec.index("|")
+      type = bar.nil? ? "" : spec[bar + 1, spec.size - bar - 1].downcase
+      return if PLUGIN_TYPES.include?(type)
+      report("plugin #{spec}: its files are not read")
+    end
+
+    # A DLL is never run: getret answers what dll.txt says for it, else 0 and
+    # an empty string.
+    def exec_dll(call)
+      @dlls = DllResults.load(@dir) if @dlls.nil?
+      name = DllResults.name_of(call)
+      found = @dlls[name]
+      @ret_int = found.nil? ? 0 : found[0]
+      @ret_str = found.nil? ? "" : found[1]
+      return unless found.nil? && !@unknown_dlls.key?(name)
+      @unknown_dlls[name] = true
+      report("exec_dll #{call}: not run; #{DllResults::FILE} can say what #{name} answers")
+    end
+
+    # monocro #rrggbb, or off
+    def cmd_monocro
+      skip_ws
+      if word_at?("off")
+        @pos += 3
+        @scene_monocro = nil
+      else
+        @scene_monocro = str_expr
+      end
+      @ops << [:monocro, @scene_monocro]
+    end
+
     def button_done(key)
       @last_key = key
       @button_took = @clock_ms - @button_since
@@ -2288,7 +2375,7 @@ module NScr
         suppress_newline: @suppress_newline, select: @select, button_target: @button_target,
         held: @held, page: @page, bg: @scene_bg, ld: @scene_ld, sprites: @scene_sprites,
         bgm: @scene_bgm, scene_window: @scene_window, transmode: @scene_transmode,
-        underline: @scene_underline
+        underline: @scene_underline, monocro: @scene_monocro, nega: @scene_nega
       }
     end
 
@@ -2345,6 +2432,8 @@ module NScr
       @scene_window = d[:scene_window]
       @scene_transmode = d[:transmode]
       @scene_underline = d[:underline]
+      @scene_monocro = d[:monocro]
+      @scene_nega = d[:nega] || 0
       jump_to(d[:line], d[:pos])
       rebuild_screen
       return if @loadgosub.nil?
@@ -2360,6 +2449,8 @@ module NScr
       @ops << [:reset] << [:bgm_stop] << [:se_stop, -1] << [:clear]
       @ops << [:transmode, @scene_transmode] unless @scene_transmode.nil?
       @ops << [:underline, @scene_underline] unless @scene_underline.nil?
+      @ops << [:monocro, @scene_monocro] unless @scene_monocro.nil?
+      @ops << [:nega, @scene_nega] if @scene_nega != 0
       @ops << @scene_window unless @scene_window.nil?
       @ops << [:bg, @scene_bg] unless @scene_bg.nil?
       @scene_ld.each { |pos, spec| @ops << [:ld, pos, spec] }

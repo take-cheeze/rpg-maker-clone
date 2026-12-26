@@ -36,6 +36,7 @@ class NScripter
     @done = false
     @hits = {}
     @button_from = 0
+    @auto_from = 0
   end
 
   def start
@@ -74,8 +75,15 @@ class NScripter
     @interp.mouse_y = RGSS::Input.mouse_y || 0
     cancel = cancel?
     return update_menu(clicked, cancel) if @menu.open?
+    # any input takes auto mode off, and does what it does besides
+    @interp.auto = false if @interp.auto && (clicked || cancel || confirm?)
     begin_wait if @wait.nil?
     return if @wait.nil? || @menu.open?
+    if cancel && @wait[0] == :click && @wait[2]
+      @interp.ret_int = 0
+      answer
+      return
+    end
     if cancel && (@wait[0] == :click || @wait[0] == :select) && @interp.menu?
       @menu.open("rmenu", false)
       return
@@ -87,7 +95,7 @@ class NScripter
         @menu.open("lookback", true)
         return
       end
-      return unless @auto || clicked || confirm? || skipping?
+      return unless @auto || clicked || confirm? || skipping? || auto_due?
       # the first click shows the rest of the page, the next one goes on
       if @screen.revealing? && !@auto && !skipping?
         @screen.finish_reveal
@@ -138,6 +146,16 @@ class NScripter
     @skip || RGSS::Input.press?(RGSS::Input::CTRL)
   end
 
+  # Whether auto mode has shown the page for its time, counted from when all of
+  # it is there.
+  def auto_due?
+    return false unless @interp.auto
+    @auto_from = now_ms if @screen.revealing?
+    ms = @interp.auto_ms
+    ms = -ms * @interp.said_chars if ms < 0
+    now_ms - @auto_from >= ms
+  end
+
   def pressed?(key)
     RGSS::Input.trigger?(key) || RGSS::Input.repeat?(key)
   end
@@ -165,6 +183,9 @@ class NScripter
       return
     when :skip
       @skip = true
+    when :autoplay
+      @interp.auto = true
+      @auto_from = now_ms
     when :end
       $stderr.puts "[NSCR-END]"
       @done = true
@@ -199,6 +220,7 @@ class NScripter
       @skip = true
       answer
     when "automode"
+      @interp.auto = true
       answer
     when "rmenu", "save", "load", "lookback", "windowerase"
       @auto ? answer : @menu.open(kind, true)
@@ -238,6 +260,7 @@ class NScripter
 
   def begin_wait
     @wait = @interp.run
+    @auto_from = now_ms
     apply_ops
     @screen.finish_reveal if @auto || skipping? || @wait[0] != :click
     case @wait[0]
@@ -361,6 +384,7 @@ class NScripter
     return [-10, "ESC"] if @interp.esc_space && hit?(VK_ESC)
     return [-1, "RCLICK"] if cancel
     return [bexec ? -1 : 0, @skip ? "SKIP" : "CTRL"] if (bexec || text) && skipping?
+    return [bexec ? -1 : 0, "AUTO"] if (text || (bexec && @interp.text_waiting?)) && auto_due?
     limit = @interp.button_ms
     return nil if limit.nil? || limit < 0 || now_ms - @button_from < limit
     [@interp.wheel ? -5 : -2, "TIMEOUT"]
@@ -495,6 +519,19 @@ class NScripter
       # [axis, count, frames, frames done]
       @quake = nil
       @shot = nil
+      # monocro's colour and nega's mode, and the picture as they make it
+      @monocro = nil
+      @nega = 0
+      @filter = RGSS::Sprite.new(@viewport)
+      @filter.z = OVERLAY_Z - 1
+      @filter.visible = false
+      # what blt drew, until the next print
+      @blt = RGSS::Sprite.new(@viewport)
+      @blt.z = OVERLAY_Z
+      @blt.visible = false
+      @blt_source = nil
+      @blt_spec = nil
+      @effect_dlls = {}
       @effect = 10
       # the dissolve map of effects 15 / 18, the new picture of effect 17
       @mask = nil
@@ -708,6 +745,14 @@ class NScripter
       when :se_stop
         RGSS::Audio.se_stop
         RGSS::Audio.bgs_stop
+      when :monocro
+        hold_screen
+        @monocro = op[1].nil? ? nil : Screen.color(op[1])
+      when :nega
+        hold_screen
+        @nega = op[1]
+      when :blt
+        blt_picture(op[1], op[2])
       when :quake
         @quake = [op[1], op[2], op[3] * FRAME_RATE / 1000, 0]
       when :textshow
@@ -723,6 +768,9 @@ class NScripter
       when :underline
         @underline = op[1]
       when :reset
+        @monocro = nil
+        @nega = 0
+        clear_blt
         @page = []
         @history = []
         hold_screen
@@ -751,6 +799,7 @@ class NScripter
 
     # Shows what is pending without an effect.
     def show_now
+      refresh_filter
       drop_overlay
     end
 
@@ -913,6 +962,12 @@ class NScripter
     end
 
     def run_effect(number, ms, mask)
+      clear_blt
+      refresh_filter
+      if number == 99 && !@effect_dlls.key?(mask)
+        @effect_dlls[mask] = true
+        $stderr.puts "[NSCR] effect plugin #{mask.inspect} is not run; cross-fading"
+      end
       frames = ms * FRAME_RATE / 1000
       if !@holding || number == 1 || frames < 1
         drop_overlay
@@ -934,6 +989,100 @@ class NScripter
         @overlay.visible = true
         @effect = 10 if @mosaic.nil?
       end
+    end
+
+    # Redraws the picture under monocro and nega. As in NScripter it changes
+    # with the next print, not with the sprites.
+    def refresh_filter
+      old = @filter.bitmap
+      @filter.visible = false
+      @filter.bitmap = nil
+      old.dispose unless old.nil?
+      return if @monocro.nil? && @nega == 0
+      above = [@text, @back, @overlay, @blt]
+      shown = above.map { |sprite| sprite.visible }
+      above.each { |sprite| sprite.visible = false }
+      snap = RGSS::Graphics.snap_to_bitmap
+      above.each_with_index { |sprite, i| sprite.visible = shown[i] }
+      if snap.nil?
+        $stderr.puts "[NSCR] monocro / nega: the screen cannot be read here"
+        return
+      end
+      rgba = RGSS.bitmap_rgba(snap)
+      Screen.recolour(rgba, @monocro, @nega)
+      RGSS.bitmap_set_rgba(snap, rgba)
+      @filter.bitmap = snap
+      @filter.visible = true
+    end
+
+    # nega 1 inverts before monocro, 2 after it.
+    def self.recolour(rgba, colour, nega)
+      mono = !colour.nil?
+      red = mono ? colour.red.to_i : 0
+      green = mono ? colour.green.to_i : 0
+      blue = mono ? colour.blue.to_i : 0
+      i = 0
+      n = rgba.bytesize
+      while i < n
+        r = rgba.getbyte(i)
+        g = rgba.getbyte(i + 1)
+        b = rgba.getbyte(i + 2)
+        if nega == 1
+          r = 255 - r
+          g = 255 - g
+          b = 255 - b
+        end
+        if mono
+          y = (r * 77 + g * 151 + b * 28) >> 8
+          r = (y * red) >> 8
+          g = (y * green) >> 8
+          b = (y * blue) >> 8
+        end
+        if nega == 2
+          r = 255 - r
+          g = 255 - g
+          b = 255 - b
+        end
+        rgba.setbyte(i, r)
+        rgba.setbyte(i + 1, g)
+        rgba.setbyte(i + 2, b)
+        i += 4
+      end
+    end
+
+    # blt: part of the btndef picture straight onto the screen, which is the
+    # held one while a print is still to come.
+    def blt_picture(spec, v)
+      dx, dy, dw, dh, sx, sy, sw, sh = v
+      if dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0
+        $stderr.puts "[NSCR] blt #{v.join(",")}: only positive sizes are drawn"
+        return
+      end
+      if spec != @blt_spec
+        @blt_source.dispose unless @blt_source.nil?
+        @blt_source = load_image(spec, "copy", "blt")
+        @blt_spec = spec
+      end
+      return if @blt_source.nil?
+      if @holding
+        to = @overlay.bitmap
+      else
+        @blt.bitmap = RGSS::Bitmap.new(@w, @h) if @blt.bitmap.nil?
+        @blt.visible = true
+        to = @blt.bitmap
+      end
+      from = RGSS::Rect.new(sx, sy, sw, sh)
+      if dw == sw && dh == sh
+        to.blt(dx, dy, @blt_source, from)
+      else
+        to.stretch_blt(RGSS::Rect.new(dx, dy, dw, dh), @blt_source, from)
+      end
+    end
+
+    def clear_blt
+      return unless @blt.visible
+      @blt.visible = false
+      @blt.bitmap.clear
     end
 
     # The mask at the screen's size: a smaller one is tiled, a larger one cut.

@@ -119,7 +119,9 @@ module NScr
       data = NScr.map_bytes(data, @key) unless @key.nil? || e.type == NBZ
       case e.type
       when STORED
-        data
+        # `soundpressplgin "nbzplgin.dll|WAV"`: an NBZ under another name
+        packed = data.bytesize > 8 && data.byteslice(4, 3) == "BZh"
+        packed ? Bzip2.decode(data, 4, Archive.u32(data, 0)) : data
       when LZSS
         Archive.decode_lzss(data, e.original_size)
       when SPB

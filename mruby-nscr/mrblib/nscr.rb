@@ -52,6 +52,59 @@ module NScr
     listing[name.downcase]
   end
 
+  # What a game's DLL calls answer, from the dll.txt a player can put beside the
+  # script, in ONScripter's format: `[name.dll]`, then `ret = 1` and
+  # `str = "text"`.
+  module DllResults
+    FILE = "dll.txt".freeze
+
+    # { "name.dll" => [ret, str] }
+    def self.parse(text)
+      out = {}
+      entry = nil
+      text.split("\n").each do |line|
+        line = line.strip
+        if line.start_with?("[")
+          stop = line.index("]")
+          next if stop.nil?
+          name = line[1, stop - 1].downcase
+          # the first section of a name counts
+          entry = [0, ""]
+          out[name] = entry unless out.key?(name)
+          next
+        end
+        eq = line.index("=")
+        next if entry.nil? || eq.nil?
+        key = line[0, eq].strip
+        value = line[eq + 1, line.size - eq - 1].strip
+        if key == "ret"
+          entry[0] = value.to_i
+        elsif key == "str"
+          from = value.index("\"")
+          next if from.nil?
+          value = value[from + 1, value.size - from - 1]
+          to = value.index("\"")
+          entry[1] = to.nil? ? value : value[0, to]
+        end
+      end
+      out
+    end
+
+    def self.load(dir)
+      path = dir.nil? ? nil : NScr.find_file(dir, FILE)
+      path.nil? ? {} : parse(NScr.sjis_to_utf8(File.open(path, "rb") { |f| f.read }))
+    end
+
+    # `path\\name.dll/args` -> "name.dll"
+    def self.name_of(call)
+      slash = call.index("/")
+      name = slash.nil? ? call : call[0, slash]
+      back = name.rindex("\\")
+      name = name[back + 1, name.size - back - 1] unless back.nil?
+      name.downcase
+    end
+  end
+
   class Script
     # nscript.dat is the script with every byte XORed with this.
     DAT_KEY = 0x84

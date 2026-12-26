@@ -49,6 +49,7 @@ class NScripter
 
     # One frame of input. Returns nil while the menu goes on, or what it ended
     # with: [:close], [:save, slot], [:load, slot], [:reset], [:skip],
+    # [:autoplay],
     # [:end], [:answer, yes].
     def update(clicked, confirm, cancel, up, down, x, y)
       case @mode
@@ -166,6 +167,9 @@ class NScripter
       when "skip"
         close
         [:skip]
+      when "automode"
+        close
+        [:autoplay]
       when "end"
         close
         [:end]

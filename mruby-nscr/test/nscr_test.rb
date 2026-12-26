@@ -607,6 +607,50 @@ assert "savegame2 keeps a note, and savetime tells when" do
   assert_equal ["note", ""], [interp.str(1), interp.str(2)]
 end
 
+assert "exec_dll answers from dll.txt, and lrclick for a right click" do
+  text = "[other.dll]\r\nret = 5\r\n[Input.dll]\r\n  str = \"abc\" x\r\n ret=7\r\n[input.dll]\r\nret=9\r\n"
+  table = NScr::DllResults.parse(text)
+  assert_equal [7, "abc"], table["input.dll"]
+  assert_equal [5, ""], table["other.dll"]
+  assert_equal "input.dll", NScr::DllResults.name_of("dll\\Input.dll/a\\b/c")
+
+  src = NSCR_GAME + "lrclick\ngetret %1\nlrclick\ngetret %2\nexec_dll \"x.dll/1\"\ngetret %3\ngetret $3\nexec_dll \"x.dll/2\"\nend\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  assert_equal [:click, "", true], interp.run
+  interp.resume
+  interp.run
+  interp.ret_int = 0
+  interp.resume
+  assert_equal [:end], interp.run
+  assert_equal [1, 0, 0], [interp.num(1), interp.num(2), interp.num(3)]
+  assert_equal "", interp.str(3)
+  # said once for a DLL
+  assert_equal 1, interp.errors.size
+end
+
+assert "plugins for types the engine reads are passed over" do
+  src = "*define\nspi \"ifpng.spi|PNG\"\nsoundpressplgin \"nbzplgin.dll|WAV\"\nspi \"x.spi|XYZW\"\ngame\n*start\nend\n"
+  interp, = nscr_play(src)
+  assert_equal 1, interp.errors.size
+  assert_true interp.errors[0].include?("XYZW")
+  assert_equal 0, interp.unsupported.size
+end
+
+assert "monocro, nega and blt queue their ops, and auto mode shows in isskip" do
+  src = NSCR_GAME + "monocro #ff8000\nnega 2\nmonocro off\nbtndef \"b.bmp\"\nblt 1,2,3,4,5,6,7,8\nautomode_time -50\n" \
+                    "あい@\nisskip %1\nskipoff\nisskip %2\nend\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  interp.auto = true
+  assert_equal [:click, "あい"], interp.run
+  assert_equal [-50, 2], [interp.auto_ms, interp.said_chars]
+  ops = interp.ops
+  assert_true ops.include?([:monocro, "#ff8000"]) && ops.include?([:nega, 2]) && ops.include?([:monocro, nil])
+  assert_true ops.include?([:blt, "b.bmp", [1, 2, 3, 4, 5, 6, 7, 8]])
+  interp.resume
+  assert_equal [:end], interp.run
+  assert_equal [2, 0], [interp.num(1), interp.num(2)]
+end
+
 assert "strsp, logsp, bar and prnum are sprites of their own" do
   src = NSCR_GAME + "strsp 5,\"ab\",10,20,4,2,16,18,1,2,1,0,#ff0000,#00ff00\nbar 1,50,0,0,200,10,100,#0000ff\n" \
                     "prnum 2,-7,3,4,16,16,#ffffff\nbar 1,0,0,0,200,10,100,#0000ff\nprnumclear\nitoa2 $1,-12\nend\n"

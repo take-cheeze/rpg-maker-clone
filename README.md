@@ -889,8 +889,11 @@
 - In a button wait the wheel, the keys a script asks for (`getenter`,
   `getcursor`, ..) and its time limit (`btntime`) answer too; at a click wait
   the wheel turned up opens the pages already read.
-- Not yet: plugin DLLs, `monocro` / `nega`, `blt` and auto mode. A command
-  the engine does not know is logged once as `[NSCR] line N: ...` and skipped.
+- Auto mode (`automode`) starts from the game's menu; any input ends it.
+- Plugin DLLs are not run. `exec_dll` / `getret` answer from a `dll.txt` in the
+  game folder, in ONScripter's format (`[name.dll]`, `ret = 1`,
+  `str = "text"`), else 0; a DLL effect cross-fades. A command the engine does
+  not know is logged once as `[NSCR] line N: ...` and skipped.
 
 ### Ren'Py
 
