@@ -56,6 +56,14 @@ $stderr = File.open(File::NULL, 'w')
 load File.join(root, 'mruby-nscr/test/nscr_test.rb')
 $stderr = STDERR
 
+# The runtime shell does not run here; what it calls must at least be public.
+shell = %w[runtime menu].map { |f| File.read(File.join(root, 'mruby-nscr/mrblib', "#{f}.rb"), encoding: 'UTF-8') }.join
+$current = 'the runtime calls public methods only'
+{ 'interp' => NScr::Interpreter, 'plugins' => NScr::Plugins, 'script' => NScr::Script }.each do |ivar, klass|
+  calls = shell.scan(/@#{ivar}\.(\w+[?!]?)( = )?/).map { |name, set| set ? "#{name}=" : name }.uniq
+  calls.each { |name| assert_equal [klass, name, true], [klass, name, klass.public_method_defined?(name)] }
+end
+
 if $failures.empty?
   puts "ok: #{$asserts} assertions"
 else

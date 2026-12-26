@@ -309,6 +309,11 @@ module NScr
       @held = nil
     end
 
+    # Whether the script's own click wait (`textgosub`) is running.
+    def text_waiting?
+      @stack.any? { |f| f[0] == :gosub && f[6] }
+    end
+
     def release_key
       @last_key = ""
     end
@@ -2157,11 +2162,6 @@ module NScr
       ms = count * 4 if ms < count * 4
       @ops << [:quake, axis, count, ms]
       [:delay, ms, true]
-    end
-
-    # Whether the script's own click wait (`textgosub`) is running.
-    def text_waiting?
-      @stack.any? { |f| f[0] == :gosub && f[6] }
     end
 
     # spi "name.spi|EXT", soundpressplgin "name.dll|EXT"
