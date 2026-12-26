@@ -1983,6 +1983,42 @@ assert "A whole screen takes a transform, and the players outlive a layout" do
   assert_equal [30, 5], [lay.call[0].tf.x, lay.call[0].x]
 end
 
+assert "A screen's 3D transforms stand under a camera that keeps its own place" do
+  src = "screen s():\n    text \"ab\" at Transform(yrotate=90), Transform(perspective=(100, 600, 3000), xpos=5, rotate=9), " \
+        "Transform(xpos=40)\n"
+  tilt = element_items(src, {})[0][0].tf
+  cam = tilt.parent
+  assert_equal [false, true, false], [tilt, cam, cam.parent].map { |g| g.camera? }
+  assert_equal [0, 40], [cam.x, cam.parent.x]
+  # `rotate` turns a camera's view, not its box.
+  assert_equal [20, 28], [cam.w, cam.h]
+  # Edge on: both ends of the picture are over its middle, 10 px apart in depth.
+  st = Renpy::Stage
+  m = tilt.stand([100, 600, 3000], {})[0]
+  a = st.point(st.plane(m, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), 0, 14).map { |v| v.round(3) }
+  assert_equal [10.0, 14.0, 1.0], a
+  assert_equal 10.0, m[11].abs.round(3)
+end
+
+assert "contains blocks and displayable steps take the place of a screen's child" do
+  src = "transform two:\n    contains:\n        \"#f00\"\n        xysize (30, 20)\n        xpos 7\n    contains:\n" \
+        "        \"cat\"\n        zoom 0.5\ntransform later:\n    \"cat\"\n    pause 1.0\n    \"dog\"\n" \
+        "screen s():\n    text \"old\" at two\n    text \"old\" at later\n"
+  sc = Renpy::Script.parse(src)
+  ctx = { measure: SCREEN_CTX[:measure], image: ->(n) { { "cat" => [10, 12], "dog" => [40, 50],  }[n] },
+          store: {}, screens: sc.screens, timers: [], keys: [], transforms: sc.transforms, scroll: {} }
+  lay = -> { Renpy.screen_layout(sc.screens["s"], Renpy::ScreenScope.new({}, {}, {}), ctx, 1280, 720) }
+  a, b, c = lay.call
+  assert_equal [:cdd, "cat", "cat"], [a.kind, b.text, c.text]
+  assert_equal [7, 30, 20], [a.tf.x, a.tf.w, a.tf.h]
+  assert_equal [5, 6], [b.tf.w, b.tf.h]
+  assert_equal [1280, 720], [a.tf.parent.w, a.tf.parent.h]
+  assert_equal [10, 12], [c.tf.w, c.tf.h]
+  c.tf.player.advance(1.1)
+  c = lay.call[2]
+  assert_equal ["dog", 40, 50], [c.text, c.tf.w, c.tf.h]
+end
+
 assert "screen text wraps to its room through ctx[:wrap]" do
   sc = Renpy::Script.parse("screen s():\n    frame:\n        xsize 124\n        text \"aaaa bbbb cccc\"\n")
   ctx = { measure: ->(s, _size) { [s.split("\n").map(&:size).max * 10, 28 * s.split("\n").size] },
