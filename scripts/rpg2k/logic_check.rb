@@ -21865,6 +21865,97 @@ check 'Force Flee target 1 empties the troop and ends the fight' do
   eq :victory, b.result
 end
 
+# -- Battle end & troop flee (default-battle end sweep) ---------------------
+# The interpreter pins Force Flee end to end; these pin the model underneath
+# it directly: Battle#flee_enemy / #flee_all_enemies, #terminate, and the
+# #end_round / #run result settlement.
+
+check 'Battle#flee_enemy hides a live troop member without killing it, and refuses the rest' do
+  hero = combatant('Hero', 10, 0, 10, 100)
+  foes = [combatant('Slime', 5, 0, 5, 30), combatant('Bat', 5, 0, 5, 0),
+          combatant('Imp', 5, 0, 5, 30), combatant('Ogre', 5, 0, 5, 30)]
+  foes[2].hidden = true
+  b = Game::Battle.new([hero], foes, Game::Rng.new(1))
+  eq false, b.flee_enemy(9), 'out of range: nobody to flee'
+  eq false, b.flee_enemy(-1), 'a negative index is out of range too'
+  eq false, b.flee_enemy(1), 'a dead member cannot run'
+  eq false, b.flee_enemy(2), 'an already-hidden member is not fleeing again'
+  eq true, b.flee_enemy(0), 'a live, visible member flees'
+  ok foes[0].hidden, 'fleeing hides the member'
+  ok foes[0].hp > 0, '...without taking damage'
+  ok foes[0].out_of_play?, 'hidden takes it out of play'
+  ok !b.finished?, 'the remaining live member keeps the fight going'
+  eq false, b.flee_enemy(0), 'the same member does not flee twice'
+end
+
+check 'Battle#flee_all_enemies returns only the members that actually left' do
+  foes = [combatant('A', 5, 0, 5, 30), combatant('B', 5, 0, 5, 0), combatant('C', 5, 0, 5, 30)]
+  b = Game::Battle.new([combatant('Hero', 10, 0, 10, 100)], foes, Game::Rng.new(1))
+  eq [0, 2], b.flee_all_enemies, 'the dead member is skipped, the live ones run'
+  eq [], b.flee_all_enemies, 'a second sweep finds nobody left to run'
+  ok b.finished?, 'no active enemy remains'
+end
+
+check 'Battle#terminate only raises the flag; it does not finish the fight' do
+  b = Game::Battle.new([combatant('Hero', 10, 0, 10, 100)],
+                       [combatant('Slime', 5, 0, 5, 30)], Game::Rng.new(1))
+  ok !b.terminated?, 'not terminated at battle start'
+  b.terminate
+  ok b.terminated?, 'the flag is set for the scene to poll'
+  ok !b.finished?, 'terminate is not a win, a loss or an escape'
+  eq nil, b.result, 'and it settles no result'
+end
+
+check 'Battle#end_round settles victory and defeat, and leaves an undecided fight unsettled' do
+  hero = combatant('Hero', 40, 0, 20, 100)
+  foe = combatant('Slime', 0, 0, 5, 10) # 40/2 = 20 damage: one hit wins
+  b = Game::Battle.new([hero], [foe], Game::Rng.new(1))
+  b.run_round
+  eq :victory, b.result, 'a wiped enemy troop settles as victory at round end'
+  weak = combatant('Weak', 0, 0, 5, 1)
+  strong = combatant('Strong', 40, 0, 20, 100) # 20 damage against 1 HP
+  b2 = Game::Battle.new([weak], [strong], Game::Rng.new(1))
+  b2.run_round
+  eq :defeat, b2.result, 'a wiped party settles as defeat at round end'
+  # Undecided: result stays nil, but the round's per-ally bookkeeping is cleared.
+  hero2 = combatant('Hero', 10, 0, 10, 100)
+  hero2.defending = true
+  hero2.skip = true
+  b3 = Game::Battle.new([hero2], [combatant('Slime', 0, 0, 5, 100)], Game::Rng.new(1))
+  b3.end_round
+  eq nil, b3.result, 'both sides standing: no result yet'
+  eq false, hero2.defending, 'defending resets for the next round'
+  eq false, hero2.skip, 'a forfeited turn does not carry over'
+  eq nil, hero2.command, 'a queued command does not carry over'
+  eq nil, hero2.action, 'a chosen target does not carry over'
+end
+
+check 'Battle#end_round never overwrites an escape result' do
+  b = escape_battle(5, 20) # 0% chance: only the preemptive guarantee can flee
+  ok b.attempt_escape(true), 'the ambush-round escape succeeds'
+  eq :escaped, b.result
+  b.end_round
+  eq :escaped, b.result, 'round-end settlement leaves an escape alone'
+end
+
+check 'Battle#run settles a battle that is already decided before it starts' do
+  b = Game::Battle.new([combatant('Hero', 10, 0, 10, 100)],
+                       [combatant('Slime', 0, 0, 5, 0)], Game::Rng.new(1))
+  eq :victory, b.run, 'an already-wiped troop is a victory without a single step'
+  b2 = Game::Battle.new([combatant('Hero', 10, 0, 10, 0)],
+                        [combatant('Slime', 0, 0, 5, 30)], Game::Rng.new(1))
+  eq :defeat, b2.run, 'an already-wiped party is a defeat'
+end
+
+check 'Battle#refill_queue stops priming rounds past MAX_ROUNDS' do
+  b = Game::Battle.new([combatant('Hero', 0, 0, 10, 100)],
+                       [combatant('Slime', 0, 0, 5, 100)], Game::Rng.new(1))
+  b.instance_variable_set(:@rounds, Game::Battle::MAX_ROUNDS)
+  b.begin_round
+  eq Game::Battle::MAX_ROUNDS + 1, b.turn, 'the round counter still ticks past the cap'
+  eq nil, b.step, 'no queue was primed, so no action can be taken'
+end
+
 # Unlike every *other* fixed-id battle-page command (Change Class, Change
 # Battle Commands, Change Actor Name/Title/Sprite/Face -- see
 # `Interpreter#identity_target`'s own doc comment), which all resolve

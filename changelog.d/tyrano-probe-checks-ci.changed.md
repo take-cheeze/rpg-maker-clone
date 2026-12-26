@@ -1,0 +1,1 @@
+- **TyranoScript probes**: run the web-host adapter and save/storage bridge checks in CI and include them in the coverage reporter.
