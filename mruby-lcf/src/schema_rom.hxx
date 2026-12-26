@@ -186,7 +186,7 @@ inline mrb_value get(mrb_state* M, mrb_value h, mrb_value key) {
 // cache of 64 answers, -1 for "no such field".
 struct FieldMemo {
   uint16_t node, want;  // want 0 (never stored) marks an empty entry
-  int32_t value;
+  int16_t value;        // 15-bit LCF field id (k & 0x7fff), or -1
 };
 inline FieldMemo g_field_memo[64];
 
@@ -222,9 +222,9 @@ inline mrb_value field_id(mrb_state* M, mrb_value t, mrb_sym name) {
       }
     }
   }
-  memo = FieldMemo{
-      static_cast<uint16_t>(n), want,
-      mrb_nil_p(found) ? -1 : static_cast<int32_t>(mrb_fixnum(found))};
+  memo = FieldMemo{static_cast<uint16_t>(n), want,
+                   mrb_nil_p(found) ? static_cast<int16_t>(-1)
+                                    : static_cast<int16_t>(mrb_fixnum(found))};
   return found;
 }
 
