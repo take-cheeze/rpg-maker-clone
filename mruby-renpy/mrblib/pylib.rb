@@ -1208,21 +1208,40 @@ module Renpy
       name = s[/\A[A-Za-z_][\w.]*/]
       return nil if name.nil?
       found, f = Expr.resolve(name, scope)
-      return nil unless found || name == "Solid" || (DISP_CALLS.include?(name) && !IMAGE_CALLS.include?(name))
+      return nil unless found || DISP_CALLS.include?(name) || IMAGE_CALLS.include?(name)
       return nil if found && !(f.is_a?(PyClass) || f.is_a?(PyInstance) || f.is_a?(PyFunc) || (f.is_a?(PyNative) && displayable?(f)))
       v = Expr.value(s, scope)
       v = image_widget(v) if v.is_a?(String)
       displayable?(v) ? v : nil
     end
 
-    # Position properties of d as the `add` line's, where that has none.
+    # The plain position fields each position property sets, and which part
+    # of its value (nil: all of it) or fixed value each takes.
+    PLACE_FIELDS = {
+      "xpos" => [["xpos", nil]], "ypos" => [["ypos", nil]], "xanchor" => [["xanchor", nil]], "yanchor" => [["yanchor", nil]],
+      "xoffset" => [["xoffset", nil]], "yoffset" => [["yoffset", nil]],
+      "xalign" => [["xpos", nil], ["xanchor", nil]], "yalign" => [["ypos", nil], ["yanchor", nil]],
+      "xcenter" => [["xpos", nil], ["xanchor", 0.5]], "ycenter" => [["ypos", nil], ["yanchor", 0.5]],
+      "pos" => [["xpos", 0], ["ypos", 1]], "anchor" => [["xanchor", 0], ["yanchor", 1]],
+      "offset" => [["xoffset", 0], ["yoffset", 1]], "area" => [["xpos", 0], ["ypos", 1]],
+      "align" => [["xpos", 0], ["xanchor", 0], ["ypos", 1], ["yanchor", 1]]
+    }.freeze
+
+    # props with d's own position in each field the `add` line leaves unset.
     def self.added_props(d, props)
-      p = d.is_a?(PyInstance) ? d.attrs["_place"] : (d.kind == :disp ? d.data[:props] : nil)
+      own = d.is_a?(PyInstance) ? d.attrs["_place"] : (d.kind == :disp ? d.data[:props] : nil)
+      return props if own.nil? || own.empty?
+      taken = props.keys.flat_map { |k| (PLACE_FIELDS[k] || []).map { |f| f[0] } }
       out = props
-      (p || {}).each do |k, v|
-        next if !PLACE_PROPS.include?(k) || v.nil? || props.key?(k)
-        out = out.dup if out.equal?(props)
-        out[k] = Expr.repr(v)
+      own.each do |k, v|
+        next if !PLACE_PROPS.include?(k) || v.nil?
+        PLACE_FIELDS[k].each do |field, part|
+          next if taken.include?(field)
+          got = part.nil? ? v : (part.is_a?(Float) ? part : (v.is_a?(Array) ? v[part] : nil))
+          next if got.nil?
+          out = out.dup if out.equal?(props)
+          out[field] = Expr.repr(got)
+        end
       end
       out
     end

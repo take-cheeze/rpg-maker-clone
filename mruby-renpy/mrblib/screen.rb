@@ -531,8 +531,8 @@ module Renpy
     items = []
     pairs.each do |n, s|
       b = screen_measure(n, s, ctx, cw, ch)
-      x = screen_place(n.props, s, "x", b.w, cw)
-      y = screen_place(n.props, s, "y", b.h, ch)
+      x = screen_place(screen_placing(n, b), s, "x", b.w, cw)
+      y = screen_place(screen_placing(n, b), s, "y", b.h, ch)
       screen_shift(b, x, y, items)
     end
     ScreenBox.new(w, h, items)
@@ -569,10 +569,10 @@ module Renpy
     off = 0
     kids.each do |n, s, b|
       if vertical
-        screen_shift(b, screen_place(n.props, s, "x", b.w, w), off, items)
+        screen_shift(b, screen_place(screen_placing(n, b), s, "x", b.w, w), off, items)
         off += b.h + gap
       else
-        screen_shift(b, off, screen_place(n.props, s, "y", b.h, h), items)
+        screen_shift(b, off, screen_place(screen_placing(n, b), s, "y", b.h, h), items)
         off += b.w + gap
       end
     end
@@ -600,8 +600,8 @@ module Renpy
     items = []
     kids.each_with_index do |k, i|
       n, s, b = k
-      x = (i % cols) * (cw + xgap) + screen_place(n.props, s, "x", b.w, cw)
-      y = (i / cols) * (ch + ygap) + screen_place(n.props, s, "y", b.h, ch)
+      x = (i % cols) * (cw + xgap) + screen_place(screen_placing(n, b), s, "x", b.w, cw)
+      y = (i / cols) * (ch + ygap) + screen_place(screen_placing(n, b), s, "y", b.h, ch)
       screen_shift(b, x, y, items)
     end
     w = used.zero? ? 0 : used * cw + (used - 1) * xgap
@@ -679,9 +679,16 @@ module Renpy
     bg = node.props["background"]
     items.push(ScreenItem.new(:frame, 0, 0, w, h, nil, nil, scope, node.props, nil)) unless bg == "None"
     kids.each do |n, s, b|
-      screen_shift(b, pl + screen_place(n.props, s, "x", b.w, cw), pt + screen_place(n.props, s, "y", b.h, ch), items)
+      screen_shift(b, pl + screen_place(screen_placing(n, b), s, "x", b.w, cw), pt + screen_place(screen_placing(n, b), s, "y", b.h, ch), items)
     end
     ScreenBox.new(w, h, items)
+  end
+
+  # The properties that place node's box: an added displayable's carry its
+  # own position (PyLib.added_props).
+  def self.screen_placing(node, box)
+    it = node.kind == :add ? box.items[0] : nil
+    !it.nil? && it.kind == :cdd ? it.props : node.props
   end
 
   # Where a size-sized child starts along axis ("x"/"y") of an area-sized
@@ -905,7 +912,7 @@ module Renpy
     items = [ScreenItem.new(:button, 0, 0, w, h, label.to_s, screen_action_of(node, scope),
                             scope, node.props, nil, nil, { container: true }, nil)]
     kids.each do |n, s, b|
-      screen_shift(b, pad + screen_place(n.props, s, "x", b.w, cw), pad + screen_place(n.props, s, "y", b.h, ch), items)
+      screen_shift(b, pad + screen_place(screen_placing(n, b), s, "x", b.w, cw), pad + screen_place(screen_placing(n, b), s, "y", b.h, ch), items)
     end
     ScreenBox.new(w, h, items)
   end
