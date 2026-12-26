@@ -488,7 +488,7 @@ bool make_current(Context* ctx) {
   return true;
 }
 
-const std::uint8_t* pixels(Context* ctx, int* out_w, int* out_h) {
+const std::uint8_t* pixels_bottom_up(Context* ctx, int* out_w, int* out_h) {
   if (!ctx)
     return nullptr;
   if (out_w)
@@ -499,6 +499,12 @@ const std::uint8_t* pixels(Context* ctx, int* out_w, int* out_h) {
     return nullptr;
   glReadPixels(0, 0, ctx->w, ctx->h, GL_RGBA, GL_UNSIGNED_BYTE,
                ctx->buffer.data());
+  return ctx->buffer.data();
+}
+
+const std::uint8_t* pixels(Context* ctx, int* out_w, int* out_h) {
+  if (!pixels_bottom_up(ctx, out_w, out_h))
+    return nullptr;
   // glReadPixels' origin is bottom-left; flip to top-down so `pixels` (and
   // PIXI's own y-flip conventions) line up with the RGSS::Bitmap surface.
   const int stride = ctx->w * 4;
@@ -619,6 +625,10 @@ bool make_current(Context*) {
 bool resize(Context*, int, int) {
   return false;
 }
+const std::uint8_t* pixels_bottom_up(Context*, int*, int*) {
+  return nullptr;
+}
+
 const std::uint8_t* pixels(Context*, int*, int*) {
   return nullptr;
 }

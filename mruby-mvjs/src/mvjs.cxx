@@ -862,10 +862,11 @@ const char* kMainCanvasHandleExpr = R"MVJS(
 })()
 )MVJS";
 
-// Copy a top-down RGBA8 source (`src`, cw x ch) onto an RGSS::Bitmap's
-// ARGB8888 (B,G,R,A) buffer (`dst`, bw x bh), swapping R/B and clamping to the
-// overlapping region, then mark the Bitmap dirty so the next Graphics.update
-// repaints it. Shared by the MV Canvas2D present and the MZ WebGL present.
+// Copy an RGBA8 source (`src`, cw x ch; its last row first if `bottom_up`) onto
+// an RGSS::Bitmap's ARGB8888 (B,G,R,A) buffer (`dst`, bw x bh), swapping R/B
+// and clamping to the overlapping region, then mark the Bitmap dirty so the
+// next Graphics.update repaints it. Shared by the MV Canvas2D present and the
+// MZ WebGL present.
 mrb_value present_rgba_onto_bitmap(mrb_state* mrb,
                                    mrb_value bmp,
                                    uint8_t* dst,
@@ -873,19 +874,30 @@ mrb_value present_rgba_onto_bitmap(mrb_state* mrb,
                                    int bh,
                                    const uint8_t* src,
                                    int cw,
-                                   int ch) {
+                                   int ch,
+                                   bool bottom_up) {
   const int w = std::min(bw, cw);
   const int h = std::min(bh, ch);
   for (int y = 0; y < h; ++y) {
-    const uint8_t* s = src + static_cast<size_t>(y) * cw * 4;
+    const int row = bottom_up ? ch - 1 - y : y;
+    const uint8_t* s = src + static_cast<size_t>(row) * cw * 4;
     uint8_t* d = dst + static_cast<size_t>(y) * bw * 4;
-    for (int x = 0; x < w; ++x) {
+    // Two pixels to a word: GCC's -O2 does not vectorize a loop by the pixel.
+    const uint64_t low = 0x000000ff000000ffull;
+    int x = 0;
+    for (; x + 2 <= w; x += 2) {
+      uint64_t p;
+      std::memcpy(&p, s + static_cast<size_t>(x) * 4, 8);
+      p = (p & ~(low | low << 16)) | (p >> 16 & low) | (p & low) << 16;
+      std::memcpy(d + static_cast<size_t>(x) * 4, &p, 8);
+    }
+    if (x < w) {
+      s += static_cast<size_t>(x) * 4;
+      d += static_cast<size_t>(x) * 4;
       d[0] = s[2];  // B
       d[1] = s[1];  // G
       d[2] = s[0];  // R
       d[3] = s[3];  // A
-      s += 4;
-      d += 4;
     }
   }
   rgss::bitmap_mark_dirty(mrb, bmp);
@@ -928,7 +940,7 @@ mrb_value js_present(mrb_state* mrb, mrb_value self) {
   if (!src)
     return mrb_false_value();
 
-  return present_rgba_onto_bitmap(mrb, bmp, dst, bw, bh, src, cw, ch);
+  return present_rgba_onto_bitmap(mrb, bmp, dst, bw, bh, src, cw, ch, false);
 }
 
 // MV::JS.present_gl(bitmap, handle) -> copy the WebGL context `handle`'s frame
@@ -948,11 +960,12 @@ mrb_value js_present_gl(mrb_state* mrb, mrb_value self) {
     return mrb_false_value();
 
   int cw = 0, ch = 0;
-  const uint8_t* src = mv_webgl_pixels(static_cast<int>(handle), &cw, &ch);
+  const uint8_t* src =
+      mv_webgl_pixels_bottom_up(static_cast<int>(handle), &cw, &ch);
   if (!src)
     return mrb_false_value();
 
-  return present_rgba_onto_bitmap(mrb, bmp, dst, bw, bh, src, cw, ch);
+  return present_rgba_onto_bitmap(mrb, bmp, dst, bw, bh, src, cw, ch, true);
 }
 
 // Standard base64 of a byte string (used for the log thumbnail below).

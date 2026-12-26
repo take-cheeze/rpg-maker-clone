@@ -165,6 +165,29 @@ assert 'MV::JS.present_gl copies a rendered WebGL frame onto an RGSS::Bitmap' do
   assert_equal 255.0, c.alpha
 end
 
+assert 'MV::JS.present_gl keeps the frame the right way up on a smaller Bitmap' do
+  skip 'EGL/GLES2 backend not compiled into this build' unless MV::GL.available?
+
+  # GL's rows start at the bottom: red in the bottom half, blue in the top one.
+  handle = MV::JS.eval(<<~'JS')
+    (function () {
+      var cv = document.createElement('canvas'); cv.width = 8; cv.height = 8;
+      var gl = cv.getContext('webgl');
+      if (!gl) return 0;
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0, 0, 8, 4); gl.clearColor(1, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.scissor(0, 4, 8, 4); gl.clearColor(0, 0, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      return gl.__gl;
+    })()
+  JS
+  bmp = RGSS::Bitmap.new(5, 6)
+  assert_equal true, MV::JS.present_gl(bmp, handle)
+  rows = (0...6).map { |y| c = bmp.get_pixel(4, y); [c.red, c.blue] }
+  assert_equal [[0.0, 255.0]] * 4 + [[255.0, 0.0]] * 2, rows
+end
+
 assert 'MV::JS.present_gl returns false for a bad handle' do
   bmp = RGSS::Bitmap.new(2, 2)
   assert_equal false, MV::JS.present_gl(bmp, 0)
