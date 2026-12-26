@@ -602,6 +602,11 @@ class RenpyVN
       drop_temps
     end
 
+    # A model's own u_tex_diffuse, nil without one.
+    def model_base(d)
+      model_texture(d[:base])
+    end
+
     private
 
     # Not dropping the scratch bitmaps, which a paint around this one uses.
@@ -699,11 +704,6 @@ class RenpyVN
       # Not paint: that drops the scratch bitmaps of a paint around this one.
       put(b, r, 0, 0, 1.0, 1.0, 255, nil)
       @bases[v] = b
-    end
-
-    # A model's own u_tex_diffuse, nil without one.
-    def model_base(d)
-      model_texture(d[:base])
     end
 
     # A Render with a mesh of its own: a model, or the first Render put
