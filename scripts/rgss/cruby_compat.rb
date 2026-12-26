@@ -1255,6 +1255,116 @@ module RGSS
       self
     end
 
+    # One of _mesh_blt's lists as rows of numbers, nil when it does not fit
+    # its bytes (src/lib.cxx's mesh_array).
+    def mesh_array(v)
+      return nil unless v.is_a?(Array) && v.size == 6
+      bytes, offset, stride, type, parts, n = v
+      size, form = { 5121 => [1, "C*"], 5123 => [2, "v*"], 5125 => [4, "V*"], 5126 => [4, "e*"] }[type]
+      return nil if size.nil? || !(1..4).cover?(parts) || offset < 0 || stride < 0 || n < 1
+      stride = size * parts if stride.zero?
+      return nil if offset + stride * (n - 1) + size * parts > bytes.bytesize
+      Array.new(n) { |i| bytes.byteslice(offset + stride * i, size * parts).unpack(form) }
+    end
+
+    # src/lib.cxx's bmp_mesh_blt, but for the halves a texture drawn smaller
+    # is read from there.
+    def _mesh_blt(meshes, near, far)
+      depth = {}
+      out = {}
+      whole = true
+      meshes.each do |tex, color, turn, repeat, front, m, form, *lists|
+        pos, uv, normal, index = lists.map { |l| mesh_array(l) }
+        uv = uv.map { |p| p.map { |x| x / { 5121 => 255.0, 5123 => 65_535.0, 5126 => 1.0 }[lists[1][3]] } } unless uv.nil?
+        if pos.nil? || (index.nil? && !lists[3].nil?) || [uv, turn && normal].compact.any? { |l| l.size < pos.size }
+          whole = false
+          next
+        end
+        seen = pos.each_with_index.map do |p, i|
+          at = (0..3).map { |r| m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3] }
+          light = 1.0
+          unless turn.nil? || normal.nil?
+            q = (0..2).map { |r| (0..2).sum { |c| turn[r * 3 + c] * normal[i][c] } }
+            size = Math.sqrt(q.sum { |x| x * x })
+            light = 0.3 + 0.7 * (q[2] / size).abs if size > 0
+          end
+          at + (uv.nil? ? [0.0, 0.0] : uv[i]) + [light]
+        end
+        order = index.nil? ? (0...pos.size).to_a : index.flatten
+        faces = case form
+                when 0 then order.each_slice(3).select { |f| f.size == 3 }
+                when 1 then order.each_cons(3).each_with_index.map { |f, i| i.odd? ? [f[0], f[2], f[1]] : f }
+                else (1..order.size - 2).map { |i| [order[0], order[i], order[i + 1]] }
+                end
+        faces.each do |f|
+          c = f.map { |i| seen[i] }
+          if c.any?(&:nil?)
+            whole = false
+            next
+          end
+          cut = []
+          3.times do |i|
+            p = c[i]
+            q = c[(i + 1) % 3]
+            cut.push(p) if p[3] >= near
+            cut.push(p.zip(q).map { |x, y| x + (y - x) * (near - p[3]) / (q[3] - p[3]) }) if (p[3] >= near) != (q[3] >= near)
+          end
+          (1..cut.size - 2).each do |i|
+            mesh_face([cut[0], cut[i], cut[i + 1]], tex, color, !turn.nil?, repeat, front, far, depth, out)
+          end
+        end
+      end
+      out.each do |(x, y), p|
+        next if p[3].round.zero?
+        r, g, b, a = bmp_read(x, y)
+        under = a * (255 - p[3]) / 255.0
+        all = p[3] + under
+        bmp_put(x, y, *[r, g, b].each_with_index.map { |v, k| ((p[k] * 255 + v * under) / all).round }, all.round)
+      end
+      whole
+    end
+
+    def mesh_face(face, tex, color, lit, repeat, front, far, depth, out)
+      a, b, c = face.map { |p| [p[0] / p[3], p[1] / p[3], p[2] / p[3], 1.0 / p[3], *p[4, 3].map { |v| v / p[3] }] }
+      x1, y1 = [b[0] - a[0], b[1] - a[1]]
+      x2, y2 = [c[0] - a[0], c[1] - a[1]]
+      size = x1 * y2 - x2 * y1
+      return if size.abs < 1e-9 || (front != 0 && (size > 0) != (front > 0))
+      v = [a, b, c].sort_by { |p| p[1] }
+      ([(v[0][1] - 0.5).ceil, 0].max...[(v[2][1] - 0.5).ceil, @height].min).each do |y|
+        cy = y + 0.5
+        side = ->(p, q) { q[1] > p[1] ? p[0] + (q[0] - p[0]) * (cy - p[1]) / (q[1] - p[1]) : p[0] }
+        xs = [side.call(v[0], v[2]), cy < v[1][1] ? side.call(v[0], v[1]) : side.call(v[1], v[2])].sort
+        ([(xs[0] - 0.5).ceil, 0].max...[(xs[1] - 0.5).ceil, @width].min).each do |x|
+          s = ((x + 0.5 - a[0]) * y2 - x2 * (cy - a[1])) / size
+          t = (x1 * (cy - a[1]) - (x + 0.5 - a[0]) * y1) / size
+          z, k, u, w, l = (2..6).map { |i| a[i] + (b[i] - a[i]) * s + (c[i] - a[i]) * t }
+          next if z < depth.fetch([x, y], -Float::INFINITY) || k * far < 1
+          depth[[x, y]] = z
+          px = tex.nil? ? [255.0] * 4 : tex.mesh_texel(u / k, w / k, repeat)
+          top = px.each_with_index.map { |q, i| q * color[i] * (i < 3 ? color[3] * (lit ? [l / k, 1.0].min : 1) : 1) }
+          old = out.fetch([x, y], [0.0] * 4)
+          out[[x, y]] = top.zip(old).map { |q, o| q + o * (1 - top[3] / 255) }
+        end
+      end
+    end
+
+    # Bilinear at (u, v), 0 to 1 across, premultiplied.
+    def mesh_texel(u, v, repeat)
+      u, v = [u, v].map { |q| repeat ? q % 1 : q.clamp(0.0, 1.0) }
+      u = u * @width - 0.5
+      v = v * @height - 0.5
+      tap = lambda do |x, y|
+        x = repeat ? x % @width : x.clamp(0, @width - 1)
+        y = repeat ? y % @height : y.clamp(0, @height - 1)
+        r, g, b, a = bmp_read(x, y)
+        [r * a / 255.0, g * a / 255.0, b * a / 255.0, a.to_f]
+      end
+      mix = ->(p, q, k) { p.zip(q).map { |c, d| c + (d - c) * k } }
+      rows = [0, 1].map { |j| mix.call(tap.call(u.floor, v.floor + j), tap.call(u.floor + 1, v.floor + j), u - u.floor) }
+      mix.call(rows[0], rows[1], v - v.floor)
+    end
+
     # src/lib.cxx's bmp_warp_blt: the w x h part of src at (sx, sy) in
     # perspective, m the map from a pixel here to one of the part.
     def _warp_blt(src, sx, sy, w, h, *m, near, far)
@@ -1845,6 +1955,10 @@ module RGSS
     def src_rect=(v)
       @src_rect = v
       v
+    end
+
+    def _nearest=(v)
+      @nearest = v ? true : false
     end
 
     def blend_type=(v)

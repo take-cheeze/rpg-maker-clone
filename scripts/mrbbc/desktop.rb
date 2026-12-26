@@ -76,7 +76,7 @@ closed_srcs += %w[json data runtime].map { |f| "#{ROOT}/mruby-rpgu2u/mrblib/#{f}
 closed_srcs += %w[wolf data_wolf data vars save_data interpreter runtime].map { |f| "#{ROOT}/mruby-wolf/mrblib/#{f}.rb" }
 # Ren'Py's .rpy and Python are data to this world (expr.rb interprets them); its files in mrbgem.rake's load order,
 # without the nfcast-py engine (native_py.rb)
-closed_srcs += %w[script atl stage expr archive rpyc runtime transition screen style controls audio image statement pylib displayable]
+closed_srcs += %w[script atl stage expr archive rpyc runtime transition screen style controls audio image statement pylib model displayable]
                .map { |name| "#{ROOT}/mruby-renpy/mrblib/#{name}.rb" } + ["#{ROOT}/mruby-renpy/mrblib_mrbbc/native_py_off.rb"]
 # NScripter: Ruby only, in mrbgem.rake's load order
 closed_srcs += %w[nscr archive save interpreter runtime menu].map { |f| "#{ROOT}/mruby-nscr/mrblib/#{f}.rb" }
