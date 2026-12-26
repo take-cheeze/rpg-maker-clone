@@ -1158,11 +1158,12 @@
   sparse accessors and Draco or meshopt compression are not supported, and
   models do not work inside screens. A
   `Transform(...)` object used as an image takes the 3D
-  properties too, drawn on its own: it does not see the layer's camera, what
-  leaves its box is cut, and `additive` and `blend` count only on the outermost one.
+  properties and `nearest` too, seen by the layer's camera; as in Ren'Py, one tilted with no
+  `perspective` around it shows only where it meets the screen's plane. Its
+  `additive` and `blend` count only on the outermost one.
   ATL also takes `xysize`, `maxsize`, `fit`, `corner1`/`corner2`,
   `xtile`/`ytile`, `xpan`/`ypan`, `fps`, `additive`, `blend` ("normal", "add",
-  "multiply", "min", "max") and `nearest`, which a tilted image ignores.
+  "multiply", "min", "max") and `nearest`.
   Splines (`knot`) and circular motion (`clockwise`, `counterclockwise`,
   `circles`, `anchorangle`/`anchorradius` around `anchoraround`) work. Several
   transforms in one `at` clause wrap each other.
