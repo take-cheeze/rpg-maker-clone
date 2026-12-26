@@ -58,7 +58,7 @@ passes.
 
 `android` (with `android-smoke`), `maix` (with `maix-smoke`) and `psp` do not run on a
 `pull_request`: a push to `master`, a merge-queue run and a manual dispatch run them (`psp` there
-still only when `app/psp/**` or the workflow changed, as before). Their builds take long and a pull
+still only when `app/psp/**`, `scripts/psp/**`, the `3rd/nfcxx` pin or the workflow changed). Their builds take long and a pull
 request rarely touches a device, so a device regression shows up in the merge queue or on `master`.
 To check a branch earlier, use `workflow_dispatch` on it. The smoke jobs need their build job, so
 they are skipped with it. `wasm` still runs on every pull request.

@@ -874,10 +874,12 @@
   `nscript.dat`) plays its script (`mruby-nscr`): text with click waits and
   page breaks, `bg` / `ld` / `cl` / `print`, `select` / `selgosub` / `selnum`,
   variables, arrays and aliases, `if` / `for` / `goto` / `gosub` / `defsub`,
-  music and sound, and pictures from `arc.sar` / `arc.nsa` (stored, LZSS and
-  SPB). Confirm or a click advances; holding Ctrl skips.
-- Not yet: sprites (`lsp`) and buttons, saves and the right-click menu, text
-  shown at a speed, `nscript.___` / `nscr_sec.dat` scripts, NBZ sound and
+  sprites (`lsp` / `csp` / `msp` / `vsp` / `cell`) and sprite buttons
+  (`spbtn` / `btnwait`), `trap`, music and sound, and files from `arc.sar` /
+  `arc.nsa` (stored, LZSS and SPB) and `00.ns2` .. . Confirm or a click
+  advances; holding Ctrl skips.
+- Not yet: text sprites and `btn` picture buttons, saves and the right-click
+  menu, text shown at a speed, `nscript.___` / `nscr_sec.dat` scripts, NBZ sound and
   plugin DLLs. Every effect but the instant one is a cross-fade. A command
   the engine does not know is logged once as `[NSCR] line N: ...` and skipped.
 
@@ -945,8 +947,8 @@
   `renpy.Render` has `blit`, `place`, `fill`, `zoom`, `subsurface` and
   `canvas()` (rectangles, polygons, circles, ellipses, lines), and Python can
   make `Text`, `Transform`, `Composite`, `Fixed`, `HBox`/`VBox`, `Crop`,
-  `Tile`, `Frame` and `DynamicDisplayable`; shaders and pygame surfaces are
-  not supported. Sets support `add`, `discard`,
+  `Tile`, `Frame` and `DynamicDisplayable`; shaders other than `matrixcolor`
+  and pygame surfaces are not supported. Sets support `add`, `discard`,
   `remove`, `update`, `clear`, `copy` and `pop`. Class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
@@ -1113,7 +1115,13 @@
   `radius` and `alignaround` place by polar coordinates, `function` calls a
   Python function with the transform, and `contains` blocks draw as children
   of their own (the parent's position and alpha apply to them, its zoom and
-  rotation do not).
+  rotation do not). `matrixcolor` recolours the image through `TintMatrix`,
+  `SaturationMatrix`, `BrightnessMatrix`, `ContrastMatrix`, `HueMatrix`,
+  `InvertMatrix`, `OpacityMatrix`, `ColorizeMatrix`, `SepiaMatrix` or
+  `Matrix([...])`, joined by `*` and interpolated by ATL; it is also read on
+  `Transform(...)`, and `im.Grayscale` / `im.Sepia` work. In ATL its
+  arguments must be written out (no variables), and it is not applied to a
+  `Movie`. Other shader effects (`blur`, `shader`, `mesh`) are not supported.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.
@@ -1124,7 +1132,7 @@
   on the SE channel, its alpha from `mask=`, `side_mask=True` or the WebM's own alpha plane) and
   `renpy.movie_cutscene(file, delay, loops)`, full screen with its sound,
   ended by confirm. A file inside an archive is copied under `save/` first;
-  `channel=` is not read. The browser page plays WebM, MP4 and Ogg Theora
+  its sound follows the volume of its `channel=`'s mixer. The browser page plays WebM, MP4 and Ogg Theora
   through the browser's own `<video>`, with its sound. Every other build,
   and a file that does not decode, shows the Movie's `image` or
   `start_image`, or logs it. A shown

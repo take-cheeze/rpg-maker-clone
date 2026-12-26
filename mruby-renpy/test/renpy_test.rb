@@ -1208,6 +1208,52 @@ assert "Renpy::ATL reads function, contains and in-line displayables" do
   assert_equal [[:xpos, 3]].map { |k, v| [k.to_s, v] }, Renpy::ATL.function_pairs({ "xpos" => 3, "alpha" => 1.0, "bogus" => 2 }, { "xpos" => 0, "alpha" => 1.0 })
 end
 
+assert "Renpy::ColorMatrix builds Ren'Py's colour matrices" do
+  cm = Renpy::ColorMatrix
+  near = lambda { |x, y| x.size == y.size && x.each_with_index.all? { |v, i| (v - y[i]).abs < 0.0001 } }
+  assert_true near.call([1.0, 0.0, 0.0, 1.0], cm.parse('TintMatrix("#f00")').values_at(0, 5, 10, 15))
+  grey = cm.parse("SaturationMatrix(0.0)")
+  assert_true near.call([0.2126, 0.7152, 0.0722, 0.0], grey[4, 4])
+  assert_true near.call(cm::IDENTITY, cm.parse("SaturationMatrix(1.0)"))
+  assert_true near.call([1.0, 0.0, 0.0, 0.25], cm.parse("BrightnessMatrix(0.25)")[0, 4])
+  assert_true near.call([-1.0, 0.0, 0.0, 1.0], cm.parse("InvertMatrix()")[0, 4])
+  assert_true near.call([2.0, 0.0, 0.0, -0.5], cm.parse("ContrastMatrix(2.0)")[0, 4])
+  assert_true near.call(cm::IDENTITY, cm.parse("HueMatrix(0)"))
+  assert_true near.call(cm.mul(cm.parse('TintMatrix("#ffeec2")'), grey), cm.parse("SepiaMatrix()"))
+  # A * B applies B first: grey, then the red tint.
+  both = cm.parse('TintMatrix("#f00") * SaturationMatrix(0.0)')
+  assert_true near.call([0.2126, 0.7152, 0.0722, 0.0, 0.0, 0.0, 0.0, 0.0], both[0, 8])
+  assert_nil cm.parse("TintMatrix(colour)")
+  assert_nil cm.parse("Whatever(1)")
+  v = Renpy::Expr.value('TintMatrix("#f00") * SaturationMatrix(0.0)', {})
+  assert_equal :matrix, v.kind
+  assert_true near.call(both, v.data[:m])
+end
+
+assert "Renpy image specs take matrixcolor, im.Grayscale and im.Sepia" do
+  cm = Renpy::ColorMatrix
+  spec = Renpy.call_spec(nil, "Transform", ['"a.png"', "matrixcolor=InvertMatrix(1.0)", "blur=4"], 0)
+  assert_equal cm.parse("InvertMatrix(1.0)"), spec[2]["matrixcolor"]
+  assert_equal ["blur"], spec[3]
+  assert_equal cm.parse("SepiaMatrix()"), Renpy.call_spec(nil, "im.Sepia", ['"a.png"'], 0)[2]["matrixcolor"]
+  assert_equal cm.parse("SaturationMatrix(0.0)"), Renpy.call_spec(nil, "im.Grayscale", ['"a.png"'], 0)[2]["matrixcolor"]
+end
+
+assert "Renpy::ATL sets and interpolates matrixcolor" do
+  assert_equal [:set, [["matrixcolor", Renpy::ColorMatrix.parse("BrightnessMatrix(0.5)")], ["alpha", 0.5]]],
+               Renpy::ATL.parse_line("matrixcolor BrightnessMatrix(0.5) alpha 0.5")
+  two = Renpy::ATL.parse_line('matrixcolor TintMatrix("#f00") * SaturationMatrix(0.0) xpos 10')
+  assert_equal %w[matrixcolor xpos], two[1].map(&:first)
+  ins, bad = Renpy::ATL.parse([[1, 4, "linear 2.0 matrixcolor BrightnessMatrix(0.5)"]])
+  assert_equal [], bad
+  pl = Renpy::ATL.new(ins, "e", 1280, 720, 0, 0)
+  assert_nil pl.matrix
+  pl.advance(1.0)
+  assert_true (pl.matrix[3] - 0.25).abs < 0.0001
+  pl.advance(1.5)
+  assert_true (pl.matrix[3] - 0.5).abs < 0.0001
+end
+
 assert "Renpy::ATL time cuts the step before it short and restarts with repeat" do
   lines = [[1, 4, "xpos 0"], [2, 4, "linear 4.0 xpos 400"], [3, 4, "time 1.0"], [4, 4, "xpos 800"], [5, 4, "time 1.5"], [6, 4, "repeat"]]
   ins, bad = Renpy::ATL.parse(lines)
@@ -1402,12 +1448,17 @@ assert "Renpy::Script names each say as Ren'Py's translation files do" do
   assert_equal "d41d8cd98f00b204e9800998ecf8427e", Renpy.md5_hex("")
   assert_equal "9e107d9d372bb6826bd81d3542a419d6", Renpy.md5_hex("The quick brown fox jumps over the lazy dog")
   src = "\"before\"\nlabel start:\n    e \"Hello, world.\"\n    e \"Hello, world.\"\n    voice \"a.ogg\"\n" \
-        "    e happy \"Second\" id mine\n    menu:\n        \"Pick\"\n        \"A\":\n            pass\n" \
+        "    e happy \"Second\" id mine\n    menu:\n        e \"Pick\"\n        \"A\":\n            pass\n" \
+        "    menu:\n        \"Bare caption\"\n        \"B\":\n            pass\n" \
         "label _hidden:\n    e \"Hello, world.\"\n"
   sc = Renpy::Script.parse(src)
   ids = sc.stmts.map { |s| s.tl }.compact
-  assert_equal [["bcb26d04", 1], ["start_558d6c23", 1], ["start_558d6c23_1", 1], ["mine", 2], ["start_33289a02", 1],
+  assert_equal [["bcb26d04", 1], ["start_558d6c23", 1], ["start_558d6c23_1", 1], ["mine", 2], ["start_86d9626c", 1],
                 ["start_558d6c23_2", 1]], ids
+  # Two lines of Ren'Py's own the_question, as its translation files name them.
+  real = Renpy::Script.parse("label start:\n    \"It's a question that I've been meaning to ask a certain someone.\"\n" \
+                             "    \"I've had a lot of other thoughts on my mind...thoughts that culminate in a question.\"\n")
+  assert_equal %w[start_5aee3489 start_622654e3], real.stmts.map { |s| s.tl }.compact.map(&:first)
   say = Renpy::Stmt.new(:say, 0, "a  \"b\"\nc", "e")
   say.attrs = [["happy"], ["sad"], "dissolve", "x = 1"]
   assert_equal 'e happy @ sad "a \\ \\"b\\"\\nc" nointeract (x=1) with dissolve', Renpy.tl_code(say, true)
@@ -1571,7 +1622,7 @@ assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   assert_equal [:transform, file, { "zoom" => 0.5, "rotate" => 45.0 }, ["blur"]], Renpy.image_spec(pr, "small")
   assert_equal [:scale, file, 10, 20], Renpy.image_spec(pr, "sc")
   assert_equal [:flip, file, true, false], Renpy.image_spec(pr, "fl")
-  assert_equal [:movie, "x.webm", nil, { "loop" => true, "size" => nil, "mask" => nil }], Renpy.image_spec(pr, "mov")
+  assert_equal [:movie, "x.webm", nil, { "loop" => true, "size" => nil, "mask" => nil, "channel" => nil }], Renpy.image_spec(pr, "mov")
   assert_nil Renpy.image_unsupported(Renpy.image_spec(pr, "mov"))
   assert_equal "image reference loop", Renpy.image_unsupported(Renpy.image_spec(pr, "loop"))
   assert_equal "Movie", Renpy.image_unsupported(Renpy.image_spec(pr, "bad"))
