@@ -2956,17 +2956,18 @@ mrb_value bmp_warp_blt(mrb_state* M, V self) {
   const float ox = static_cast<float>(sx), oy = static_cast<float>(sy);
   const float lo = static_cast<float>(1 / farthest);
   const float hi = static_cast<float>(1 / nearest);
+  // A pixel of the part; past its edge the edge's own.
   const auto tap = [&](int x, int y) -> uint32_t {
-    return x < x0 || y < y0 || x >= x1 || y >= y1
-               ? 0
-               : px[static_cast<size_t>(y) * src.width + x];
+    x = std::min<int>(std::max<int>(x, x0), x1 - 1);
+    y = std::min<int>(std::max<int>(y, y0), y1 - 1);
+    return px[static_cast<size_t>(y) * src.width + x];
   };
-  // The bilinear sample at (u, v) in src's pixels, clear past the edge.
+  // The bilinear sample at (u, v) in src's pixels, clear outside the part.
   const auto sample = [&](float u, float v) -> uint32_t {
+    if (!(u >= x0 && v >= y0 && u < x1 && v < y1))
+      return 0;
     u += 0.5f;
     v += 0.5f;
-    if (!(u > x0 && v > y0 && u < x1 + 1 && v < y1 + 1))
-      return 0;
     const int fx = static_cast<int>(u * 256), iu = (fx >> 8) - 1;
     const int fy = static_cast<int>(v * 256), iv = (fy >> 8) - 1;
     const uint32_t wx = fx & 255, wy = fy & 255;
@@ -3023,8 +3024,8 @@ mrb_value bmp_warp_blt(mrb_state* M, V self) {
       for (int i = 0; i < run; ++i) {
         uint32_t p = 0;
         if (crisp) {
-          if (cs[i] >= lo && cs[i] <= hi && us[i] >= 0 && vs[i] >= 0 &&
-              us[i] < sw && vs[i] < sh)
+          if (cs[i] >= lo && cs[i] <= hi && ox + us[i] >= x0 &&
+              oy + vs[i] >= y0 && ox + us[i] < x1 && oy + vs[i] < y1)
             p = tap(static_cast<int>(ox + us[i]), static_cast<int>(oy + vs[i]));
         } else if (cs[i] > 0 && steps[i] >= 1.5f)
           p = many(x + i, y,

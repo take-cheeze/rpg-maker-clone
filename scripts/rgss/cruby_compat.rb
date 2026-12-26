@@ -1370,10 +1370,11 @@ module RGSS
     def _warp_blt(src, sx, sy, w, h, *m)
       crisp = m.size > 11 ? m.pop : false
       near, far = m.pop(2)
+      x0, x1 = [sx, 0].max, [sx + w, src.width].min
+      y0, y1 = [sy, 0].max, [sy + h, src.height].min
+      inside = ->(x, y) { x >= x0 && y >= y0 && x < x1 && y < y1 }
       tap = lambda do |x, y|
-        inside = x >= [sx, 0].max && y >= [sy, 0].max && x < [sx + w, src.width].min && y < [sy + h, src.height].min
-        next [0.0] * 4 unless inside
-        r, g, b, a = src.bmp_read(x, y)
+        r, g, b, a = src.bmp_read(x.clamp(x0, x1 - 1), y.clamp(y0, y1 - 1))
         [r * a / 255.0, g * a / 255.0, b * a / 255.0, a.to_f]
       end
       mix = ->(p, q, k) { p.zip(q).map { |c, d| c + (d - c) * k } }
@@ -1384,7 +1385,7 @@ module RGSS
       end
       sample = lambda do |x, y|
         d, u, v = at.call(x, y)
-        next [0.0] * 4 unless d >= 1.0 / far && d <= 1.0 / near
+        next [0.0] * 4 unless d >= 1.0 / far && d <= 1.0 / near && inside.call(u, v)
         iu = (u - 0.5).floor
         iv = (v - 0.5).floor
         rows = [0, 1].map { |j| mix.call(tap.call(iu, iv + j), tap.call(iu + 1, iv + j), u - 0.5 - iu) }
@@ -1396,7 +1397,7 @@ module RGSS
           d, u, v = at.call(x + 0.5, y + 0.5)
           next unless d > 0
           if crisp
-            next unless d >= 1.0 / far && d <= 1.0 / near
+            next unless d >= 1.0 / far && d <= 1.0 / near && inside.call(u, v)
             r, g, b, a = tap.call(u.floor, v.floor)
             bmp_put(x, y, *[r, g, b].map { |c| (c * 255 / a).round }, a.round) if a > 0
             next

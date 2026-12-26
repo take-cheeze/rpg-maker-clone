@@ -2386,10 +2386,18 @@ class RenpyVN
 
     # src stretched to w x h at opacity, src disposed.
     def resample(src, w, h, opacity)
-      out = RGSS::Bitmap.new(w < 1 ? 1 : w, h < 1 ? 1 : h)
-      out.stretch_blt(RGSS::Rect.new(0, 0, w, h), src, RGSS::Rect.new(0, 0, src.width, src.height), opacity)
-      src.dispose
-      out
+      w = 1 if w < 1
+      h = 1 if h < 1
+      out = src
+      if w != src.width || h != src.height
+        out = RenpyVN.scale_onto(RGSS::Bitmap.new(w, h), src, w, h, Renpy::Expr.truthy?(@store["config.nearest_neighbor"]))
+        src.dispose
+      end
+      return out if opacity >= 255
+      faded = RGSS::Bitmap.new(w, h)
+      faded.blt(0, 0, out, RGSS::Rect.new(0, 0, w, h), opacity)
+      out.dispose
+      faded
     end
 
     # Mirrors src a column (row) at a time: Bitmap has no flipped blit.

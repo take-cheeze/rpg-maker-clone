@@ -931,6 +931,10 @@ assert "RGSS::Bitmap _warp_blt draws a part of a picture in perspective" do
   half._warp_blt(src, 1, 1, 2, 2, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0)
   assert_equal 255, at.call(half, 0, 0)[0]
   assert_equal [0, 0, 0, 0], at.call(half, 1, 0)
+  # Its edge pixels reach its edge: nothing outside is mixed in.
+  wide = RGSS::Bitmap.new(8, 2)
+  wide._warp_blt(src, 1, 1, 4, 2, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0)
+  assert_equal [[255, 0, 0, 255], [0, 255, 0, 128]], [at.call(wide, 0, 0), at.call(wide, 7, 1)]
   # Nearest: whole pixels of the source, whatever the size.
   big = RGSS::Bitmap.new(8, 4)
   big._warp_blt(src, 1, 1, 4, 2, 0.5, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0, true)
