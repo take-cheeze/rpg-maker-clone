@@ -177,9 +177,9 @@ inline uint8_t weighed_channel(Blend mode,
                                uint32_t s,
                                uint32_t a) {
   if (mode == Blend::kMin)
-    return static_cast<uint8_t>(std::min(d, udiv255(s * a + 127) + 0U));
+    return static_cast<uint8_t>(std::min<uint32_t>(d, udiv255(s * a + 127)));
   if (mode == Blend::kMax)
-    return static_cast<uint8_t>(std::max(d, udiv255(s * a + 127) + 0U));
+    return static_cast<uint8_t>(std::max<uint32_t>(d, udiv255(s * a + 127)));
   const uint32_t keep = 255 * 255 - a * (255 - share);
   return static_cast<uint8_t>(
       std::min<uint32_t>((d * keep + s * a * 255 + 32512) / 65025, 255));
