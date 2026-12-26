@@ -1195,6 +1195,36 @@ assert "Renpy::ATL places by angle and radius around a point" do
   assert_equal [50, 0], back.sprite[0, 2]
 end
 
+assert "Renpy::ATL moves in circles" do
+  assert_equal [:interp, "linear", 2.0, [["xpos", 5]], "linear 2.0 xpos 5 clockwise circles 3", [], ["clockwise", 3]],
+               Renpy::ATL.parse_line("linear 2.0 xpos 5 clockwise circles 3")
+  assert_nil Renpy::ATL.parse_line("linear 2.0 clockwise circles")
+  # The places Ren'Py 8.5.2 gives at a tenth of a second.
+  at = lambda do |lines, times|
+    instrs, bad = Renpy::ATL.parse(lines.each_with_index.map { |l, i| [i + 1, 4, l] })
+    assert_equal [], bad
+    pl = Renpy::ATL.new(instrs, "e", 1280, 720, 100, 60)
+    now = 0.0
+    times.map do |t|
+      pl.advance(t - now)
+      now = t
+      pd = pl.placed(100, 60)
+      none = [:px, 0.0]
+      [pd["xpos"].to_f, pd["ypos"].to_f, Renpy::ATL.in_box(pd["xanchor"] || none, 100), Renpy::ATL.in_box(pd["yanchor"] || none, 60)].map(&:round)
+    end
+  end
+  assert_equal [[1280, 0, 50, 30], [752, 1036, 52, 29], [0, -1280, 38, 30], [1280, 0, 50, 0]],
+               at.call(["xalign 1.0 yalign 0.0", "anchor (0.5, 0.5)", "linear 2.0 yalign 0.0 clockwise circles 3"], [0.0, 0.1, 0.5, 2.0])
+  # An angle alone goes the short way round, counterclockwise the other.
+  short = ["anchor (0, 0) around (640, 360) angle 30 radius 100", "linear 1.0 angle 350"]
+  assert_equal [[657, 262, 0, 0], [623, 262, 0, 0]], at.call(short, [0.5, 1.0])
+  long = ["anchor (0, 0) around (640, 360) angle 350 radius 100", "linear 1.0 angle 30 counterclockwise"]
+  assert_equal [[623, 458, 0, 0], [690, 273, 0, 0]], at.call(long, [0.5, 1.0])
+  # An anchor in pixels round a point that is a fraction.
+  assert_equal [[640, 360, 150, 30], [640, 360, 50, 130]],
+               at.call(["pos (640, 360) anchorradius 100 anchorangle 90", "linear 1.0 anchorangle 180"], [0.0, 1.0])
+end
+
 assert "Renpy::ATL reads function, contains and in-line displayables" do
   assert_equal [:function, "mod.slide"], Renpy::ATL.parse_line("function mod.slide")
   assert_equal [:child, "a.png"], Renpy::ATL.parse_line('contains "a.png"')
@@ -2848,11 +2878,53 @@ assert "Renpy::Nest puts one transform around another" do
   assert_equal false, n.advance(0.6).hiding?
 end
 
+assert "Renpy::Nest draws a contains child through the transforms around it" do
+  pl = lambda do |text, w = 200, h = 100, from = "topleft"|
+    Renpy::ATL.new(Renpy::ATL.parse(text.split("\n").each_with_index.map { |l, i| [i + 1, l[/\A */].size, l.strip] })[0], "e", 1280, 720, w, h, from)
+  end
+  at = lambda do |kid|
+    last = kid.passes(200, 100).last
+    [[0, 0], [last[:w], last[:h]]].flat_map { |x, y| Renpy::Stage.point(Renpy::Stage.plane(last[:m], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), x, y)[0, 2] }.map { |v| v.round(3) }
+  end
+  # The child stands in a box as big as the screen, which its parent moves.
+  outer = Renpy::Nest.new([pl.call("contains:\n  \"a\"").take(Renpy::ATL.kept_place("default", 1280, 720)), pl.call("zoom 0.5 alpha 0.5 additive 0.5")]).advance(0.0)
+  kid = Renpy::Nest.new([pl.call("pos (100, 60) alpha 0.5")], outer).advance(0.0)
+  assert_equal [370.0, 390.0, 470.0, 440.0], at.call(kid)
+  assert_equal [0.25, 0.5], [kid.alpha, kid.additive]
+  # A cut is a part of that box, also by a transform further out.
+  cut = Renpy::Nest.new([pl.call("contains:\n  \"a\""), pl.call("crop (0.0, 0.0, 0.125, 0.5)")]).advance(0.0)
+  assert_equal [100.0, 60.0, 160.0, 160.0], at.call(Renpy::Nest.new([pl.call("pos (100, 60)")], cut).advance(0.0))
+  # xysize is also the size the box has, and here what it is drawn at.
+  sized = Renpy::Nest.new([pl.call("contains:\n  \"a\""), pl.call("zoom 0.5"), pl.call("xysize (300, 200)")]).advance(0.0)
+  assert_equal [300, 200], sized.room
+  small = Renpy::ATL.new([[:set, [["xpos", 0.5]]]], "e", *sized.room, 200, 100, "topleft")
+  assert_equal [150.0, 0.0, 350.0, 100.0], at.call(Renpy::Nest.new([small], sized).advance(0.0))
+  # Boxes in boxes.
+  twice = Renpy::Nest.new([pl.call("zoom 0.5")], Renpy::Nest.new([pl.call("zoom 0.5 xpos 100")]).advance(0.0))
+  assert_equal [100.0, 0.0, 150.0, 25.0], at.call(Renpy::Nest.new([pl.call("pass")], twice.advance(0.0)).advance(0.0))
+end
+
+assert "Renpy::ATL hands its state to the transform after it" do
+  mk = ->(pairs) { Renpy::ATL.new([[:set, pairs]], "e", 1280, 720, 200, 100) }
+  first = mk.call([["zoom", 0.5], ["xpos", 100], ["yanchor", 10]]).advance(0.0)
+  kept = first.kept(first.placed(200, 100).merge("xanchor" => [:both, 4.0, 0.5]))
+  # As a save slot writes it and reads it back.
+  kept = Renpy::Expr.value(Renpy::Expr.dump(kept), {})
+  nxt = mk.call([["ypos", 30]]).take(kept).advance(0.0)
+  assert_equal 0.5, nxt.zoom
+  at = Renpy::Nest.around(nil, nxt, 200, 100)
+  assert_equal [100, 30, [:both, 4.0, 0.5], [:px, 10.0]], [at["xpos"], at["ypos"], at["xanchor"], at["yanchor"]]
+  # A place alone brings nothing else, and is asked for last.
+  moved = mk.call([["xpos", 7]]).take(kept, true).advance(0.0)
+  assert_equal [1.0, 7], [moved.zoom, Renpy::Nest.around(nil, moved, 200, 100)["xpos"]]
+end
+
 assert "Renpy::ATL runs a property through its knots" do
   play = lambda do |text, t|
     ins, bad = Renpy::ATL.parse([[1, 4, text]])
     assert_equal [], bad
-    Renpy::ATL.new(ins, "e", 1000, 1000, 0, 0, "topleft").advance(0.0).advance(t).box_origin(0, 0)
+    pd = Renpy::ATL.new(ins, "e", 1000, 1000, 0, 0, "topleft").advance(0.0).advance(t).placed(0, 0)
+    [pd["xpos"], pd["ypos"]].map(&:to_f)
   end
   assert_equal [100.0, 0.0], play.call("linear 1.0 xpos 200", 0.5)
   assert_equal [150.0, 50.0], play.call("linear 1.0 pos (200, 0) knot (200, 100)", 0.5)

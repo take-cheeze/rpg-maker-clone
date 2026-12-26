@@ -5603,7 +5603,7 @@ Dir.mktmpdir do |tmp|
     4.times { confirm.call }
   end
   errs = []
-  ["[RENPY-ATL] ring orbit: linear 1.0 angle 90 (647,260 -> 647,260)", "[RENPY-ATL] contains: 2 of 2 children",
+  ["[RENPY-ATL] ring orbit: linear 1.0 angle 90 (647,260 -> 747,360)", "[RENPY-ATL] contains: 2 of 2 children",
    "[RENPY-ATL] contains 1: linear 1.0 xpos 100 (0,0 -> 100,0)", "[RENPY-SHOW] clip -> image:clip",
    "[RENPY-SHOW] zorder -1", "[RENPY-SHOW] behind ring, low",
    "[RENPY-RESTORE] count: the Counter it showed, as saved", "[CHECK] counter kept"].each do |l|
