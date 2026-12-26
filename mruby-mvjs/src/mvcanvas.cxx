@@ -480,7 +480,8 @@ JSValue js_measure_text(JSContext* ctx,
   const double pixel = ad(ctx, argc, argv, 0, 10);
   const char* text = argc > 1 ? JS_ToCString(ctx, argv[1]) : nullptr;
   std::shared_ptr<rgss::FontFace> f;
-  if (argc > 2 && JS_IsString(argv[2])) {
+  if (argc > 2 && !JS_IsNumber(argv[2]) && !JS_IsBool(argv[2]) &&
+      !JS_IsNull(argv[2]) && !JS_IsUndefined(argv[2])) {
     const char* font_str = JS_ToCString(ctx, argv[2]);
     f = resolve_font_for_shorthand(font_str, false);
     if (font_str)
@@ -554,9 +555,10 @@ JSValue js_draw_text(JSContext* ctx,
       JS_FreeCString(ctx, text);
     return JS_UNDEFINED;
   }
-  const char* font_str = (argc > 17 && JS_IsString(argv[17]))
-                             ? JS_ToCString(ctx, argv[17])
-                             : nullptr;
+  const char* font_str =
+      (argc > 17 && !JS_IsNull(argv[17]) && !JS_IsUndefined(argv[17]))
+          ? JS_ToCString(ctx, argv[17])
+          : nullptr;
   auto f = resolve_font_for_shorthand(font_str, true);
   if (font_str)
     JS_FreeCString(ctx, font_str);
