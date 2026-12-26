@@ -3221,6 +3221,12 @@ MODEL_SRC = <<~RPY
       """)
   image tri = GLTFModel("m/tri.gltf", shader="renpy.texture", zoom=50)
   image lit = GLTFModel("m/tri.gltf", shader="my.lit", zoom=50, u_glow=(0, 0, .5, 0))
+  screen m():
+      fixed at Transform(perspective=True):
+          add GLTFModel("m/tri.gltf", shader="my.lit", zoom=60) xpos 200 ypos 200
+      fixed at Transform(perspective=True, gl_depth=True):
+          add "tri" xpos 400 ypos 200
+          add GLTFModel("m/tri.gltf", shader="renpy.texture", zoom=70) xpos 200 ypos 200
   label start:
       show tri:
           xpos 300
@@ -3232,6 +3238,9 @@ MODEL_SRC = <<~RPY
           xpos 300
           ypos 200
       "Lit."
+      hide lit
+      show screen m
+      "In a screen."
       return
 RPY
 Dir.mktmpdir do |tmp|
@@ -3287,7 +3296,6 @@ Dir.mktmpdir do |tmp|
     RGSS::Input.key = nil
     3.times { scene.update }
   end
-  RGSS::Bitmap.define_method(:_shade_meshes) { |_meshes, _scale, _add, _keep| false }
   if shaded.size == 1
     text = shaded[0][0][2].split("\n")
     ["u_color_diffuse 1.0 1.0 1.0 1.0", "u_glow 0.0 0.0 0.5 0.0"].each { |l| model_errors.push "no #{l}" unless text.include?(l) }
@@ -3296,10 +3304,23 @@ Dir.mktmpdir do |tmp|
     model_errors.push "shaded #{shaded.size} times"
   end
   model_errors.push "no plain light instead: #{log}" unless drawn.size == 1 && !drawn[0][0][0][2].nil? && log.include?("in a plain light")
-  RGSS::Bitmap.remove_method(:_mesh_blt)
+  shaded.clear
+  drawn.clear
+  RGSS::Bitmap.define_method(:width) { 1280 }
+  RGSS::Bitmap.define_method(:height) { 720 }
+  log = quietly do
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+    3.times { scene.update }
+  end
+  model_errors.push "in a screen: shaded #{shaded.size} times: #{log}" unless shaded.size == 1
+  model_errors.push "in a screen: drawn #{drawn.map { |d| d[0].size }.inspect}" unless drawn.map { |d| d[0].size } == [1, 2]
+  RGSS::Bitmap.define_method(:_shade_meshes) { |_meshes, _scale, _add, _keep| false }
+  %i[_mesh_blt width height].each { |name| RGSS::Bitmap.remove_method(name) }
   if model_errors.empty?
     puts "== glTF model"
-    puts "  ok: a model placed on the stage and hidden; its own shader, and a plain light without GL"
+    puts "  ok: a model placed on the stage and hidden; its own shader, also in a screen, and a plain light without GL"
   else
     model_errors.each { |m| warn "  FAIL #{m}" }
     exit 1

@@ -1221,7 +1221,7 @@ module Renpy
       name = s[/\A[A-Za-z_][\w.]*/]
       return nil if name.nil?
       found, f = Expr.resolve(name, scope)
-      return nil unless found || DISP_CALLS.include?(name) || IMAGE_CALLS.include?(name)
+      return nil unless found || DISP_CALLS.include?(name) || IMAGE_CALLS.include?(name) || name == "GLTFModel"
       return nil if found && !(f.is_a?(PyClass) || f.is_a?(PyInstance) || f.is_a?(PyFunc) || (f.is_a?(PyNative) && displayable?(f)))
       v = Expr.value(s, scope)
       v = screen_widget(v) if v.is_a?(String)

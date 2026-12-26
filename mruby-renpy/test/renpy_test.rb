@@ -1455,7 +1455,7 @@ end
 assert "Renpy::PyLib.displayable_of builds the displayable calls written in add" do
   st = {}
   ['Transform("a.png", zoom=0.5)', 'Composite((9, 9), (0, 0), "a.png")', 'Image("a.png")', 'im.Flip("a.png", horizontal=True)',
-   'im.Grayscale("a.png")'].each do |src|
+   'im.Grayscale("a.png")', 'GLTFModel("a.glb", shader="renpy.texture")'].each do |src|
     assert_true Renpy::PyLib.displayable?(Renpy::PyLib.displayable_of(src, st)), src
   end
   assert_nil Renpy::PyLib.displayable_of('"a.png"', st)
