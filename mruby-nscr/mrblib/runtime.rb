@@ -348,6 +348,7 @@ class NScripter
       @holding = false
       @fade_left = 0
       @fade_total = 0
+      @effect = 10
       @back = RGSS::Sprite.new(@viewport)
       @back.z = TEXT_Z
       @back.bitmap = RGSS::Bitmap.new(width, height)
@@ -369,7 +370,7 @@ class NScripter
     def update
       if @fade_left > 0
         @fade_left -= 1
-        @overlay.opacity = 255 * @fade_left / @fade_total
+        step_effect(@fade_total - @fade_left)
         drop_overlay if @fade_left == 0
       end
       @viewport.update
@@ -605,6 +606,8 @@ class NScripter
       snap = RGSS::Graphics.snap_to_bitmap
       return if snap.nil?
       @overlay.bitmap = snap
+      @overlay.x = 0
+      @overlay.y = 0
       @overlay.opacity = 255
       @overlay.visible = true
       @holding = true
@@ -620,14 +623,45 @@ class NScripter
       old.dispose unless old.nil?
     end
 
-    # Every effect but the instant one cross-fades over its duration.
     def run_effect(number, ms)
       frames = ms * FRAME_RATE / 1000
       if !@holding || number == 1 || frames < 1
         drop_overlay
       else
+        @effect = number
         @fade_total = frames
         @fade_left = frames
+      end
+    end
+
+    # The old picture, held above the new one, leaves over the effect's
+    # frames: 2-9 wipe it away from the left, right, top or bottom (shutters
+    # and curtains alike), 11-14 scroll it off, and the rest fade it.
+    def step_effect(done)
+      o = @overlay
+      case @effect
+      when 2, 6
+        gone = @w * done / @fade_total
+        o.x = gone
+        o.src_rect = RGSS::Rect.new(gone, 0, @w - gone, @h)
+      when 3, 7
+        o.src_rect = RGSS::Rect.new(0, 0, @w - @w * done / @fade_total, @h)
+      when 4, 8
+        gone = @h * done / @fade_total
+        o.y = gone
+        o.src_rect = RGSS::Rect.new(0, gone, @w, @h - gone)
+      when 5, 9
+        o.src_rect = RGSS::Rect.new(0, 0, @w, @h - @h * done / @fade_total)
+      when 11
+        o.x = -@w * done / @fade_total
+      when 12
+        o.x = @w * done / @fade_total
+      when 13
+        o.y = -@h * done / @fade_total
+      when 14
+        o.y = @h * done / @fade_total
+      else
+        o.opacity = 255 * @fade_left / @fade_total
       end
     end
 
