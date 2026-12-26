@@ -1306,15 +1306,38 @@ class RenpyVN
       $stderr.puts "[RENPY] ATL #{label}: #{src.inspect} failed to load: #{e.message}"
     end
 
-    # A built-in, an ATL name, or a call of a parameterised one.
+    # A built-in, an ATL name, a call of a parameterised one, a Transform
+    # object, or several of them (pick_transform's list).
     def transform_known?(t)
-      Renpy::TRANSFORMS.key?(t) || @project.transforms.key?(Renpy.transform_call(t)[0])
+      return true if Renpy::TRANSFORMS.key?(t) || @project.transforms.key?(Renpy.transform_call(t)[0])
+      names = Renpy.transform_names(t)
+      return names.all? { |n| transform_known?(n) } if names.size > 1
+      !transform_object(t).nil?
+    end
+
+    # The properties of the Transform the expression t makes or names; nil
+    # when it is none, or one with a child of its own.
+    def transform_object(t)
+      src = t.start_with?("Position(") ? "Transform#{t[8..]}" : t
+      name = Renpy.transform_call(src)[0]
+      return nil unless name == "Transform" || @store.key?(name)
+      v = Renpy::Expr.value(src, @store)
+      return nil unless v.is_a?(Renpy::PyNative) && v.kind == :disp && v.data[:type] == "Transform" && v.data[:child].nil?
+      v.data[:props]
+    rescue Renpy::ExprError => e
+      $stderr.puts "[RENPY] at #{t}: #{e.message}"
+      nil
     end
 
     # The bound, expanded instructions for an `at` entry: `t(0.2, a=1)`'s
     # arguments evaluate in the store.
     def transform_instrs(t)
       name, args = Renpy.transform_call(t)
+      unless @project.transforms.key?(name)
+        names = Renpy.transform_names(t)
+        return Renpy::ATL.chain(names.map { |n| transform_instrs(n) }) if names.size > 1
+        return Renpy::ATL.object_instrs(transform_object(t) || {}, t)
+      end
       pos = []
       kw = {}
       Renpy.split_args(args.to_s).each do |a|

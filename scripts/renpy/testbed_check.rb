@@ -3208,6 +3208,60 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# Transform objects in an `at` clause, and several transforms at once.
+AT_SRC = <<~RPY
+  define dim = Transform(alpha=0.5, matrixcolor=InvertMatrix(1.0))
+  image card = "a.png"
+  transform grow:
+      linear 1.0 zoom 3.0
+  transform drift(d):
+      linear 1.0 xoffset d
+  init python:
+      def fall(trans, st, at):
+          trans.yoffset = int(st * 60)
+          return 0
+      def tall(n):
+          return Transform(yzoom=n)
+  label start:
+      show card at Transform(xpos=100, ypos=200, anchor=(0, 0), crop=(0, 0, 40, 30))
+      show card as b at left, dim, tall(2.0), grow, drift(60)
+      show card as c at Transform(function=fall), drift(60):
+          alpha 0.25
+      show card as d at Transform("a.png", zoom=2.0), missing
+      "Shown."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", AT_SRC)
+  File.write("#{tmp}/game/a.png", "")
+  proj = Renpy::Project.new(tmp)
+  at_errors = []
+  at_errors.push "unknowns #{proj.unknowns.inspect}" unless proj.unknowns.empty?
+  scene = nil
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    30.times { scene.update }
+  end
+  atl = scene.instance_variable_get(:@atl)
+  got = atl["card"].sprite
+  at_errors.push "inline #{got.inspect}" unless got[0, 2] == [100, 200] && got[5] == [0, 0, 40, 30]
+  b = atl["b"]
+  state = [b.alpha, b.zoom_x.round(3), b.zoom_y.round(3), b.placed(100, 100)["xoffset"].round(3), b.matrix.nil?]
+  at_errors.push "several #{state.inspect}" unless state == [0.5, 2.0, 4.0, 30.0, false]
+  c = atl["c"].placed(100, 100)
+  at_errors.push "function #{c.inspect} #{atl['c'].alpha}" unless c["yoffset"] > 20 && c["xoffset"].round(3) == 30.0 && atl["c"].alpha == 0.25
+  at_errors.push "a Transform with a child" if atl.key?("d")
+  at_errors.push "missing not logged" unless log.include?('[RENPY] at: unknown transform "missing"; not applied')
+  if at_errors.empty?
+    puts "== transforms of an at clause"
+    puts "  ok: Transform objects inline, named and returned; several at once, over a block"
+  else
+    at_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 # Layer transforms in a save slot and across rollback: `show layer` and
 # `camera` (master and screens) come back with their ATL run on to the
 # saved frame, a rotated image turns again, scene still drops `show layer`.
