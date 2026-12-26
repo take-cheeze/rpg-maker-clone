@@ -38,10 +38,29 @@ module NScr
     def initialize(path)
       @path = path
       @sar = path.downcase.end_with?(".sar")
+      size = File.size(path)
+      # The script's `ns2` / `ns3` put one or two bytes before the header;
+      # the first prefix whose index stays inside the file is the one.
+      failure = nil
+      3.times do |skip|
+        begin
+          read_header(skip)
+          over = @entries.values.find { |e| e.offset + e.size > size }
+          raise Error, "#{over.name} runs past the end" unless over.nil?
+          return
+        rescue Error => e
+          failure ||= e
+        end
+      end
+      raise failure
+    end
+
+    def read_header(skip)
       @entries = {}
-      File.open(path, "rb") do |f|
-        if path.downcase.end_with?(".ns2")
-          read_ns2(f)
+      File.open(@path, "rb") do |f|
+        f.seek(skip)
+        if @path.downcase.end_with?(".ns2")
+          read_ns2(f, skip)
           next
         end
         head = f.read(6)
@@ -51,7 +70,7 @@ module NScr
         raise Error, "header of #{base} bytes" if base < 6
         index = f.read(base - 6)
         raise Error, "truncated index" if index.nil? || index.bytesize < base - 6
-        read_index(index, count, base)
+        read_index(index, count, base + skip)
       end
     end
 
@@ -79,7 +98,7 @@ module NScr
     end
 
     # The file's bytes, decompressed (an SPB as a 24-bit BMP), or nil when the
-    # archive has no such file. NBZ (bzip2 audio) is not decoded.
+    # archive has no such file. An NBZ comes back as the sound it packs.
     def read(name)
       e = entry(name)
       return nil if e.nil?
@@ -95,6 +114,10 @@ module NScr
         Archive.decode_lzss(data, e.original_size)
       when SPB
         Archive.decode_spb(data)
+      when NBZ
+        # the decoded size, big-endian, then a bzip2 stream
+        raise Error, "#{e.name}: truncated" if data.bytesize < 4
+        Bzip2.decode(data, 4, Archive.u32(data, 0))
       else
         raise Error, "#{e.name}: compression type #{e.type} is not supported"
       end
@@ -127,7 +150,7 @@ module NScr
 
     # The header's size, then `"name"` and a size per file; the files follow
     # the header in that order.
-    def read_ns2(f)
+    def read_ns2(f, skip)
       head = f.read(4)
       raise Error, "truncated header" if head.nil? || head.bytesize < 4
       base = Archive.u32le(head, 0)
@@ -136,7 +159,8 @@ module NScr
       raise Error, "truncated index" if index.nil? || index.bytesize < base - 4
       n = index.bytesize
       pos = 0
-      offset = base
+      offset = base + skip
+      raise Error, "no index" if n > 0 && index.getbyte(0) != 0x22
       while pos < n && index.getbyte(pos) == 0x22
         stop = pos + 1
         stop += 1 while stop < n && index.getbyte(stop) != 0x22
@@ -311,11 +335,223 @@ module NScr
     end
 
     def read(name)
-      @archives.each do |archive|
-        next if archive.entry(name).nil?
-        return archive.read(name)
+      # a sound the script names by its real extension may be packed as .nbz
+      dot = name.rindex(".")
+      packed = dot.nil? || name.downcase.end_with?(".nbz") ? nil : name.byteslice(0, dot) + ".nbz"
+      [name, packed].each do |n|
+        next if n.nil?
+        @archives.each do |archive|
+          next if archive.entry(n).nil?
+          return archive.read(n)
+        end
       end
       nil
+    end
+  end
+
+  # bzip2, for NBZ sounds. Block checksums are not verified; the caller's
+  # expected size is.
+  module Bzip2
+    RUN_A = 0
+    RUN_B = 1
+    GROUP = 50
+    MAX_LEN = 20
+
+    class Bits
+      def initialize(data, pos)
+        @data = data
+        @pos = pos
+        @n = data.bytesize
+        @acc = 0
+        @left = 0
+      end
+
+      # count <= 24, so the accumulator stays under 32 bits
+      def read(count)
+        while @left < count
+          raise Error, "bzip2: truncated" if @pos >= @n
+          @acc = (@acc << 8) | @data.getbyte(@pos)
+          @pos += 1
+          @left += 8
+        end
+        @left -= count
+        v = @acc >> @left
+        @acc &= (1 << @left) - 1
+        v
+      end
+
+      def bit
+        read(1)
+      end
+    end
+
+    # data from `pos` is a bzip2 stream of `size` decoded bytes.
+    def self.decode(data, pos, size)
+      bits = Bits.new(data, pos)
+      raise Error, "bzip2: no header" unless bits.read(24) == 0x425a68
+      level = bits.read(8) - 0x30
+      raise Error, "bzip2: block size #{level}" if level < 1 || level > 9
+      out = "\0" * size
+      at = 0
+      loop do
+        hi = bits.read(24)
+        lo = bits.read(24)
+        break if hi == 0x177245 && lo == 0x385090
+        raise Error, "bzip2: bad block" unless hi == 0x314159 && lo == 0x265359
+        at = block(bits, level * 100_000, out, at)
+      end
+      raise Error, "bzip2: #{at} bytes of #{size}" unless at == size
+      out
+    end
+
+    def self.block(bits, max, out, at)
+      bits.read(16)
+      bits.read(16)
+      raise Error, "bzip2: randomised blocks are not supported" if bits.bit == 1
+      orig = bits.read(24)
+      used = bits.read(16)
+      seq = []
+      16.times do |i|
+        next if used & (0x8000 >> i) == 0
+        map = bits.read(16)
+        16.times { |j| seq << i * 16 + j unless map & (0x8000 >> j) == 0 }
+      end
+      alpha = seq.size + 2
+      groups = bits.read(3)
+      raise Error, "bzip2: #{groups} tables" if groups < 2 || groups > 6
+      count = bits.read(15)
+      order = (0...groups).to_a
+      selectors = Array.new(count) do
+        j = 0
+        j += 1 while bits.bit == 1 && j < groups
+        raise Error, "bzip2: bad selector" if j >= groups
+        order.insert(0, order.delete_at(j))[0]
+      end
+      tables = Array.new(groups) { table(bits, alpha) }
+
+      tt = []
+      eob = alpha - 1
+      run = 0
+      weight = 1
+      left = 0
+      sel = 0
+      tab = nil
+      loop do
+        if left == 0
+          raise Error, "bzip2: out of selectors" if sel >= count
+          tab = tables[selectors[sel]]
+          sel += 1
+          left = GROUP
+        end
+        left -= 1
+        sym = symbol(bits, tab)
+        if sym <= RUN_B
+          run += weight << sym
+          weight <<= 1
+          next
+        end
+        if run > 0
+          raise Error, "bzip2: block overrun" if tt.size + run > max
+          b = seq[0]
+          run.times { tt << b }
+          run = 0
+          weight = 1
+        end
+        break if sym == eob
+        raise Error, "bzip2: block overrun" if tt.size >= max
+        b = seq.delete_at(sym - 1)
+        raise Error, "bzip2: bad symbol" if b.nil?
+        seq.insert(0, b)
+        tt << b
+      end
+      n = tt.size
+      raise Error, "bzip2: bad origin" if orig >= n
+
+      # the inverse Burrows-Wheeler transform
+      starts = Array.new(256, 0)
+      tt.each { |b| starts[b] += 1 }
+      sum = 0
+      256.times do |b|
+        c = starts[b]
+        starts[b] = sum
+        sum += c
+      end
+      nxt = Array.new(n, 0)
+      n.times do |i|
+        b = tt[i]
+        nxt[starts[b]] = i
+        starts[b] += 1
+      end
+      # and the run-length layer: four equal bytes, then how many more
+      limit = out.bytesize
+      p = nxt[orig]
+      last = -1
+      same = 0
+      n.times do
+        b = tt[p]
+        p = nxt[p]
+        if same == 4
+          raise Error, "bzip2: more than the expected size" if at + b > limit
+          b.times do
+            out.setbyte(at, last)
+            at += 1
+          end
+          same = 0
+          last = -1
+          next
+        end
+        raise Error, "bzip2: more than the expected size" if at >= limit
+        out.setbyte(at, b)
+        at += 1
+        if b == last
+          same += 1
+        else
+          last = b
+          same = 1
+        end
+      end
+      at
+    end
+
+    # One Huffman table: [shortest length, limit, base, symbols in code order].
+    def self.table(bits, alpha)
+      lengths = []
+      len = bits.read(5)
+      alpha.times do
+        loop do
+          raise Error, "bzip2: code length #{len}" if len < 1 || len > MAX_LEN
+          break if bits.bit == 0
+          len += bits.bit == 0 ? 1 : -1
+        end
+        lengths << len
+      end
+      low = lengths.min
+      high = lengths.max
+      perm = []
+      (low..high).each { |l| lengths.each_with_index { |v, sym| perm << sym if v == l } }
+      base = Array.new(MAX_LEN + 3, 0)
+      lengths.each { |l| base[l + 1] += 1 }
+      (1...base.size).each { |i| base[i] += base[i - 1] }
+      limit = Array.new(MAX_LEN + 2, 0)
+      vec = 0
+      (low..high).each do |l|
+        vec += base[l + 1] - base[l]
+        limit[l] = vec - 1
+        vec <<= 1
+      end
+      ((low + 1)..high).each { |l| base[l] = ((limit[l - 1] + 1) << 1) - base[l] }
+      [low, limit, base, perm, high]
+    end
+
+    def self.symbol(bits, tab)
+      len = tab[0]
+      vec = bits.read(len)
+      while vec > tab[1][len]
+        len += 1
+        raise Error, "bzip2: bad code" if len > tab[4]
+        vec = (vec << 1) | bits.bit
+      end
+      tab[3][vec - tab[2][len]]
     end
   end
 end

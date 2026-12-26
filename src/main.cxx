@@ -1027,8 +1027,9 @@ bool is_tyrano_game(const fs::path& game_dir) {
          fs::exists(game_dir / "index.html");
 }
 
-// An NScripter game: its script at the root, as text or as nscript.dat, under
-// any letter case. Mirrors NScr::Script.source_paths (mruby-nscr).
+// An NScripter game: its script at the root, as text, nscript.dat or
+// nscr_sec.dat, under any letter case. Mirrors NScr::Script.source_paths
+// (mruby-nscr).
 bool is_nscr_game(const fs::path& game_dir) {
   std::error_code ec;
   for (fs::directory_iterator it(game_dir, ec), end; !ec && it != end;
@@ -1037,7 +1038,8 @@ bool is_nscr_game(const fs::path& game_dir) {
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) {
       return static_cast<char>(std::tolower(c));
     });
-    if ((name == "nscript.dat" || name == "0.txt" || name == "00.txt") &&
+    if ((name == "nscript.dat" || name == "nscr_sec.dat" || name == "0.txt" ||
+         name == "00.txt") &&
         it->is_regular_file(ec))
       return true;
   }
