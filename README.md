@@ -1141,15 +1141,25 @@
   a grid for vertex shaders, and `Model` and a Python `Render`'s
   `add_shader`, `add_uniform` and `add_property` work too. The result is cut
   to the picture's own box. Of the `gl_` properties only
-  `gl_texture_wrap`, `gl_texture_scaling` and `gl_color_mask` are applied;
-  3D meshes are not. The 3D stage works in ATL: `perspective` on a `camera`,
+  `gl_texture_wrap`, `gl_texture_scaling` and `gl_color_mask` are applied there.
+  A `Render`'s `mesh` takes the rectangles `renpy.gl2.gl2mesh2.Mesh2` makes. The 3D stage works in ATL: `perspective` on a `camera`,
   `zpos`, `zzoom`, `xrotate`/`yrotate`/`zrotate`, `orientation`, `point_to`,
   `matrixanchor` and `matrixtransform` (`OffsetMatrix`, `RotateMatrix`,
-  `ScaleMatrix`). Images keep their show order (no `gl_depth`), and these
+  `ScaleMatrix`, eased by `SplineMatrix`). `gl_depth True` on the camera draws the
+  nearer image over the farther (whole images: two that cut through each other
+  do not), `gl_cull_face` hides the side turned away.
+  `GLTFModel` shows a glTF 2.0 model (`.glb`, or `.gltf` with its files) on that
+  stage: node transforms, textures and base colours, drawn in software with a
+  depth buffer. `renpy.texture` shows the bare texture; the game's own model
+  shaders do not run, and a plain light stands in. Animations, skins, morph targets,
+  sparse accessors and Draco or meshopt compression are not supported, and
+  models do not work inside screens. These
   properties do nothing on a `Transform(...)` object or inside a screen.
   ATL also takes `xysize`, `maxsize`, `fit`, `corner1`/`corner2`,
-  `xtile`/`ytile`, `xpan`/`ypan`, `fps` and `additive` (all or nothing: from
-  0.5 on an image is added). `nearest` is read but not applied.
+  `xtile`/`ytile`, `xpan`/`ypan`, `fps`, `additive`, `blend` ("normal", "add",
+  "multiply", "min", "max") and `nearest`, which a tilted image ignores.
+  Splines (`knot`) work; `clockwise` and `circles` do not. Several transforms
+  in one `at` clause wrap each other.
   In a screen, `at` takes any of this on a displayable or the whole screen,
   also as an `at transform:` block, with `on show`/`hide`/`hover`/`idle`; the
   mouse hits a button where it is drawn. The 3D stage, `contains` and

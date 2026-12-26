@@ -39,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -3164,6 +3165,405 @@ mrb_value bmp_shader_blt(mrb_state* M, V self) {
     }
   }
   return mrb_true_value();
+}
+
+// One vertex attribute or index list of a mesh, read where glTF has it: in a
+// String of little-endian numbers.
+struct MeshArray {
+  const uint8_t* p = nullptr;
+  size_t stride = 0;
+  int type = 0;  // glTF's componentType, GL's own numbers
+  int parts = 0;
+
+  float at(size_t i, int k) const {
+    const uint8_t* q = p + i * stride;
+    switch (type) {
+      case 5121:
+        return q[k] / 255.0f;
+      case 5123:
+        return static_cast<float>(q[k * 2] | q[k * 2 + 1] << 8) / 65535.0f;
+      default: {
+        float f;
+        std::memcpy(&f, q + k * 4, 4);
+        return f;
+      }
+    }
+  }
+  uint32_t index(size_t i) const {
+    const uint8_t* q = p + i * stride;
+    uint32_t v = q[0];
+    if (type != 5121)
+      v |= static_cast<uint32_t>(q[1]) << 8;
+    if (type == 5125)
+      v |= static_cast<uint32_t>(q[2]) << 16 | static_cast<uint32_t>(q[3])
+                                                   << 24;
+    return v;
+  }
+};
+
+// `v` is nil or [bytes, offset, stride (0: packed), type, parts, count]; sets
+// the count, and false when the numbers do not all lie in the bytes.
+bool mesh_array(mrb_state* M, V v, MeshArray& out, size_t& count) {
+  if (!mrb_array_p(v) || ary_size(v) != 6)
+    return false;
+  const V bytes = mrb_ary_ref(M, v, 0);
+  if (!mrb_string_p(bytes))
+    return false;
+  const mrb_int offset = mrb_as_int(M, mrb_ary_ref(M, v, 1));
+  const mrb_int stride = mrb_as_int(M, mrb_ary_ref(M, v, 2));
+  const mrb_int type = mrb_as_int(M, mrb_ary_ref(M, v, 3));
+  const mrb_int parts = mrb_as_int(M, mrb_ary_ref(M, v, 4));
+  const mrb_int n = mrb_as_int(M, mrb_ary_ref(M, v, 5));
+  const int size = type == 5121                   ? 1
+                   : type == 5123                 ? 2
+                   : type == 5125 || type == 5126 ? 4
+                                                  : 0;
+  if (size == 0 || parts < 1 || parts > 4 || offset < 0 || stride < 0 || n < 1)
+    return false;
+  const uint64_t step =
+      stride > 0 ? static_cast<uint64_t>(stride) : size * parts;
+  const uint64_t end = static_cast<uint64_t>(offset) +
+                       step * (static_cast<uint64_t>(n) - 1) +
+                       static_cast<uint64_t>(size * parts);
+  if (step > 65536 || n > 0x3fffffff ||
+      end > static_cast<uint64_t>(RSTRING_LEN(bytes)))
+    return false;
+  out.p = reinterpret_cast<const uint8_t*>(RSTRING_PTR(bytes)) + offset;
+  out.stride = static_cast<size_t>(step);
+  out.type = static_cast<int>(type);
+  out.parts = static_cast<int>(parts);
+  count = static_cast<size_t>(n);
+  return true;
+}
+
+// A texture as premultiplied RGBA and its halves down to one pixel.
+struct MeshTexture {
+  struct Level {
+    int w, h;
+    std::vector<uint8_t> px;
+  };
+  std::vector<Level> levels;
+
+  explicit MeshTexture(Bitmap& b) {
+    levels.push_back({b.width, b.height, premultiplied(b)});
+    while (levels.back().w > 1 || levels.back().h > 1) {
+      const Level& a = levels.back();
+      Level c = {std::max(a.w / 2, 1), std::max(a.h / 2, 1), {}};
+      c.px.resize(static_cast<size_t>(c.w) * c.h * 4);
+      for (int y = 0; y < c.h; ++y) {
+        const int y0 = std::min(y * 2, a.h - 1), y1 = std::min(y0 + 1, a.h - 1);
+        for (int x = 0; x < c.w; ++x) {
+          const int x0 = std::min(x * 2, a.w - 1);
+          const int x1 = std::min(x0 + 1, a.w - 1);
+          for (int k = 0; k < 4; ++k) {
+            const auto at = [&](int i, int j) {
+              return a.px[(static_cast<size_t>(j) * a.w + i) * 4 + k];
+            };
+            c.px[(static_cast<size_t>(y) * c.w + x) * 4 + k] =
+                static_cast<uint8_t>(
+                    (at(x0, y0) + at(x1, y0) + at(x0, y1) + at(x1, y1) + 2) /
+                    4);
+          }
+        }
+      }
+      levels.push_back(std::move(c));
+    }
+  }
+
+  static int wrapped(int i, int n, bool repeat) {
+    if (!repeat)
+      return std::clamp(i, 0, n - 1);
+    i %= n;
+    return i < 0 ? i + n : i;
+  }
+
+  // Bilinear at (u, v), 0 to 1 across, `step` texels of the full size to a
+  // pixel; 0 to 255 a channel.
+  void sample(float u, float v, float step, bool repeat, float* out) const {
+    size_t n = 0;
+    while (step > 1.42f && n + 1 < levels.size()) {
+      step /= 2;
+      ++n;
+    }
+    const Level& l = levels[n];
+    if (repeat) {
+      u -= std::floor(u);
+      v -= std::floor(v);
+    }
+    u = std::clamp(u, 0.0f, 1.0f) * l.w - 0.5f;
+    v = std::clamp(v, 0.0f, 1.0f) * l.h - 0.5f;
+    const int iu = static_cast<int>(std::floor(u));
+    const int iv = static_cast<int>(std::floor(v));
+    const float fu = u - iu, fv = v - iv;
+    const uint8_t* p[4];
+    for (int i = 0; i < 4; ++i)
+      p[i] =
+          &l.px[(static_cast<size_t>(wrapped(iv + i / 2, l.h, repeat)) * l.w +
+                 wrapped(iu + i % 2, l.w, repeat)) *
+                4];
+    for (int k = 0; k < 4; ++k)
+      out[k] = (p[0][k] * (1 - fu) + p[1][k] * fu) * (1 - fv) +
+               (p[2][k] * (1 - fu) + p[3][k] * fu) * fv;
+  }
+};
+
+// Bitmap#_mesh_blt(meshes, near, far): triangles drawn over this bitmap, with
+// one depth buffer for the call. A mesh is [texture or nil, [r, g, b, a] to
+// multiply it by (straight, 0 to 1), a 3x3 matrix for its normals or nil for
+// no light, whether the texture repeats, the winding shown (1: clockwise on
+// the screen, -1: the other, 0: both), a 4x4 matrix row by row, triangles 0 /
+// strip 1 / fan 2, positions, texture coordinates, normals, indices], the last
+// four as mesh_array reads them. The matrix gives [x * w, y * w, z, w] with x
+// and y in pixels, z greater when nearer and w the distance, of which only
+// near to far is drawn. The light comes from the viewer. Like Ren'Py's, a
+// clear pixel hides what is drawn behind it later. False if a mesh does not
+// hold what it claims to; the others are drawn.
+mrb_value bmp_mesh_blt(mrb_state* M, V self) {
+  Bitmap& dst = bmp_raw(M, self);
+  V meshes;
+  mrb_float nearest, farthest;
+  mrb_get_args(M, "Aff", &meshes, &nearest, &farthest);
+  settle_for_access(dst);
+  const int width = dst.width, height = dst.height;
+  const float lo = static_cast<float>(nearest);
+  const float hi = static_cast<float>(farthest);
+  const size_t area = static_cast<size_t>(width) * height;
+  std::vector<float> depth(area, -std::numeric_limits<float>::infinity());
+  // Premultiplied; dst is composed with it at the end.
+  std::vector<uint8_t> out(area * 4);
+  std::vector<std::pair<Bitmap*, std::unique_ptr<MeshTexture>>> textures;
+  // x, y, z over w, one over w, then u, v and the light, each over w.
+  struct Vertex {
+    float x, y, z, w, u, v, l;
+  };
+  bool whole = true;
+  for (mrb_int n = 0; n < ary_size(meshes); ++n) {
+    const V mesh = mrb_ary_ref(M, meshes, n);
+    if (!mrb_array_p(mesh) || ary_size(mesh) != 11) {
+      whole = false;
+      continue;
+    }
+    const auto numbers = [&](int at, float* to, int count) {
+      const V v = mrb_ary_ref(M, mesh, at);
+      if (!mrb_array_p(v) || ary_size(v) != count)
+        return false;
+      for (int i = 0; i < count; ++i)
+        to[i] = static_cast<float>(mrb_as_float(M, mrb_ary_ref(M, v, i)));
+      return true;
+    };
+    float color[4], turn[9], m[16];
+    MeshArray pos, uv, normal, index;
+    size_t points = 0, uvs = 0, normals = 0, count = 0;
+    const V light_v = mrb_ary_ref(M, mesh, 2);
+    const bool lit = !mrb_nil_p(light_v) && numbers(2, turn, 9);
+    const bool has_uv = mesh_array(M, mrb_ary_ref(M, mesh, 8), uv, uvs);
+    const bool has_normal =
+        lit && mesh_array(M, mrb_ary_ref(M, mesh, 9), normal, normals);
+    const V index_v = mrb_ary_ref(M, mesh, 10);
+    const bool indexed = !mrb_nil_p(index_v);
+    if (!numbers(1, color, 4) || !numbers(5, m, 16) ||
+        !mesh_array(M, mrb_ary_ref(M, mesh, 7), pos, points) ||
+        pos.type != 5126 || pos.parts != 3 ||
+        (has_uv && (uv.parts != 2 || uvs < points || uv.type == 5125)) ||
+        (has_normal &&
+         (normal.parts != 3 || normals < points || normal.type != 5126)) ||
+        (indexed && (!mesh_array(M, index_v, index, count) ||
+                     index.parts != 1 || index.type == 5126))) {
+      whole = false;
+      continue;
+    }
+    if (!indexed)
+      count = points;
+    const bool repeat = mrb_test(mrb_ary_ref(M, mesh, 3));
+    const int front = static_cast<int>(mrb_as_int(M, mrb_ary_ref(M, mesh, 4)));
+    const int form = static_cast<int>(mrb_as_int(M, mrb_ary_ref(M, mesh, 6)));
+    const MeshTexture* texture = nullptr;
+    const V tex_v = mrb_ary_ref(M, mesh, 0);
+    if (!mrb_nil_p(tex_v)) {
+      Bitmap& b = DataType<Bitmap>::get(M, tex_v);
+      for (const auto& t : textures)
+        if (t.first == &b)
+          texture = t.second.get();
+      if (texture == nullptr && b.width > 0 && b.height > 0) {
+        settle_for_access(b);
+        textures.emplace_back(&b, std::make_unique<MeshTexture>(b));
+        texture = textures.back().second.get();
+      }
+    }
+    const float tw = texture ? static_cast<float>(texture->levels[0].w) : 1;
+    const float th = texture ? static_cast<float>(texture->levels[0].h) : 1;
+    for (int k = 0; k < 3; ++k)
+      color[k] *= color[3];
+
+    // Before the division: x * w, y * w, z, w, u, v, light.
+    std::vector<Vertex> seen(points);
+    for (size_t i = 0; i < points; ++i) {
+      const float p[3] = {pos.at(i, 0), pos.at(i, 1), pos.at(i, 2)};
+      float r[4];
+      for (int k = 0; k < 4; ++k)
+        r[k] = m[k * 4] * p[0] + m[k * 4 + 1] * p[1] + m[k * 4 + 2] * p[2] +
+               m[k * 4 + 3];
+      float l = 1;
+      if (has_normal) {
+        const float a[3] = {normal.at(i, 0), normal.at(i, 1), normal.at(i, 2)};
+        float q[3];
+        for (int k = 0; k < 3; ++k)
+          q[k] = turn[k * 3] * a[0] + turn[k * 3 + 1] * a[1] +
+                 turn[k * 3 + 2] * a[2];
+        const float size = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+        l = size > 0 ? 0.3f + 0.7f * std::fabs(q[2] / size) : 1;
+      }
+      seen[i] = {r[0],
+                 r[1],
+                 r[2],
+                 r[3],
+                 has_uv ? uv.at(i, 0) : 0,
+                 has_uv ? uv.at(i, 1) : 0,
+                 l};
+    }
+
+    const auto draw = [&](Vertex a, Vertex b, Vertex c) {
+      for (Vertex* p : {&a, &b, &c}) {
+        const float k = 1 / p->w;
+        *p = {p->x * k, p->y * k, p->z * k, k, p->u * k, p->v * k, p->l * k};
+      }
+      const float x1 = b.x - a.x, y1 = b.y - a.y;
+      const float x2 = c.x - a.x, y2 = c.y - a.y;
+      const float size = x1 * y2 - x2 * y1;
+      if (!(std::fabs(size) > 1e-9f) || !std::isfinite(size) ||
+          (front != 0 && (size > 0) != (front > 0)))
+        return;
+      // Every value is linear on the screen: its slopes from a.
+      struct Slope {
+        float at, dx, dy;
+      };
+      const auto slope = [&](float Vertex::* f) -> Slope {
+        const float d1 = b.*f - a.*f, d2 = c.*f - a.*f;
+        return {a.*f, (d1 * y2 - d2 * y1) / size, (d2 * x1 - d1 * x2) / size};
+      };
+      const Slope sz = slope(&Vertex::z), sw = slope(&Vertex::w);
+      const Slope su = slope(&Vertex::u), sv = slope(&Vertex::v);
+      const Slope sl = slope(&Vertex::l);
+      const Vertex* v[3] = {&a, &b, &c};
+      std::sort(v, v + 3,
+                [](const Vertex* p, const Vertex* q) { return p->y < q->y; });
+      const auto first = [](float f, int end) {
+        return static_cast<int>(
+            std::ceil(std::clamp(f - 0.5f, 0.0f, static_cast<float>(end))));
+      };
+      const int bottom = first(v[2]->y, height);
+      for (int y = first(v[0]->y, height); y < bottom; ++y) {
+        const float cy = y + 0.5f;
+        // A side's x comes from its upper end whichever triangle has it, so
+        // that neighbours neither overlap nor leave a gap.
+        const auto side = [&](const Vertex* p, const Vertex* q) {
+          return q->y > p->y
+                     ? p->x + (q->x - p->x) * (cy - p->y) / (q->y - p->y)
+                     : p->x;
+        };
+        float xa = side(v[0], v[2]);
+        float xb = cy < v[1]->y ? side(v[0], v[1]) : side(v[1], v[2]);
+        if (xa > xb)
+          std::swap(xa, xb);
+        const int right = first(xb, width);
+        for (int x = first(xa, width); x < right; ++x) {
+          const float dx = x + 0.5f - a.x, dy = cy - a.y;
+          const auto value = [&](const Slope& s) {
+            return s.at + s.dx * dx + s.dy * dy;
+          };
+          const size_t i = static_cast<size_t>(y) * width + x;
+          const float z = value(sz), k = value(sw);
+          if (z < depth[i] || k * hi < 1)
+            continue;
+          depth[i] = z;
+          const float w = 1 / k;
+          float px[4] = {255, 255, 255, 255};
+          if (texture) {
+            const float u = value(su) * w, t = value(sv) * w;
+            const float ux = (su.dx - u * sw.dx) * w * tw;
+            const float uy = (su.dy - u * sw.dy) * w * tw;
+            const float tx = (sv.dx - t * sw.dx) * w * th;
+            const float ty = (sv.dy - t * sw.dy) * w * th;
+            const float step = std::max(std::max(std::fabs(ux), std::fabs(uy)),
+                                        std::max(std::fabs(tx), std::fabs(ty)));
+            if (std::isfinite(u) && std::isfinite(t))
+              texture->sample(u, t, step, repeat, px);
+          }
+          const float l = lit ? std::min(value(sl) * w, 1.0f) : 1;
+          uint8_t* q = &out[i * 4];
+          const float under = 1 - px[3] * color[3] / 255;
+          for (int j = 0; j < 4; ++j) {
+            const float top = px[j] * color[j] * (j < 3 ? l : 1);
+            q[j] = static_cast<uint8_t>(
+                std::clamp(top + q[j] * under + 0.5f, 0.0f, 255.0f));
+          }
+        }
+      }
+    };
+
+    const size_t faces = form == 0 ? count / 3 : (count < 3 ? 0 : count - 2);
+    for (size_t f = 0; f < faces; ++f) {
+      size_t at[3] = {f * 3, f * 3 + 1, f * 3 + 2};
+      if (form == 1) {
+        at[0] = f;
+        at[1] = f + 1 + f % 2;
+        at[2] = f + 2 - f % 2;
+      } else if (form == 2) {
+        at[0] = 0;
+        at[1] = f + 1;
+        at[2] = f + 2;
+      }
+      Vertex t[4];
+      int kept = 0;
+      Vertex c[3];
+      bool inside = true;
+      for (int i = 0; i < 3; ++i) {
+        const size_t p = indexed ? index.index(at[i]) : at[i];
+        if (p >= points) {
+          inside = whole = false;
+          break;
+        }
+        c[i] = seen[p];
+      }
+      if (!inside)
+        continue;
+      // Cut where it comes nearer than near.
+      for (int i = 0; i < 3; ++i) {
+        const Vertex &p = c[i], &q = c[(i + 1) % 3];
+        if (p.w >= lo)
+          t[kept++] = p;
+        if ((p.w >= lo) != (q.w >= lo)) {
+          const float k = (lo - p.w) / (q.w - p.w);
+          const auto mix = [k](float g, float h) { return g + (h - g) * k; };
+          t[kept++] = {mix(p.x, q.x), mix(p.y, q.y), mix(p.z, q.z), lo,
+                       mix(p.u, q.u), mix(p.v, q.v), mix(p.l, q.l)};
+        }
+      }
+      if (kept >= 3)
+        draw(t[0], t[1], t[2]);
+      if (kept == 4)
+        draw(t[0], t[2], t[3]);
+    }
+  }
+
+  dst.dirty = true;
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      const uint8_t* p = &out[(static_cast<size_t>(y) * width + x) * 4];
+      if (p[3] == 0)
+        continue;
+      int c[4];
+      bmp_read(dst, x, y, c[0], c[1], c[2], c[3]);
+      const float under = c[3] * (255 - p[3]) / 255.0f, a = p[3] + under;
+      for (int k = 0; k < 3; ++k)
+        c[k] = std::clamp(
+            static_cast<int>((p[k] * 255.0f + c[k] * under) / a + 0.5f), 0,
+            255);
+      bmp_put(dst, x, y, c[0], c[1], c[2],
+              std::min(255, static_cast<int>(a + 0.5f)));
+    }
+  }
+  return mrb_bool_value(whole);
 }
 #endif  // !defined(WIO_TERMINAL)
 
@@ -9403,7 +9803,8 @@ mrb_value spr_update(mrb_state* M, mrb_value self) {
 }
 
 // RGSS Sprite#blend_type= (0 normal, 1 add, 2 subtract, and this engine's own 8
-// multiply and 9 overlay) maps onto the sprite node's blend mode, which the
+// multiply, 9 overlay, 10 min, 11 max and 256 + n: n / 255 of the way from
+// normal to add) maps onto the sprite node's blend mode, which the
 // backend uses when drawing it over the scene.
 mrb_value spr_set_blend_type_native_body(mrb_state* M,
                                          mrb_value self,
@@ -9417,8 +9818,16 @@ mrb_value spr_set_blend_type_native_body(mrb_state* M,
     mode = gfx::Blend::kMultiply;
   else if (t == 9)
     mode = gfx::Blend::kOverlay;
+  else if (t == 10)
+    mode = gfx::Blend::kMin;
+  else if (t == 11)
+    mode = gfx::Blend::kMax;
+  else if (t > 255 && t < 512)
+    mode = gfx::Blend::kShare;
   gfx::Node* obj = obj_require(M, self);
-  gfx::sprite_set_blend(obj, mode);
+  gfx::sprite_set_blend(
+      obj, mode,
+      mode == gfx::Blend::kShare ? static_cast<uint8_t>(t - 256) : 0);
   mrb_iv_set(M, self, MRB_IVSYM(blend_type), mrb_fixnum_value(t));
   return self;
 }
@@ -9427,6 +9836,14 @@ mrb_value spr_set_blend_type(mrb_state* M, mrb_value self) {
   mrb_int t;
   mrb_get_args(M, "i", &t);
   return spr_set_blend_type_native_body(M, self, t);
+}
+
+// Sprite#_nearest=(on): zoomed and turned without mixing neighbouring pixels.
+mrb_value spr_set_nearest(mrb_state* M, mrb_value self) {
+  mrb_bool on;
+  mrb_get_args(M, "b", &on);
+  gfx::sprite_set_nearest(obj_require(M, self), on);
+  return self;
 }
 
 // RGSS Sprite#bush_depth= fades the bottom N rows of the sprite; baked into the
@@ -14222,8 +14639,9 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(spr_set_blend_type, MRB_SYM_E(blend_type),
                    MRB_ARGS_REQ(1))  //
       MRB_MT_ENTRY(spr_set_bush_depth, MRB_SYM_E(bush_depth),
-                   MRB_ARGS_REQ(1))                             //
-      MRB_MT_ENTRY(spr_flash, MRB_SYM(flash), MRB_ARGS_REQ(2))  //
+                   MRB_ARGS_REQ(1))                                        //
+      MRB_MT_ENTRY(spr_flash, MRB_SYM(flash), MRB_ARGS_REQ(2))             //
+      MRB_MT_ENTRY(spr_set_nearest, MRB_SYM_E(_nearest), MRB_ARGS_REQ(1))  //
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, spr, spr_methods);
@@ -14427,6 +14845,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(bmp_blur_blt, MRB_SYM(_blur_blt), MRB_ARGS_REQ(2))       //
       MRB_MT_ENTRY(bmp_shader_blt, MRB_SYM(_shader_blt), MRB_ARGS_REQ(5))   //
       MRB_MT_ENTRY(bmp_warp_blt, MRB_SYM(_warp_blt), MRB_ARGS_REQ(16))      //
+      MRB_MT_ENTRY(bmp_mesh_blt, MRB_SYM(_mesh_blt), MRB_ARGS_REQ(3))       //
 #endif
       MRB_MT_ENTRY(bmp_stretch_blt, MRB_SYM(stretch_blt),
                    MRB_ARGS_REQ(3) | MRB_ARGS_OPT(1))                     //

@@ -2916,7 +2916,7 @@ module Renpy
       pl = player
       _, _, opacity, _, turned, crop = pl.sprite
       [opacity, pl.zoom_x, pl.zoom_y, pl.mirror?, turned, crop, pl.layout, pl.matrix, pl.blur, pl.shader,
-       pl.uniforms.dup, pl.additive?]
+       pl.uniforms.dup, pl.blend_type, pl.nearest]
     end
 
     # Whether the child's own box is all the picture has: a crop, tiles and a
@@ -3027,6 +3027,7 @@ module Renpy
         @dims[k] = size
       end
       @img = [w, h]
+      @child_box = @img
     end
   end
 
@@ -3497,6 +3498,13 @@ class RenpyVN
       [x, y, rects.map { |r| r[0] + r[2] }.max - x, rects.map { |r| r[1] + r[3] }.max - y]
     end
 
+    # As PlayScene#blend_sprite.
+    def blend_sprite(spr, pl)
+      spr.blend_type = pl.blend_type
+      near = pl.nearest
+      spr._nearest = near.nil? ? Renpy::Expr.truthy?(@store["config.nearest_neighbor"]) : near
+    end
+
     # A group's picture on its sprite, which does the scaling and turning; a
     # clipped one is drawn cut to its viewport instead.
     def place_group(spr, g)
@@ -3517,7 +3525,7 @@ class RenpyVN
         own.dispose unless own.nil?
         spr.x = x
         spr.y = y
-        spr.blend_type = pl.additive? ? 1 : 0
+        blend_sprite(spr, pl)
         return
       end
       # The backend turns and scales a sprite about its picture's middle.
@@ -3537,7 +3545,7 @@ class RenpyVN
       spr.zoom_y = pl.zoom_y
       spr.mirror = pl.mirror?
       spr.opacity = opacity
-      spr.blend_type = pl.additive? ? 1 : 0
+      blend_sprite(spr, pl)
     end
 
     # g's child drawn, then its effects over it in Ren'Py's order: blur, tile
