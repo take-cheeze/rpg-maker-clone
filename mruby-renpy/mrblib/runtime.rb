@@ -427,6 +427,7 @@ class RenpyVN
       sync_ctc
       tick_audio
       tick_screens unless @screens_shown.empty?
+      tick_screen_transforms
       probe_drive if @probe
       if @trans
         update_transition
@@ -1734,7 +1735,7 @@ class RenpyVN
         refresh_choices
       elsif RGSS::Input.trigger?(RGSS::Input::C) || pointer_choice
         target = @choice_rows[@choice_index][1]
-        @choices_win.dispose
+        @choice_view.nil? ? @choices_win.dispose : retire_view(@choice_view)
         @choices_win = nil
         hide_caption
         if @py_task.nil?

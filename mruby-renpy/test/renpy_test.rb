@@ -1761,6 +1761,12 @@ assert "Renpy::Compiled reads SL2 screens like the source" do
   sc = Renpy::Compiled.new([rpyc_node("Screen", "screen" => py_node("renpy.screenlang.ScreenLangScreen", 1,
                                                                     "name" => "old", "code" => old))])
   assert_equal :text, sc.screens["old"].root.children[0].children[0].kind
+  moved = sl.call(2, "renpy.text.text.Text", "text", ['"a"'], [])
+  moved.attrs["atl_transform"] = py_node("renpy.atl.RawBlock", 3, "statements" => [atl_mp(4, nil, "0", [["zoom", "2.0"]])],
+                                                                  "animation" => false)
+  sc = Renpy::Compiled.new([rpyc_node("Screen", "screen" => py_node("renpy.sl2.slast.SLScreen", 1, "name" => "z",
+                                                                    "children" => [moved]))])
+  assert_equal [[:set, [["zoom", 2.0]]]], sc.screens["z"].root.children[0].props["at transform"]
   sc = Renpy::Compiled.new([rpyc_node("Screen", "screen" => py_node("renpy.sl2.slast.SLScreen", 1, "name" => "x",
                                                                     "children" => [py_node("renpy.sl2.slast.SLOdd", 2, {})]))])
   assert_equal [[:screen, "x", {}, 0, []]], [screen_shape(sc.screens["x"].root)]
@@ -1886,11 +1892,66 @@ assert "button blocks, on events and at transforms" do
   items, ctx = element_items(src, {})
   assert_equal [:button, "Box", "Return(2)", true], [items[0].kind, items[0].text, items[0].action, items[0].extra[:container]]
   assert_equal [:text, "Box"], [items[1].kind, items[1].text]
-  assert_equal [1270, 128], [items[2].x, Renpy.screen_alpha(items[2].props, {})]
-  assert_equal 255, Renpy.screen_alpha(items[3].props, {})
+  assert_equal [0, 1270, 128], [items[2].x, items[2].tf.x, items[2].tf.player.sprite[2]]
+  assert_equal 0, items[3].tf.player.sprite[2]
+  assert_equal 128, items[3].tf.player.advance(0.25).sprite[2]
   assert_equal [1270, 692], [items[4].x, items[4].y]
+  assert_nil items[4].tf
   assert_equal 1, ctx[:ons].size
-  assert_true ctx[:notes].include?("at fade: animated ATL; drawn at its end")
+end
+
+assert "at takes Transform objects, lists and names inside expressions on a screen" do
+  src = "transform big(k=1.0):\n    zoom k\ntransform dim:\n    alpha 0.5\nscreen s():\n" \
+        "    text \"a\" at Transform(zoom=2.0, xpos=10, ypos=20)\n    text \"b\" at [big(3.0), dim]\n" \
+        "    text \"c\" at (dim if flag else None)\n    text \"d\" at Transform(xalign=1.0), dim\n" \
+        "    text \"e\" at nowhere\n    text \"f\":\n        at transform:\n            rotate 90\n            rotate_pad False\n"
+  items, ctx = element_items(src, { "flag" => true })
+  g = items[0].tf
+  assert_equal [10, 20, 20, 56], [g.x, g.y, g.w, g.h]
+  assert_equal [3.0, 128], [items[1].tf.player.zoom_x, items[1].tf.parent.player.sprite[2]]
+  assert_equal 128, items[2].tf.player.sprite[2]
+  assert_equal 1270, items[3].tf.x
+  assert_nil items[4].tf
+  assert_true ctx[:notes].include?("at nowhere: unknown transform; not applied")
+  assert_equal [28, 10], [items[5].tf.w, items[5].tf.h]
+  assert_nil element_items(src, { "flag" => false })[0][2].tf
+end
+
+assert "A transformed item takes room in its container and moves with it" do
+  src = "transform grow:\n    zoom 2.0\nscreen s():\n    vbox:\n        xpos 100\n        text \"a\"\n" \
+        "        text \"b\" at grow\n        text \"c\"\n    viewport:\n        xysize (100, 40)\n        yinitial 1.0\n" \
+        "        text \"long\" at grow\n"
+  items = element_items(src, {})[0]
+  assert_equal [100, 28], [items[1].tf.x, items[1].tf.y]
+  assert_equal [100, 84], [items[2].x, items[2].y]
+  assert_equal [16, -16, [0, 0, 100, 40]], [items[3].extra[:off], items[4].tf.y, items[4].tf.clip]
+end
+
+assert "A point of the screen reads as one of a transformed displayable" do
+  src = "screen s():\n    text \"ab\" at Transform(zoom=2.0, xpos=10, ypos=20)\n" \
+        "    text \"cd\" at Transform(crop=(5, 4, 10, 10), xpos=100, ypos=100)\n" \
+        "    text \"ef\" at Transform(rotate=90, rotate_pad=False)\n    text \"gh\" at Transform(xzoom=-1.0)\n"
+  a, b, c, d = element_items(src, {})[0]
+  assert_equal [5, 10], a.tf.into(20, 40, true).map { |v| v.round }
+  assert_equal [6, 6], b.tf.into(101, 102, true).map { |v| v.round }
+  assert_nil b.tf.into(99, 102, true)
+  # A quarter turn clockwise puts the picture's left end at the top.
+  assert_equal [3, 28], c.tf.into(0, 3, true).map { |v| v.round }
+  assert_equal [18, 5], d.tf.into(2, 5, true).map { |v| v.round }
+end
+
+assert "A whole screen takes a transform, and the players outlive a layout" do
+  src = "transform slide:\n    xoffset 0\n    linear 1.0 xoffset 60\nscreen s():\n    at slide\n    text \"a\" xpos 5\n"
+  sc = Renpy::Script.parse(src)
+  ctx = { measure: SCREEN_CTX[:measure], image: SCREEN_CTX[:image], store: {}, screens: sc.screens,
+          timers: [], keys: [], transforms: sc.transforms, scroll: {} }
+  lay = -> { Renpy.screen_layout(sc.screens["s"], Renpy::ScreenScope.new({}, {}, {}), ctx, 1280, 720) }
+  g = lay.call[0].tf
+  assert_equal [0, 0, 1280, 720], [g.x, g.y, g.w, g.h]
+  g.player.advance(0.5)
+  g.settle
+  assert_equal 30, g.x
+  assert_equal [30, 5], [lay.call[0].tf.x, lay.call[0].x]
 end
 
 assert "screen text wraps to its room through ctx[:wrap]" do

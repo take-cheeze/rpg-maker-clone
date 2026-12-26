@@ -1553,8 +1553,8 @@ class RenpyVN
         return sprites
       end
       out = []
-      ([@screen_call, @choice_view] + @screens_shown.values + (@overlays || [])).each do |v|
-        out.push(v.sprite) if v.is_a?(ScreenView) && !v.sprite.nil?
+      ([@screen_call, @choice_view] + @screens_shown.values + (@overlays || []) + (@screens_leaving || [])).uniq.each do |v|
+        out.concat(v.sprites) if v.is_a?(ScreenView)
       end
       out
     end

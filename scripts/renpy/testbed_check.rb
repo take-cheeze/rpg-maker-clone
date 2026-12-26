@@ -3838,8 +3838,7 @@ Dir.mktmpdir do |tmp|
    '[RENPY-SCREEN] elems: on "show"', "[RENPY-SCREEN] action SetVariable(\"shown\", True)",
    "[RENPY-SCREEN] action SetScreenVariable('vol', 4)", '[RENPY-SCREEN] call pick "Box"',
    '[RENPY-SCREEN] action Return(vol)', '[RENPY-SCREEN] elems: on "hide"',
-   "[RENPY-SCREEN] elems: input: shows \"Alex\"; typing edits it",
-   "[RENPY-SCREEN] elems: at fadein: animated ATL; drawn at its end"].each do |want_line|
+   "[RENPY-SCREEN] elems: input: shows \"Alex\"; typing edits it"].each do |want_line|
     element_errors.push "elements log lacks #{want_line}" unless log.include?(want_line)
   end
 end
@@ -3883,6 +3882,118 @@ if element_errors.empty?
   puts "  ok: viewport, bar, input, button, on show/hide, at, mouse picks, title Continue/FileLoad/Start(label)"
 else
   element_errors.each { |m| warn "  FAIL #{m}" }
+  exit 1
+end
+
+# ---- transforms on screens: played, hidden late, hit where they are drawn --
+at_errors = []
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~RPY)
+    transform pulse:
+        zoom 1.0
+        linear 0.1 zoom 2.0
+        linear 0.1 zoom 1.0
+        repeat
+    transform away:
+        alpha 1.0
+        on hide:
+            linear 0.1 alpha 0.0
+    transform bob:
+        on idle:
+            yoffset 0
+        on hover:
+            yoffset -8
+    screen hud():
+        text "HP" at pulse xpos 10
+        text "still"
+        text "note" at away
+    screen pick():
+        textbutton "Big" at Transform(zoom=10.0, xpos=100, ypos=100) action Return("big")
+        textbutton "Bob" at bob xpos 500 action Return("bob")
+        vbox:
+            xpos 700
+            text "above" at pulse
+            text "below"
+    screen choice(items):
+        vbox:
+            for i in items:
+                textbutton i.caption action i.action at bob
+    label start:
+        show screen hud
+        call screen pick
+        "got [_return]"
+        hide screen hud
+        "later"
+        menu:
+            "One":
+                "one"
+            "Two":
+                "two"
+  RPY
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  frame = lambda do |n = 1, key = nil, x = nil, y = nil, down = false|
+    RGSS::Input.key = key
+    RGSS::Input.mouse_x = x unless x.nil?
+    RGSS::Input.mouse_y = y unless y.nil?
+    RGSS::Input.mouse_down = down
+    n.times do
+      RenpyVN::Pointer.poll
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  group = ->(view, text) { view.items.find { |it| it.text == text }.tf }
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    hud = scene.instance_variable_get(:@screens_shown)["hud"]
+    pick = scene.instance_variable_get(:@screen_call)
+    laid = hud.items
+    sprites = hud.sprites
+    frame.call(3)
+    at_errors.push "pulse #{group.call(hud, 'HP').player.zoom_x}" unless group.call(hud, "HP").player.zoom_x.round(2) == 1.5
+    at_errors.push "hud laid out or drawn again" unless hud.items.equal?(laid) && hud.sprites.equal?(sprites) && sprites.size == 3
+    below = pick.items.find { |it| it.text == "below" }
+    at_errors.push "a growing neighbour #{below.y}" unless below.y == 42
+    # 18x28 at 100,100, drawn ten times as large.
+    frame.call(1, nil, 275, 375)
+    big = pick.items.index { |it| it.text == "Big" }
+    at_errors.push "hover on a zoomed button" unless pick.stop_at_pointer == pick.active.index(big) && pick.shown_rect(pick.items[big]) == [100, 100, 180, 280]
+    frame.call(1, nil, 505, 5)
+    frame.call
+    bob = pick.items.find { |it| it.text == "Bob" }
+    at_errors.push "hover event #{pick.shown_rect(bob)}" unless pick.shown_rect(bob) == [500, -8, 18, 28]
+    frame.call(1, nil, 275, 375)
+    frame.call
+    bob = pick.items.find { |it| it.text == "Bob" }
+    at_errors.push "idle event #{pick.shown_rect(bob)}" unless pick.shown_rect(bob) == [500, 0, 18, 28]
+    frame.call(1, nil, 275, 375, true)
+    frame.call(1, RGSS::Input::C)
+    leaving = scene.instance_variable_get(:@screens_leaving)
+    at_errors.push "a hide to play #{leaving.inspect[0, 80]}" unless leaving.size == 1 && leaving[0].equal?(hud) && !hud.sprites.empty?
+    frame.call(3)
+    at_errors.push "fading" unless (100..200).cover?(group.call(hud, "note").player.sprite[2])
+    frame.call(6)
+    at_errors.push "a played hide" unless leaving.empty? && hud.sprites.empty?
+    frame.call(1, RGSS::Input::C)
+    menu = scene.instance_variable_get(:@choice_view)
+    frame.call(1, RGSS::Input::DOWN)
+    at_errors.push "choice hover #{menu.items.map { |it| it.tf.y }}" unless menu.items.map { |it| it.tf.rec[:state] } == %w[idle hover]
+    frame.call(1, RGSS::Input::C)
+  end
+  RGSS::Input.mouse_x = 0
+  RGSS::Input.mouse_y = 0
+  RGSS::Input.mouse_down = false
+  2.times { RenpyVN::Pointer.poll }
+  said = log.lines.grep(/\[RENPY-DIALOGUE\]/).map { |l| l.chomp.sub("[RENPY-DIALOGUE] ", "") }
+  at_errors.push "dialogue #{said.inspect}" unless said == ["got big", "later", "two"]
+end
+if at_errors.empty?
+  puts "== screen transforms"
+  puts "  ok: running ATL without a new layout, hits on a zoomed button, hover, idle and hide events"
+else
+  at_errors.each { |m| warn "  FAIL #{m}" }
   exit 1
 end
 

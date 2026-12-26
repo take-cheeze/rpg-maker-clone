@@ -1050,8 +1050,8 @@
   draw their value (`AnimatedValue` moves to it over its delay; a `VariableValue`/`FieldValue`/`Preference` bar moves with left/right
   and the mouse, also in a `show screen` HUD over running dialogue), `button:`
   blocks, `imagemap` (`hotspot`s pick like buttons, `hotbar`s like bars, cut
-  from the state images or `auto`), `on "show"`/`"hide"` and `at` (static position and alpha; ATL is
-  drawn at its end) work, and screen text wraps to its container. `input` and
+  from the state images or `auto`), `on "show"`/`"hide"` and `at` (ATL plays) work,
+  and screen text wraps to its container. `input` and
   `renpy.input()` take typed text (Backspace, Enter, a blinking caret moved by
   Left/Right/Home/End, Ctrl+Left/Right for word jumps, Delete, Shift+Enter for `multiline`,
   `length`/`allow`/`exclude`/`mask`/`pixel_width`,
@@ -1150,6 +1150,10 @@
   ATL also takes `xysize`, `maxsize`, `fit`, `corner1`/`corner2`,
   `xtile`/`ytile`, `xpan`/`ypan`, `fps` and `additive` (all or nothing: from
   0.5 on an image is added). `nearest` is read but not applied.
+  In a screen, `at` takes any of this on a displayable or the whole screen,
+  also as an `at transform:` block, with `on show`/`hide`/`hover`/`idle`; the
+  mouse hits a button where it is drawn. The 3D stage, `contains` and
+  displayable steps are not drawn there.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.

@@ -624,10 +624,6 @@ class RenpyVN
   end
 
   class ScreenView
-    def visible=(v)
-      @sprite.visible = v unless @sprite.nil?
-    end
-
     private
 
     # The styles this view's layout used, once a view.
@@ -1084,7 +1080,7 @@ class RenpyVN
       @overlays.each do |v|
         v.items.each do |it|
           next unless (it.kind == :button || it.kind == :imagebutton) && !it.action.nil?
-          next unless Pointer.over?(v.shown_rect(it))
+          next unless v.over?(it)
           return true unless PlayScene.quick_runs?(it.action)
           return overlay_run(v, it)
         end
