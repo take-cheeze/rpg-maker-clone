@@ -2602,6 +2602,69 @@ assert "Renpy::ATL sizes, tiles, pans and cuts as Ren'Py does" do
   assert_equal [640, 320], play.call("xycenter (740, 370)").sprite[0, 2]
 end
 
+assert "Renpy::Nest puts one transform around another" do
+  nest = lambda do |*texts|
+    Renpy::Nest.new(texts.map do |t|
+      ins, bad = Renpy::ATL.parse(t.split("\n").each_with_index.map { |l, i| [i + 1, 4, l] })
+      assert_equal [], bad
+      Renpy::ATL.new(ins, "e", 1280, 720, 200, 100, "topleft")
+    end).advance(0.0)
+  end
+  # Where the last pass puts the corners of its picture on the layer.
+  spans = lambda do |n|
+    ps = n.passes(200, 100)
+    l = ps.last
+    m = Renpy::Stage.plane(l[:m], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+    pts = [[0, 0], [l[:w], l[:h]]].map { |u, v| Renpy::Stage.point(m, u, v)[0, 2].map { |c| c.round(3) } }
+    [ps.size, pts.flatten]
+  end
+  # Zooms multiply, offsets add; the outer position wins, the inner anchor stays.
+  n = nest.call("align (0.5, 1.0) zoom 2.0 xoffset 5 alpha 0.5", "xpos 600 zoom 0.5 xoffset 10 alpha 0.5")
+  assert_equal [1, [515.0, 620.0, 715.0, 720.0]], spans.call(n)
+  assert_equal 0.25, n.alpha
+  # An outer cut is one of the zoomed box: here the picture's right half.
+  n = nest.call("zoom 2.0", "crop (200, 0, 200, 200) pos (50, 60)")
+  assert_equal [1, [50.0, 60.0, 250.0, 260.0]], spans.call(n)
+  assert_equal [100, 0, 100, 100], n.passes(200, 100).last[:cut]
+  # Cut twice: the second counts from the first.
+  assert_equal [15, 10, 20, 30], nest.call("crop (10, 10, 50, 50)", "crop (5, 0, 20, 30)").passes(200, 100).last[:cut]
+  # A cut of a turned box, and tiling a zoomed one, take a picture between.
+  n = nest.call("rotate 90 rotate_pad False", "crop (0, 0, 100, 50)")
+  assert_equal [2, [0.0, 0.0, 100.0, 50.0]], spans.call(n)
+  assert_equal [100, 200], [n.passes(200, 100)[0][:bw], n.passes(200, 100)[0][:bh]]
+  n = nest.call("zoom 0.5", "xtile 2")
+  assert_equal [2, [0.0, 0.0, 200.0, 50.0]], spans.call(n)
+  assert_equal [200, 50, [[0, 0], [100, 0]]], n.passes(200, 100).last[:fx][3]
+  # Turns add up; a stretch over a turn is for the stage.
+  m = nest.call("rotate 30", "rotate 60").passes(200, 100).last[:m]
+  assert_equal [0.0, 1.0], [m[0].round(6), m[4].round(6)]
+  # An outer move starts where the inner one put the image.
+  n = nest.call("pos (100, 0)", "linear 1.0 xpos 300")
+  n.advance(0.5)
+  assert_equal [1, [200.0, 0.0, 400.0, 100.0]], spans.call(n)
+  # Each hears the events; the image hides once the slowest handler ends.
+  ins = Renpy::ATL.parse([[1, 4, "on hide:"], [2, 8, "linear 1.0 alpha 0.0"]])[0]
+  n = Renpy::Nest.new([ins, [[:set, [["zoom", 2.0]]]]].map { |b| Renpy::ATL.new(b, "e", 1280, 720, 200, 100) }).advance(0.0)
+  assert_equal [true, 1.0], [n.event("hide"), n.alpha]
+  assert_equal [true, 0.5], [n.advance(0.5).hiding?, n.alpha]
+  assert_equal false, n.advance(0.6).hiding?
+end
+
+assert "Renpy::ATL runs a property through its knots" do
+  play = lambda do |text, t|
+    ins, bad = Renpy::ATL.parse([[1, 4, text]])
+    assert_equal [], bad
+    Renpy::ATL.new(ins, "e", 1000, 1000, 0, 0, "topleft").advance(0.0).advance(t).box_origin(0, 0)
+  end
+  assert_equal [100.0, 0.0], play.call("linear 1.0 xpos 200", 0.5)
+  assert_equal [150.0, 50.0], play.call("linear 1.0 pos (200, 0) knot (200, 100)", 0.5)
+  assert_equal [175.0, 0.0], play.call("linear 1.0 xpos 200 knot 200 knot 200 alpha 1.0", 0.5)
+  assert_equal [200.0, 0.0], play.call("linear 1.0 xpos 200 knot 10 knot 90 knot 50", 1.0)
+  # Three knots: halfway is the middle one.
+  assert_equal [90.0, 0.0], play.call("linear 1.0 xpos 200 knot 10 knot 90 knot 50", 0.5)
+  assert_nil Renpy::ATL.parse_line("linear 1.0 knot 3")
+end
+
 assert "Renpy::ATL interpolates crop from the whole image" do
   sc = Renpy::Script.parse("transform c:\n    linear 1.0 crop (10, 20, 30, 40)\n")
   pl = Renpy::ATL.new(sc.transforms["c"], "c", 1280, 720, 100, 60).advance(0.0)
