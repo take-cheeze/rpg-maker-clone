@@ -102,7 +102,7 @@ if backend == 'c'
   File.write(world, run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(work, 'world.ir')))
 else
   # nfcxx's code generator, built by the host's C++ compiler at its first use. Smaller than psp-gcc -Os's code
-  # (3,474,421 bytes loaded against 3,734,813). --gc-data: without the strings of symbol names that nothing names, which
+  # (3,363,421 bytes loaded against 3,735,681). --gc-data: without the strings of symbol names that nothing names, which
   # a C compiler drops (78 KB). The converter walks the world's largest functions by recursion: it needs all the stack
   # it may have.
   world = File.join(work, 'world.s')
@@ -122,8 +122,9 @@ cxx = ENV.fetch('PSP_CXX', 'psp-g++')
 ar = ENV.fetch('PSP_AR', 'psp-ar')
 pspsdk = run!('psp-config', '--pspsdk-path').strip
 # -G0: pspsdk's libraries use no gp-relative small data (app/psp/CMakeLists.txt). STBI_NO_STDIO: mruby-rgss decodes from
-# memory only.
-flags = %W[-G0 -Os -DPSP_BUILD -DSTBI_NO_STDIO -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_COMPAT_INT32=1 -DRPGMAKER_MRBBC=1
+# memory only. A section for each function and object: the EBOOT's link leaves out what nothing reaches (--gc-sections in
+# app/psp/CMakeLists.txt), above all of the runtime, which is one file.
+flags = %W[-G0 -Os -ffunction-sections -fdata-sections -DPSP_BUILD -DSTBI_NO_STDIO -DMRBBC_VALUE=4 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_COMPAT_INT32=1 -DRPGMAKER_MRBBC=1
            -DLCF_ROM_SCHEMA=1 -DRPG2K_SEALED_HOST=1 -DMRUBY_RELEASE_MAJOR=4 -DMRUBY_RELEASE_MINOR=0
            -I#{pspsdk}/include]
 includes = [gen, COMPAT, RT, File.join(ROOT, 'mruby-rgss/src'), File.join(ROOT, 'mruby-lcf/src'),
@@ -171,7 +172,7 @@ rt_flags = ["-I#{RT}", '-DMRBBC_HOST_IO=1', '-DMRBBC_LIBUV=1', '-DMRBBC_ENC_MRUB
 rx_objs = []
 if ir.match?(/\(string "(Regexp|URI|grapheme_clusters)\\000"\)/)
   # -fno-pic: naraku's Makefile asks for -fPIC, which the PSP's static link has no use for
-  rx_inc, _rx_lib = run!({ 'CC' => cc, 'AR' => ar, 'CFLAGS' => '-G0 -Os -fno-pic' },
+  rx_inc, _rx_lib = run!({ 'CC' => cc, 'AR' => ar, 'CFLAGS' => '-G0 -Os -fno-pic -ffunction-sections -fdata-sections' },
                             'bash', File.join(RT, 'naraku.sh'), File.join(work, 'naraku')).lines.map(&:strip)
   rt_flags << "-I#{rx_inc}"
   # its members repeat base names, which `ar x` would overwrite: the objects come from its build tree
