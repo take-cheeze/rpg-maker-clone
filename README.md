@@ -1161,8 +1161,9 @@
   ATL also takes `xysize`, `maxsize`, `fit`, `corner1`/`corner2`,
   `xtile`/`ytile`, `xpan`/`ypan`, `fps`, `additive`, `blend` ("normal", "add",
   "multiply", "min", "max") and `nearest`, which a tilted image ignores.
-  Splines (`knot`) work; `clockwise` and `circles` do not. Several transforms
-  in one `at` clause wrap each other.
+  Splines (`knot`) and circular motion (`clockwise`, `counterclockwise`,
+  `circles`, `anchorangle`/`anchorradius` around `anchoraround`) work. Several
+  transforms in one `at` clause wrap each other.
   In a screen, `at` takes any of this on a displayable or the whole screen,
   also as an `at transform:` block, with `on show`/`hide`/`hover`/`idle`; the
   mouse hits a button where it is drawn. The 3D stage, `contains` and

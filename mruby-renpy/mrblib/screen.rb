@@ -3021,11 +3021,7 @@ module Renpy
 
     # The child is now w x h: a fraction it is anchored by stays the same.
     def resize(w, h)
-      [["xanchor", w], ["yanchor", h]].each_with_index do |pair, i|
-        k, size = pair
-        @state[k] = @img[i] == 0 ? 0.0 : @state[k] * size / @img[i] unless @anchor_px[k]
-        @dims[k] = size
-      end
+      scale_anchors(w, h)
       @img = [w, h]
       @child_box = @img
     end
