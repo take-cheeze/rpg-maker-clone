@@ -1353,10 +1353,14 @@ module Renpy
       @contains
     end
 
-    # Where a screen-sized child of this transform has its top-left corner.
-    def box_origin(scr_w, scr_h)
-      [@state["xpos"] - ATL.in_box(anchor_of("xanchor", 0), scr_w) + @state["xoffset"],
-       @state["ypos"] - ATL.in_box(anchor_of("yanchor", 1), scr_h) + @state["yoffset"]]
+    # Whether `contains` blocks stand in the child's place now.
+    def contains?
+      !@contains.nil?
+    end
+
+    # The size a child that fills what it is given has in w x h.
+    def room(w = @scr[0], h = @scr[1])
+      [@state["xsize"] || w, @state["ysize"] || h].map { |v| [v.round, 1].max }
     end
 
     # The displayable a step showed since the last call, else nil.
@@ -1488,6 +1492,8 @@ module Renpy
           th[:pc] += 1
         when :contains
           @contains = ins[1]
+          @child_box = room
+          @base = nil
           @children += 1
           th[:pc] += 1
         when :function
@@ -1776,6 +1782,11 @@ module Renpy
 
     def zoom
       @state["zoom"]
+    end
+
+    # As Nest#groups.
+    def groups
+      [[self]]
     end
 
     def alpha
@@ -2260,16 +2271,23 @@ module Renpy
 
   # Several transforms on one image, the innermost first, each around what the
   # one before drew, as Ren'Py nests them. Stands in for the image's ATL
-  # player; PlayScene#apply_nest draws it.
+  # player; PlayScene#apply_nest draws it. A child of a `contains` is drawn
+  # through its own ones and then, from the box it is laid out in, those
+  # around it: the parent's player, which plays on its own.
   class Nest
-    def initialize(players)
+    def initialize(players, around = nil)
       @players = players
+      @groups = [players] + (around.nil? ? [] : around.groups)
+      @all = @groups.flatten
       @base = nil
       @skewed = false
       @boxes = nil
     end
 
     attr_accessor :skewed
+
+    # The transforms it is drawn through: a list for each box it is in.
+    attr_reader :groups
 
     def base_rotate(deg, pad = true)
       @base = [deg.to_f, pad]
@@ -2278,13 +2296,22 @@ module Renpy
     # An outer transform moves from where the ones inside put the image.
     def advance(dt)
       at = nil
+      box = nil
       @players.each_with_index do |pl, i|
         pl.inherit(at) unless at.nil?
+        pl.child_box(*box) unless box.nil?
         pl.advance(dt)
+        box = room if pl.contains?
+        box = pl.extent(*pl.picture) unless box.nil?
         w, h = @boxes.nil? ? [0, 0] : @boxes[i]
         at = Nest.around(at, pl, w, h)
       end
       self
+    end
+
+    # As ATL#room: the innermost size set.
+    def room
+      @players.reverse.inject(@players[0].screen) { |q, pl| pl.room(*q) }
     end
 
     # Placement at with pl's around it: per property the outer one's when it
@@ -2321,19 +2348,19 @@ module Renpy
     end
 
     def blend_mode
-      @players.map { |pl| pl.blend_mode }.compact.first
+      @all.map { |pl| pl.blend_mode }.compact.first
     end
 
     def additive
-      1.0 - @players.inject(1.0) { |c, pl| c * (1.0 - pl.additive) }
+      1.0 - @all.inject(1.0) { |c, pl| c * (1.0 - pl.additive) }
     end
 
     def nearest
-      @players.map { |pl| pl.nearest }.compact.first
+      @all.map { |pl| pl.nearest }.compact.first
     end
 
     def alpha
-      @players.inject(1.0) { |a, pl| a * [[pl.alpha, 0.0].max, 1.0].min }
+      @all.inject(1.0) { |a, pl| a * [[pl.alpha, 0.0].max, 1.0].min }
     end
 
     def children
@@ -2358,10 +2385,6 @@ module Renpy
       at
     end
 
-    def box_origin(w, h)
-      Nest.corner(@players.inject(nil) { |at, pl| Nest.around(at, pl, w, h) }, w, h)
-    end
-
     def self.corner(at, w, h)
       [at["xpos"] - ATL.in_box(at["xanchor"], w) + at["xoffset"], at["ypos"] - ATL.in_box(at["yanchor"], h) + at["yoffset"]]
     end
@@ -2373,17 +2396,17 @@ module Renpy
     end
 
     def deep?
-      @players.any? { |pl| pl.staged? }
+      @all.any? { |pl| pl.staged? }
     end
 
     # A model's own depth grows as it does.
     def zoom
-      @players.inject(1.0) { |z, pl| z * pl.zoom }
+      @all.inject(1.0) { |z, pl| z * pl.zoom }
     end
 
     # A drawing property further in wins (blend_type).
     def space(name)
-      @players.map { |pl| pl.space(name) }.compact.first
+      @all.map { |pl| pl.space(name) }.compact.first
     end
 
     # For the stage (PlayScene#sprite_stand), which finds the sprite as the
@@ -2412,20 +2435,30 @@ module Renpy
         m = Nest.about_middle(Stage.rotate(0, 0, @base[0]), w, h, bw, bh)
       end
       cur = { fx: [nil, 0.0, nil, nil], cut: nil, w: w, h: h, m: m, bw: bw, bh: bh, new: @base.nil? }
+      @groups.each_with_index do |players, i|
+        cur[:bw], cur[:bh] = @groups[i - 1][0].screen if i > 0
+        cur = through(out, cur, players, i == 0, lens, eye)
+      end
+      out.push(cur)
+    end
+
+    # Pass cur through one box's transforms, placed in the box around it.
+    def through(out, cur, players, own, lens, eye)
       at = nil
-      @players.each do |pl|
-        @boxes.push([cur[:bw], cur[:bh]])
+      players.each do |pl|
+        @boxes.push([cur[:bw], cur[:bh]]) if own
         cur = wrap(out, cur, pl)
         at = Nest.around(at, pl, cur[:pw], cur[:ph])
         x, y = Nest.corner(at, cur[:bw], cur[:bh])
         next unless pl.staged?
-        eye ||= [pl.screen[0] / 2.0, pl.screen[1] / 2.0, Stage.lens(true, pl.screen[0], {})[1]]
+        w, h = @all.last.screen
+        eye ||= [w / 2.0, h / 2.0, Stage.lens(true, w, {})[1]]
         up = pl.stand(x, y, cur[:bw], cur[:bh], lens, eye)
         cur[:m] = Stage.mul(Stage.mul(Stage.offset(-x, -y, 0), Stage.mul(up, Stage.offset(x, y, 0))), cur[:m])
       end
       x, y = Nest.corner(at, cur[:bw], cur[:bh])
       cur[:m] = Stage.mul(Stage.offset(x, y, 0), cur[:m])
-      out.push(cur)
+      cur
     end
 
     def self.about_middle(m, w, h, bw, bh)

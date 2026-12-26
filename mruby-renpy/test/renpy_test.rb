@@ -2877,11 +2877,38 @@ assert "Renpy::Nest puts one transform around another" do
   assert_equal false, n.advance(0.6).hiding?
 end
 
+assert "Renpy::Nest draws a contains child through the transforms around it" do
+  pl = lambda do |text, w = 200, h = 100, from = "topleft"|
+    Renpy::ATL.new(Renpy::ATL.parse(text.split("\n").each_with_index.map { |l, i| [i + 1, l[/\A */].size, l.strip] })[0], "e", 1280, 720, w, h, from)
+  end
+  at = lambda do |kid|
+    last = kid.passes(200, 100).last
+    [[0, 0], [last[:w], last[:h]]].flat_map { |x, y| Renpy::Stage.point(Renpy::Stage.plane(last[:m], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), x, y)[0, 2] }.map { |v| v.round(3) }
+  end
+  # The child stands in a box as big as the screen, which its parent moves.
+  outer = Renpy::Nest.new([pl.call("contains:\n  \"a\"", 200, 100, "default"), pl.call("zoom 0.5 alpha 0.5 additive 0.5")]).advance(0.0)
+  kid = Renpy::Nest.new([pl.call("pos (100, 60) alpha 0.5")], outer).advance(0.0)
+  assert_equal [370.0, 390.0, 470.0, 440.0], at.call(kid)
+  assert_equal [0.25, 0.5], [kid.alpha, kid.additive]
+  # A cut is a part of that box, also by a transform further out.
+  cut = Renpy::Nest.new([pl.call("contains:\n  \"a\""), pl.call("crop (0.0, 0.0, 0.125, 0.5)")]).advance(0.0)
+  assert_equal [100.0, 60.0, 160.0, 160.0], at.call(Renpy::Nest.new([pl.call("pos (100, 60)")], cut).advance(0.0))
+  # xysize is also the size the box has, and here what it is drawn at.
+  sized = Renpy::Nest.new([pl.call("contains:\n  \"a\""), pl.call("zoom 0.5"), pl.call("xysize (300, 200)")]).advance(0.0)
+  assert_equal [300, 200], sized.room
+  small = Renpy::ATL.new([[:set, [["xpos", 0.5]]]], "e", *sized.room, 200, 100, "topleft")
+  assert_equal [150.0, 0.0, 350.0, 100.0], at.call(Renpy::Nest.new([small], sized).advance(0.0))
+  # Boxes in boxes.
+  twice = Renpy::Nest.new([pl.call("zoom 0.5")], Renpy::Nest.new([pl.call("zoom 0.5 xpos 100")]).advance(0.0))
+  assert_equal [100.0, 0.0, 150.0, 25.0], at.call(Renpy::Nest.new([pl.call("pass")], twice.advance(0.0)).advance(0.0))
+end
+
 assert "Renpy::ATL runs a property through its knots" do
   play = lambda do |text, t|
     ins, bad = Renpy::ATL.parse([[1, 4, text]])
     assert_equal [], bad
-    Renpy::ATL.new(ins, "e", 1000, 1000, 0, 0, "topleft").advance(0.0).advance(t).box_origin(0, 0)
+    pd = Renpy::ATL.new(ins, "e", 1000, 1000, 0, 0, "topleft").advance(0.0).advance(t).placed(0, 0, true)
+    [pd["xpos"], pd["ypos"]]
   end
   assert_equal [100.0, 0.0], play.call("linear 1.0 xpos 200", 0.5)
   assert_equal [150.0, 50.0], play.call("linear 1.0 pos (200, 0) knot (200, 100)", 0.5)
