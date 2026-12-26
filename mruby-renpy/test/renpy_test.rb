@@ -1979,6 +1979,42 @@ assert "screen text is measured in its own face" do
   assert_equal [[true, false], [false, true]], asked
 end
 
+assert "Renpy::Action unwraps, asks and runs button actions" do
+  store = { "mood" => "calm", "on" => true, "bag" => ["key"], "d" => { "k" => 1 }, "persistent.seen" => false }
+  locals = { "tab" => 2 }
+  scope = Renpy::ScreenScope.new(locals, store, store)
+  runs = ->(src) { Renpy::Action.runnable(src, scope) }
+  assert_equal 'Jump("a")', runs.call('If(on, Jump("a"), Jump("b"))')
+  assert_nil runs.call('If(not on, Jump("a"))')
+  assert_nil runs.call("None")
+  assert_equal "NullAction()", runs.call("SelectedIf(on)")
+  assert_equal '[SetVariable("mood", "sad"), Return()]', runs.call('[SelectedIf(SetVariable("mood", "sad")), None, Return()]')
+  assert_nil runs.call("[SensitiveIf(not on), Return()]")
+  assert_nil runs.call('AddToSet(bag, "key")')
+
+  sel = ->(src) { Renpy::Action.selected?(src, scope, store, locals) { |p| p == "Mine()" } }
+  yes = ['SetVariable("mood", "calm")', '[Return(), ToggleVariable("on")]', "[SelectedIf(on), Return()]", 'SetScreenVariable("tab", 2)',
+         'InvertSelected(SetVariable("mood", "sad"))', 'SetDict(d, "k", 1)', 'ToggleSetMembership(bag, "key")', "Mine()",
+         'ToggleField(persistent, "seen", true_value=False)']
+  no = ['SetVariable("mood", "sad")', '[SelectedIf(False), SetVariable("mood", "calm")]', 'SetVariable("nope", 1)',
+        'SetField(persistent, "seen", True)', 'SetDict(d, "z", 1)', "Return()"]
+  assert_equal [], yes.reject { |s| sel.call(s) }
+  assert_equal [], no.select { |s| sel.call(s) }
+
+  run = lambda do |src|
+    name, args = Renpy.screen_actions(src)[0]
+    Renpy::Action.run(name, args, scope, store, locals)
+  end
+  assert_equal "mood", run.call('SetVariable("mood", "glad")')
+  assert_equal "persistent.seen", run.call('ToggleField(persistent, "seen")')
+  assert_nil run.call('SetDict(d, "z", 3)')
+  run.call('ToggleSetMembership(bag, "key")')
+  run.call('AddToSet(bag, "map")')
+  run.call('SetLocalVariable("tab", 5)')
+  run.call('ToggleVariable("mood", "glad", "low")')
+  assert_equal ["low", true, 3, ["map"], 5], [store["mood"], store["persistent.seen"], store["d"]["z"], store["bag"], locals["tab"]]
+end
+
 assert "FileLoad slots and renpy.input" do
   assert_equal Renpy::AUTO_SLOT, Renpy.file_slot("auto-1")
   assert_equal 2, Renpy.file_slot(2)

@@ -1360,8 +1360,7 @@ class RenpyVN
   # draws it and it changes a preference here, else a built-in one. Modal;
   # Return() or cancel closes it.
   class PrefsMenu
-    ACTIONS = (%w[Preference Return Hide SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                  NullAction Language] + Renpy::VOICE_ACTIONS).freeze
+    ACTIONS = (%w[Preference Return Hide NullAction Language] + Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
     Z = 250
     # Return leads, so the cursor starts on it and a confirm leaves as
     # cancel does.
@@ -1448,7 +1447,7 @@ class RenpyVN
             @on_voice.call(name, args, it.scope)
           end
         else
-          RenpyVN.screen_set(name, args, it.scope, @store, @view)
+          Renpy::Action.run(name, args, it.scope, @store, @view.locals)
         end
       end
       return close if done

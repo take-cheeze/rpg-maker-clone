@@ -28,6 +28,8 @@ module Renpy
   STYLE_KNOWN = (%w[xpos ypos pos xalign yalign align xanchor yanchor anchor xoffset yoffset xcenter ycenter
                     xsize ysize xysize xfill yfill xmaximum ymaximum area spacing background color size
                     font bold italic text_align idle_color hover_color selected_color insensitive_color
+                    selected_idle_color selected_hover_color idle_background hover_background selected_background
+                    selected_idle_background selected_hover_background insensitive_background
                     left_bar right_bar top_bar bottom_bar base_bar thumb outlines hover_underline
                     size_group] + PADDING_KEYS).freeze
   # gui.* and translation calls Expr reaches through Renpy.gui_call.
@@ -664,8 +666,7 @@ class RenpyVN
     end
 
     def checked?(it)
-      it.kind == :button && !it.action.nil? &&
-        ((!@checked.nil? && @checked.call(it.action)) || Renpy::PyLib.action_selected?(it.action, it.scope))
+      it.kind == :button && chosen?(it)
     end
 
     # text_align (a button's text_xalign too) as draw_text's 0/1/2.
@@ -678,6 +679,26 @@ class RenpyVN
       v >= 0.75 ? 2 : 0
     end
 
+    # The style prefixes an item is looked up by, most telling first, as
+    # Ren'Py's style prefix search.
+    def look_states(it, selected)
+      button = it.kind == :button || it.kind == :imagebutton
+      return ["insensitive_", ""] if button && !live?(it)
+      own = selected ? "hover_" : "idle_"
+      button && chosen?(it) ? ["selected_#{own}", own, "selected_", ""] : [own, ""]
+    end
+
+    # A background source with [prefix_] standing for the first state that
+    # has its file.
+    def state_spec(src, scope, states)
+      return Renpy.style_background(src, scope, "") unless src.include?("[prefix_]")
+      states.each do |s|
+        spec = Renpy.style_background(src, scope, s)
+        return spec if spec.nil? || spec[1].nil? || File.exist?(File.join(@project.dir, "game", spec[1].to_s))
+      end
+      Renpy.style_background(src, scope, states[states.size > 2 ? 1 : 0])
+    end
+
     # Draws the item's background property; false when it has none or it
     # cannot be drawn (logged), so a frame keeps the subset's box.
     def draw_background(c, it, x, y, selected)
@@ -687,9 +708,11 @@ class RenpyVN
     # Draws the style property key (a background, bar or thumb source) of
     # item it into the box; false when unset or not drawable (logged).
     def paint_prop(c, it, key, x, y, w, h, selected)
-      src = it.props[key]
+      states = look_states(it, selected)
+      src = nil
+      states.each { |s| src ||= it.props["#{s}#{key}"] }
       return false if src.nil? || src == "None"
-      spec = Renpy.style_background(src, it.scope, selected ? "hover_" : "idle_")
+      spec = state_spec(src, it.scope, states)
       if spec.nil?
         note("#{key} #{src}: not drawable")
         return false
@@ -720,7 +743,7 @@ class RenpyVN
     def draw_thumb(c, it, at, selected)
       src = it.props["thumb"]
       return false if src.nil? || src == "None"
-      spec = Renpy.style_background(src, it.scope, selected ? "hover_" : "idle_")
+      spec = state_spec(src, it.scope, look_states(it, selected))
       b = spec.nil? || spec[0] == :frame || spec[0] == :solid ? nil : image(spec[1])
       side = it.extra[:vertical] ? it.w : it.h
       tw = b.nil? ? side : b.width
