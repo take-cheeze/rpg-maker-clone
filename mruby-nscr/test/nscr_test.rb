@@ -25,6 +25,13 @@ def nscr_play(src, picks = [])
     when :button
       texts << "buttons #{wait[1].map { |pair| pair[1] }.join(',')}"
       interp.press(picks.shift || 0)
+    when :bexec
+      texts << "bexec #{wait[1].join(',')}"
+      pick = picks.shift
+      interp.bexec_hover(pick)
+      interp.bexec_answer(pick.nil? ? "RCLICK" : "S#{pick}", pick)
+      ops.concat(interp.ops)
+      interp.ops.clear
     when :yield
       nil
     else
@@ -278,6 +285,56 @@ assert "btndef and btn give btnwait a picture and its areas" do
   interp.press(0)
   assert_equal [:end], interp.run
   assert_equal [2, 0], [interp.num(0), interp.num(1)]
+end
+
+assert "bexec buttons run their commands and answer with the sprite" do
+  src = NSCR_GAME + "lsp 1,\"a.bmp\",0,0:lsph 2,\"b.bmp\",0,0:lsp 3,\":c/2;c.bmp\",0,0\n" \
+                    "bclear:bdef \"C9\":bsp 1,\"P1C2\",\"C1P2,1\",\"C2\":bsp 3\n" \
+                    "bexec $0,%5\nbexec $1\nend\n"
+  interp, texts, ops = nscr_play(src, [1, nil])
+  assert_equal ["bexec 1,3", "bexec 1,3"], texts
+  assert_equal %w[S1 RCLICK], [interp.str(0), interp.str(1)]
+  shown = ops.select { |op| op[0] == :vsp }
+  # nothing hovered: the default command and each button's normal state
+  assert_equal [[:vsp, 9, false], [:vsp, 1, true], [:vsp, 2, false]], shown[0, 3]
+  # sprite 1 hovered, then clicked
+  assert_equal [[:vsp, 1, false], [:vsp, 2, true], [:vsp, 2, false]], shown[3, 3]
+  assert_true ops.include?([:cell, 2, 1])
+  assert_true ops.include?([:cell, 3, 0])
+end
+
+assert "textgosub takes the click waits, and texec turns the page" do
+  src = "*define\ntextgosub *tw\npretextgosub *pre\ngame\n*start\nあ@い\\\nう\\\nend\n" \
+        "*pre\ninc %9\nreturn\n" \
+        "*tw\nispage %1\nadd $0,\"<\":itoa $2,%1:add $0,$2\ngettext $3\ntextbtnwait %2\ntexec\nreturn\n"
+  interp, texts, ops = nscr_play(src)
+  assert_equal ["buttons ", "buttons ", "buttons "], texts
+  assert_equal "<0<1<1", interp.str(0)
+  assert_equal "う", interp.str(3)
+  assert_equal 2, interp.num(9)
+  assert_equal ["あ", "い", "う"], ops.select { |op| op[0] == :said }.map { |op| op[1] }
+  assert_equal 2, ops.count { |op| op[0] == :clear }
+end
+
+assert "_name runs the built-in under a defsub, and getparam takes references" do
+  src = "*define\ndefsub csp\ndefsub setv\ngame\n*start\ncsp 4\nsetv $7,%3\nend\n" \
+        "*csp\ngetparam %0\n_csp %0\nreturn\n*setv\ngetparam s%1,i%2\nmov $%1,\"x\":mov %%2,8\nreturn\n"
+  interp, _texts, ops = nscr_play(src)
+  assert_true ops.include?([:csp, 4])
+  assert_equal [7, 3, "x", 8], [interp.num(1), interp.num(2), interp.str(7), interp.num(3)]
+end
+
+assert "conditions join with | as well as &, and text sprites show variables" do
+  src = NSCR_GAME + "mov %0,1:mov $1,\"ab\"\nif %0==2 || $1==\"ab\" inc %5\nif %0==1 && %0==2 | %0==1 inc %5\n" \
+                    "if %0==2 | %0==3 inc %5\nlsp 1,\":s#FFFFFF$1-%0\",0,0\nend\n"
+  interp, _texts, ops = nscr_play(src)
+  assert_equal 2, interp.num(5)
+  assert_equal ":s#FFFFFFab-1", ops.find { |op| op[0] == :lsp }[2]
+end
+
+assert "NScr::Script reads the ;$ header's border and screen" do
+  s = NScr::Script.new(";$V2000G1000S800,600L10000\n*define\ngame\n*start\nend\n")
+  assert_equal [800, 600, 1000], [s.width, s.height, s.global_border]
 end
 
 assert "trap jumps away from a delay until trap off" do

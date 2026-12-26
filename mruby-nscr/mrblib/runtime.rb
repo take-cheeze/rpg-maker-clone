@@ -61,6 +61,7 @@ class NScripter
   def update
     @frames += 1
     @interp.clock_ms = now_ms
+    @interp.skipping = skipping?
     @screen.update
     down = RGSS::Input.mouse_pressed?
     clicked = down && !@mouse_was_down
@@ -92,6 +93,8 @@ class NScripter
       update_select(clicked)
     when :button
       update_button(clicked, cancel)
+    when :bexec
+      update_bexec(clicked, cancel)
     when :end
       $stderr.puts "[NSCR-END]"
       @done = true
@@ -198,10 +201,14 @@ class NScripter
     @wait = nil
   end
 
-  def begin_wait
-    @wait = @interp.run
+  def apply_ops
     @interp.ops.each { |op| @screen.apply(op) }
     @interp.ops.clear
+  end
+
+  def begin_wait
+    @wait = @interp.run
+    apply_ops
     case @wait[0]
     when :click
       text = @wait[1]
@@ -216,6 +223,10 @@ class NScripter
       $stderr.puts "[NSCR-SELECT] #{rows.map { |r| r[2] }.join(' | ')}"
       @choice = 0
       @screen.draw_choices(rows, @choice)
+    when :bexec
+      @skip = false
+      $stderr.puts "[NSCR-BUTTONS] #{@wait[1].sort.map { |no| "S#{no}" }.join(' ')}"
+      @screen.show_now
     when :button
       @skip = false
       numbers = @wait[1].map { |pair| pair[1] } + @wait[3].map { |area| area[0] }
@@ -223,6 +234,37 @@ class NScripter
       @screen.show_now
       @screen.button_picture(@wait[2])
     end
+  end
+
+  # A bexec button wait: the sprite under the pointer shows its hover state,
+  # a click on it answers "S<n>", a click on none "LCLICK", a right click
+  # "RCLICK" and Confirm "RETURN". The auto test presses the lowest-numbered
+  # button.
+  def update_bexec(clicked, cancel)
+    sprites = @wait[1]
+    hover = @screen.sprite_at(sprites, RGSS::Input.mouse_x, RGSS::Input.mouse_y)
+    @interp.bexec_hover(hover)
+    unless @interp.ops.empty?
+      apply_ops
+      @screen.show_now
+    end
+    result = nil
+    hover = sprites.min if @auto
+    if @auto || clicked
+      result = hover.nil? ? "LCLICK" : "S#{hover}"
+    elsif cancel
+      hover = nil
+      result = "RCLICK"
+    elsif confirm?
+      hover = nil
+      result = "RETURN"
+    end
+    return if result.nil?
+    $stderr.puts "[NSCR-BUTTON] #{result}"
+    @interp.bexec_answer(result, hover)
+    apply_ops
+    @screen.show_now
+    @wait = nil
   end
 
   # The auto test presses the lowest-numbered button.
@@ -295,6 +337,8 @@ class NScripter
       @page = []
       @history = []
       @btn_spec = nil
+      @bgm_volume = 100
+      @se_volume = 100
       @btn_hover = RGSS::Sprite.new(@viewport)
       @btn_hover.z = SPRITE_Z + 1
       @btn_hover.visible = false
@@ -382,13 +426,21 @@ class NScripter
       when :bgm
         $stderr.puts "[NSCR-BGM] #{op[1]}"
         path = asset_path(op[1])
-        op[2] ? RGSS::Audio.bgm_play(path) : RGSS::Audio.me_play(path)
+        op[2] ? RGSS::Audio.bgm_play(path, @bgm_volume) : RGSS::Audio.me_play(path, @bgm_volume)
       when :bgm_stop
         RGSS::Audio.bgm_stop
         RGSS::Audio.me_stop
       when :se
         path = asset_path(op[2])
-        op[3] ? RGSS::Audio.bgs_play(path) : RGSS::Audio.se_play(path)
+        op[3] ? RGSS::Audio.bgs_play(path, @se_volume) : RGSS::Audio.se_play(path, @se_volume)
+      when :volume
+        if op[1] == :bgm
+          @bgm_volume = op[2]
+        else
+          @se_volume = op[2]
+        end
+      when :said
+        $stderr.puts "[NSCR-TEXT] #{op[1].split("\n").join(' / ')}"
       when :se_stop
         RGSS::Audio.se_stop
         RGSS::Audio.bgs_stop
@@ -428,6 +480,20 @@ class NScripter
     # Shows what is pending without an effect.
     def show_now
       drop_overlay
+    end
+
+    # The lowest-numbered (front) of the sprites that covers a point, shown or
+    # not: a bexec button may hide itself for another sprite while hovered.
+    def sprite_at(numbers, x, y)
+      return nil if x.nil? || y.nil?
+      numbers.sort.each do |no|
+        entry = @sprites[no]
+        next if entry.nil?
+        sprite = entry[0]
+        rect = sprite.src_rect
+        return no if x >= sprite.x && x < sprite.x + rect.width && y >= sprite.y && y < sprite.y + rect.height
+      end
+      nil
     end
 
     # The picture `btn` areas show while a button wait lasts; nil ends it.
@@ -524,9 +590,9 @@ class NScripter
         veil = 255 - (c.red + c.green + c.blue) / 3
         b.fill_rect(x1, y1, x2 - x1 + 1, y2 - y1 + 1, RGSS::Color.new(0, 0, 0, veil.to_i))
       else
-        image = load_image(back, "copy", "setwindow")
+        image = load_image(back, nil, "setwindow")
         return if image.nil?
-        b.blt(x1, y1, image, RGSS::Rect.new(0, 0, image.width, image.height))
+        b.blt(x1, y1, image, RGSS::Rect.new(0, 0, image.width / Screen.split_spec(back)[1], image.height))
         image.dispose
       end
     end
@@ -712,7 +778,7 @@ class NScripter
 
     # The colours a text sprite's body starts with; white when it names none.
     def self.text_colours(spec)
-      body = spec[spec.index(";") + 1, spec.size]
+      body = split_tag(spec)[1]
       colours = []
       while body.size >= 7 && body.start_with?("#")
         colours << body[0, 7]
@@ -721,18 +787,21 @@ class NScripter
       colours.empty? ? ["#ffffff"] : colours
     end
 
+    # [tag or nil, the rest] of a spec. A text sprite may go straight from
+    # its tag to its colours, without the `;`.
+    def self.split_tag(spec)
+      return [nil, spec] unless spec.start_with?(":")
+      semi = spec.index(";")
+      hash = spec.start_with?(":s") ? spec.index("#") : nil
+      return [spec[1, hash - 1], spec[hash, spec.size - hash]] if !hash.nil? && (semi.nil? || hash < semi)
+      return [nil, spec] if semi.nil?
+      [spec[1, semi - 1], spec[semi + 1, spec.size - semi - 1]]
+    end
+
     # [tag or nil, cells, file] of `[:tag[/cells,...];]file`. For a text
     # sprite the cells are its colours and the file is its text.
     def self.split_spec(spec)
-      file = spec
-      tag = nil
-      if spec.start_with?(":")
-        semi = spec.index(";")
-        unless semi.nil?
-          tag = spec[1, semi - 1]
-          file = spec[semi + 1, spec.size - semi - 1]
-        end
-      end
+      tag, file = split_tag(spec)
       if !tag.nil? && tag.start_with?("s")
         colours = Screen.text_colours(spec)
         named = file.start_with?("#") ? colours.size : 0
