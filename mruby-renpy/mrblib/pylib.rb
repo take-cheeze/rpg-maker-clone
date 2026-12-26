@@ -96,6 +96,12 @@ module Renpy
       self.painter = RenpyVN::Painter.new(project, lambda { |src| RenpyVN.file_image(project, src) })
     end
 
+    # A file of the game's, loose or in an archive.
+    def self.game_bytes(rel)
+      raise Renpy::Error, "#{rel}: no game to read it from" if @project.nil?
+      @project.read("game/#{rel}")
+    end
+
     def self.mark_label_seen(pc)
       @seen_labels[pc] = true unless @seen_labels.nil?
     end
@@ -273,7 +279,7 @@ module Renpy
 
     def self.type_name(v)
       { re_pattern: "re.Pattern", re_match: "re.Match", date: "datetime.date", datetime: "datetime.datetime",
-        timedelta: "datetime.timedelta", render: "renpy.Render", solid: "Solid", canvas: "Canvas", disp: "Displayable", event: "pygame.event.Event",
+        timedelta: "datetime.timedelta", render: "renpy.Render", solid: "Solid", canvas: "Canvas", mesh: "Mesh2", disp: "Displayable", event: "pygame.event.Event",
         lexer: "renpy.lexer.Lexer", lexer_state: "LexerState", catch_error: "CatchError", arguments: "ArgumentInfo", adjustment: "ui.adjustment" }[v.kind]
     end
 
@@ -358,7 +364,9 @@ module Renpy
         when "xclipping", "yclipping" then d[:clip] = Expr.truthy?(x)
         when "mesh"
           # A shader gets the Render as one flat picture either way.
-          note_once("Render.mesh: a mesh of its own is not applied") unless x == true || x == false || x.nil?
+          ok = x == true || x == false || x.nil?
+          d[:mesh] = x.is_a?(PyNative) && x.kind == :mesh ? x.data : nil
+          note_once("Render.mesh: #{Expr.type_name(x)} is no mesh; not applied") unless ok || !d[:mesh].nil?
         else note_once("Render.#{attr}: not applied")
         end
         return
