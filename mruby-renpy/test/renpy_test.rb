@@ -1195,6 +1195,35 @@ assert "Renpy::ATL places by angle and radius around a point" do
   assert_equal [50, 0], back.sprite[0, 2]
 end
 
+assert "Renpy::ATL moves in circles" do
+  assert_equal [:interp, "linear", 2.0, [["xpos", 5]], "linear 2.0 xpos 5 clockwise circles 3", [], ["clockwise", 3]],
+               Renpy::ATL.parse_line("linear 2.0 xpos 5 clockwise circles 3")
+  assert_nil Renpy::ATL.parse_line("linear 2.0 clockwise circles")
+  # The places Ren'Py 8.5.2 gives at a tenth of a second.
+  at = lambda do |lines, times|
+    instrs, bad = Renpy::ATL.parse(lines.each_with_index.map { |l, i| [i + 1, 4, l] })
+    assert_equal [], bad
+    pl = Renpy::ATL.new(instrs, "e", 1280, 720, 100, 60)
+    now = 0.0
+    times.map do |t|
+      pl.advance(t - now)
+      now = t
+      pd = pl.placed(100, 60, true)
+      [pd["xpos"], pd["ypos"], Renpy::ATL.in_box(pd["xanchor"], 100), Renpy::ATL.in_box(pd["yanchor"], 60)].map { |v| v.round }
+    end
+  end
+  assert_equal [[1280, 0, 50, 30], [752, 1036, 52, 29], [0, -1280, 38, 30], [1280, 0, 50, 0]],
+               at.call(["xalign 1.0 yalign 0.0", "anchor (0.5, 0.5)", "linear 2.0 yalign 0.0 clockwise circles 3"], [0.0, 0.1, 0.5, 2.0])
+  # An angle alone goes the short way round, counterclockwise the other.
+  short = ["anchor (0, 0) around (640, 360) angle 30 radius 100", "linear 1.0 angle 350"]
+  assert_equal [[657, 262, 0, 0], [623, 262, 0, 0]], at.call(short, [0.5, 1.0])
+  long = ["anchor (0, 0) around (640, 360) angle 350 radius 100", "linear 1.0 angle 30 counterclockwise"]
+  assert_equal [[623, 458, 0, 0], [690, 273, 0, 0]], at.call(long, [0.5, 1.0])
+  # An anchor in pixels round a point that is a fraction.
+  assert_equal [[640, 360, 150, 30], [640, 360, 50, 130]],
+               at.call(["pos (640, 360) anchorradius 100 anchorangle 90", "linear 1.0 anchorangle 180"], [0.0, 1.0])
+end
+
 assert "Renpy::ATL reads function, contains and in-line displayables" do
   assert_equal [:function, "mod.slide"], Renpy::ATL.parse_line("function mod.slide")
   assert_equal [:child, "a.png"], Renpy::ATL.parse_line('contains "a.png"')
