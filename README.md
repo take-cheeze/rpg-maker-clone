@@ -1145,7 +1145,7 @@
   3D meshes are not. The 3D stage works in ATL: `perspective` on a `camera`,
   `zpos`, `zzoom`, `xrotate`/`yrotate`/`zrotate`, `orientation`, `point_to`,
   `matrixanchor` and `matrixtransform` (`OffsetMatrix`, `RotateMatrix`,
-  `ScaleMatrix`). `gl_depth True` on the camera draws the
+  `ScaleMatrix`, eased by `SplineMatrix`). `gl_depth True` on the camera draws the
   nearer image over the farther (whole images: two that cut through each other
   do not), `gl_cull_face` hides the side turned away. These
   properties do nothing on a `Transform(...)` object or inside a screen.

@@ -364,7 +364,7 @@ module Renpy
     def self.widget_call(name, args, kw, store)
       return disp_call(name, args, kw, store) if DISP_CALLS.include?(name)
       return color_matrix(name, args, kw) if ColorMatrix::NAMES.include?(name)
-      return Stage.call(name, args) if Stage::CALLS.include?(name)
+      return Stage.call(name, args, kw) if Stage::CALLS.include?(name)
       case name
       when "im.Grayscale", "im.Sepia"
         Expr.want_args(name, args, 1, 1)

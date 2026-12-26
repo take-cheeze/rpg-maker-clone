@@ -13,7 +13,7 @@ module Renpy
     VALUES = %w[orientation matrixanchor matrixtransform point_to perspective gl_depth gl_cull_face].freeze
     NUMBERS = %w[zpos xrotate yrotate zrotate].freeze
     MATRICES = %w[OffsetMatrix RotateMatrix ScaleMatrix].freeze
-    CALLS = (MATRICES + ["Camera"]).freeze
+    CALLS = (MATRICES + %w[Camera SplineMatrix]).freeze
 
     def self.mul(a, b)
       ColorMatrix.mul(a, b)
@@ -65,7 +65,8 @@ module Renpy
     end
 
     # What the script gave for one of VALUES as the player keeps it; :bad for
-    # one it cannot take. A matrix is its factors [[constructor, arguments]].
+    # one it cannot take. A matrix is its factors [[constructor, arguments]],
+    # one in a SplineMatrix { f: factors, knots: } until it is reached.
     def self.value(name, v)
       return nil if v.nil? || (v == false && %w[perspective gl_depth].include?(name))
       case name
@@ -86,6 +87,10 @@ module Renpy
     def self.factors(v)
       return nil unless v.is_a?(PyNative)
       return v.data[:f] if v.kind == :placing
+      if v.kind == :spline
+        f = factors(v.data[:of])
+        return f.nil? ? nil : { f: f, knots: v.data[:knots] }
+      end
       v.kind == :matrix ? [["Matrix", v.data[:m]]] : nil
     end
 
@@ -94,11 +99,18 @@ module Renpy
       return nil unless [a, b].any? { |v| v.is_a?(PyNative) && v.kind == :placing }
       fa = factors(a)
       fb = factors(b)
-      fa.nil? || fb.nil? ? nil : PyNative.new(:placing, { f: fa + fb })
+      !fa.is_a?(Array) || !fb.is_a?(Array) ? nil : PyNative.new(:placing, { f: fa + fb })
     end
 
-    def self.call(name, args)
+    def self.call(name, args, kw = {})
       return PyNative.new(:camera, {}) if name == "Camera"
+      if name == "SplineMatrix"
+        of = args[0] || kw["matrix"]
+        knots = args[1] || kw["spline"]
+        raise ExprError, "TypeError: SplineMatrix() needs a matrix" unless of.is_a?(PyNative) && %i[placing matrix].include?(of.kind)
+        raise ExprError, "TypeError: SplineMatrix() needs a list of numbers" unless knots.is_a?(Array) && numbers?(knots, [knots.size, 2].max)
+        return PyNative.new(:spline, { of: of, knots: knots })
+      end
       raise ExprError, "TypeError: #{name} takes 3 arguments, #{args.size} given." unless args.size == 3
       raise ExprError, "TypeError: #{name}() takes numbers" unless numbers?(args, 3)
       PyNative.new(:placing, { f: [[name, args]] })
@@ -118,7 +130,8 @@ module Renpy
     # The value k of the way from a to b; b at once where Ren'Py has no way
     # between them (matrices of different make, None).
     def self.lerp(name, a, b, k)
-      return b if k >= 1.0
+      return lerp(name, a.nil? ? b[:f] : a, b[:f], spline(k, b[:knots])) if b.is_a?(Hash)
+      return b if k == 1.0 || (k > 1.0 && name != "matrixtransform")
       case name
       when "orientation"
         return b if b.nil?
@@ -130,6 +143,28 @@ module Renpy
         return b if a.nil? || b.nil? || a.map(&:first) != b.map(&:first) || a.any? { |f| f[0] == "Matrix" }
         a.each_with_index.map { |f, i| [f[0], blend(f[1], b[i][1], k)] }
       else b
+      end
+    end
+
+    # How far along a SplineMatrix is at k (renpy.atl.interpolate_spline).
+    def self.spline(k, knots)
+      k = k < 0.0 ? 0.0 : (k > 1.0 ? 1.0 : k)
+      a, b, c, d = knots
+      j = 1.0 - k
+      case knots.size
+      when 2 then j * a + k * b
+      when 3 then j * j * a + 2 * k * j * b + k * k * c
+      when 4 then j * j * j * a + 3 * k * j * j * b + 3 * k * k * j * c + k * k * k * d
+      else
+        return knots[0].to_f if k <= 0.0
+        return knots[-1].to_f if k >= 1.0
+        # Catmull-Rom; the second and the second-last only steer.
+        q = [b, a] + knots[2..-3] + [knots[-1], knots[-2]]
+        n = knots.size - 3
+        i = (k * n).to_i
+        t = k * n - i
+        a, b, c, d = q[i, 4]
+        (t * ((2 - t) * t - 1) * a + (t * t * (3 * t - 5) + 2) * b + t * ((4 - 3 * t) * t + 1) * c + (t - 1) * t * t * d) / 2.0
       end
     end
 
@@ -424,6 +459,7 @@ module Renpy
     end
 
     def set_space(name, v)
+      v = v[:f] if v.is_a?(Hash)
       v.nil? ? @space.delete(name) : @space[name] = v
     end
 

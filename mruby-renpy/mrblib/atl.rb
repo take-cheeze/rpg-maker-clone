@@ -1352,7 +1352,7 @@ module Renpy
             if p == "crop"
               @crop = crop_px(v)
             elsif p == "matrixcolor"
-              @matrix = matrix_of(v)
+              @matrix = matrix_of(v)[0]
             elsif p == "shader"
               @shader = v
             elsif Stage::VALUES.include?(p)
@@ -1410,7 +1410,7 @@ module Renpy
             to.each { |p, v| @state[p] = v.nil? ? from[p] : (from[p] || 0.0) + (v - (from[p] || 0.0)) * k }
             polar_pos if th[:polar]
             lerp_crop(th[:crop], k)
-            @matrix = ColorMatrix.lerp(th[:matrix][0], th[:matrix][1], k) unless th[:matrix].nil?
+            lerp_matrix(th[:matrix], k)
             lerp_uniforms(th[:uniforms], k)
             lerp_space(th[:space], k)
             return nil
@@ -1419,7 +1419,7 @@ module Renpy
           to.each { |p, v| @state[p] = v }
           polar_pos if th[:polar]
           lerp_crop(th[:crop], 1.0)
-          @matrix = th[:matrix][1] unless th[:matrix].nil?
+          lerp_matrix(th[:matrix], 1.0)
           lerp_uniforms(th[:uniforms], 1.0)
           lerp_space(th[:space], 1.0)
           next_step(th)
@@ -1734,18 +1734,28 @@ module Renpy
     end
 
     # A matrixcolor value: the matrix itself, or an expression over the
-    # store and the transform's arguments, read when the step runs.
+    # store and the transform's arguments, read when the step runs; and a
+    # SplineMatrix's knots, nil for any other.
     def matrix_of(v)
-      return v unless v[0] == :mexpr
+      return [v, nil] unless v[0] == :mexpr
       scope = (PyRef.store || {}).dup
       (v[2] || {}).each { |k, x| scope[k] = x }
       r = Expr.value(v[1], scope)
-      return r.data[:m] if r.is_a?(PyNative) && r.kind == :matrix
+      knots = r.is_a?(PyNative) && r.kind == :spline ? r.data[:knots] : nil
+      r = r.data[:of] unless knots.nil?
+      return [r.data[:m], knots] if r.is_a?(PyNative) && r.kind == :matrix
       $stderr.puts "[RENPY-ATL] #{@label}: matrixcolor #{v[1]} is no colour matrix; not applied"
-      ColorMatrix::IDENTITY
+      [ColorMatrix::IDENTITY, nil]
     rescue ExprError => e
       $stderr.puts "[RENPY-ATL] #{@label}: matrixcolor #{v[1]}: #{e.message}"
-      ColorMatrix::IDENTITY
+      [ColorMatrix::IDENTITY, nil]
+    end
+
+    # q: [from, to, a SplineMatrix's knots or nil].
+    def lerp_matrix(q, k)
+      return if q.nil?
+      k = Stage.spline(k, q[2]) unless q[2].nil?
+      @matrix = k == 1.0 ? q[1] : ColorMatrix.lerp(q[0], q[1], k)
     end
 
     # A shader input's value (Shader.value): written out, or an expression
@@ -1823,7 +1833,9 @@ module Renpy
           next
         end
         if p == "matrixcolor"
-          th[:matrix] = [@matrix || ColorMatrix::IDENTITY, matrix_of(v)]
+          to, knots = matrix_of(v)
+          # A SplineMatrix does not come from nothing, but starts there.
+          th[:matrix] = [@matrix || (knots.nil? ? ColorMatrix::IDENTITY : to), to, knots]
           next
         end
         if p == "crop"

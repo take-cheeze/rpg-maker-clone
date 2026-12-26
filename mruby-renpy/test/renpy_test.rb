@@ -2423,6 +2423,30 @@ assert "Renpy::Stage orders pictures by depth and culls the side turned away" do
   assert_equal [true, "ccw"], [pl.space("gl_depth"), pl.space("gl_cull_face")]
 end
 
+assert "Renpy SplineMatrix eases a matrix along its knots" do
+  st = Renpy::Stage
+  near = lambda { |x, y| (x - y).abs < 0.0001 }
+  assert_true near.call(st.spline(0.25, [0.0, 1.0]), 0.25)
+  assert_true near.call(st.spline(0.5, [0.0, 1.0, 0.0]), 0.5)
+  assert_true near.call(st.spline(0.5, [0.0, 0.0, 1.0, 1.0]), 0.5)
+  # Three knots and more: the curve goes through the middle ones.
+  assert_true near.call(st.spline(0.5, [0.0, 0.1, 0.8, 0.9, 1.0]), 0.8)
+  assert_equal [0.0, 1.0], [0.0, 1.0].map { |k| st.spline(k, [0.0, 0.1, 0.8, 0.9, 1.0]) }
+  ins, bad = Renpy::ATL.parse([[1, 4, "matrixcolor BrightnessMatrix(0.0) matrixtransform OffsetMatrix(0, 0, 0)"],
+                               [2, 4, "linear 2.0 matrixcolor SplineMatrix(BrightnessMatrix(1.0), [0.0, 1.0, 0.0]) " \
+                                      "matrixtransform SplineMatrix(OffsetMatrix(100, 0, 0), (0.0, 2.0, 1.0))"]])
+  assert_equal [], bad
+  pl = Renpy::ATL.new(ins, "e", 1280, 720, 100, 50).advance(1.0)
+  assert_true near.call(pl.matrix[3], 0.5)
+  assert_equal [["OffsetMatrix", [125.0, 0.0, 0.0]]], pl.space("matrixtransform")
+  pl.advance(1.0)
+  assert_true near.call(pl.matrix[3], 0.0)
+  assert_equal [["OffsetMatrix", [100.0, 0.0, 0.0]]], pl.space("matrixtransform")
+  # Set at once it is the matrix itself.
+  pl = Renpy::ATL.new([Renpy::ATL.parse_line("matrixcolor SplineMatrix(BrightnessMatrix(0.5), [0.0, 1.0, 0.0])")], "e", 1280, 720, 9, 9)
+  assert_true near.call(pl.advance(0.0).matrix[3], 0.5)
+end
+
 assert "Renpy::Script reads show layer and camera statements" do
   sc = Renpy::Script.parse("label s:\n    show layer master at t\n    camera:\n        xoffset 5\n" \
                            "    camera at t\n    show layer master\n", "c.rpy")
