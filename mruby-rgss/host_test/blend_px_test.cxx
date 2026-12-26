@@ -62,16 +62,22 @@ int main() {
            std::min(255.0, (e.g * ea * (1 - cover) + s[1] * a) / oa), 3);
   }
 
-  // A 2 x 1 picture drawn four times as wide keeps its two colours.
+  // A 2 x 1 picture four times as wide, about its middle: two even halves.
   const uint8_t two[8] = {0, 0, 255, 255, 255, 0, 0, 255};
-  const px::Xform x{0, 4 * 256, 256, 0, 0};
   px::C32 out[8];
-  px::transform(two, 2, 1, 8, kPixelARGB8888, x, 0, 0, 7, 0, out, true);
+  px::transform_nearest(two, 2, 1, 8, kPixelARGB8888,
+                        px::Xform{0, 4 * 256, 256, 1, 0}, -3, 0, 4, 0, out);
   for (int i = 0; i < 8; ++i) {
     near("nearest red", out[i].r, i < 4 ? 255 : 0, 0);
     near("nearest blue", out[i].b, i < 4 ? 0 : 255, 0);
     near("nearest alpha", out[i].a, 255, 0);
   }
+  // Turned half round the halves swap.
+  px::transform_nearest(two, 2, 1, 8, kPixelARGB8888,
+                        px::Xform{1800, 4 * 256, 256, 1, 0}, -3, -1, 4, -1,
+                        out);
+  for (int i = 0; i < 8; ++i)
+    near("turned red", out[i].r, i < 4 ? 0 : 255, 0);
   if (failures == 0)
     std::puts("blend_px_test: ok");
   return failures != 0;

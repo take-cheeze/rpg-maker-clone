@@ -643,28 +643,42 @@ inline void sample_row(const uint8_t* src,
   }
 }
 
-// The same row of the source pixels the points fall in, unmixed.
-inline void nearest_row(const uint8_t* src,
-                        int32_t src_w,
-                        int32_t src_h,
-                        int32_t src_stride,
-                        PixelFormat f,
-                        int32_t xs_ups0,
-                        int32_t ys_ups0,
-                        int32_t xs_step,
-                        int32_t ys_step,
-                        int32_t n,
-                        C32* out) {
+// As transform below, but each pixel is the source one its centre falls in,
+// found exactly: a picture zoomed by n has squares of n x n.
+inline void transform_nearest(const uint8_t* src,
+                              int32_t src_w,
+                              int32_t src_h,
+                              int32_t src_stride,
+                              PixelFormat f,
+                              const Xform& t,
+                              int32_t x1,
+                              int32_t y1,
+                              int32_t x2,
+                              int32_t y2,
+                              C32* out) {
   const int32_t bpp = f == kPixelARGB8888 ? 4 : 3;
-  for (int32_t x = 0; x < n; ++x) {
-    const int32_t xs = (xs_ups0 + ((xs_step * x) >> 8)) >> 8;
-    const int32_t ys = (ys_ups0 + ((ys_step * x) >> 8)) >> 8;
-    if (xs < 0 || xs >= src_w || ys < 0 || ys >= src_h) {
-      out[x] = C32{0, 0, 0, 0};
-      continue;
+  int32_t sinma, cosma;
+  sin_cos(-t.rotation, sinma, cosma);
+  const auto floor_div = [](int32_t a, int32_t b) {
+    return a >= 0 ? a / b : -((-a + b - 1) / b);
+  };
+  // The centre is counted in half pixels, the sines in 1/1024 and the scale
+  // in 1/256.
+  const int32_t div_x = 8 * t.scale_x, div_y = 8 * t.scale_y;
+  for (int32_t y = y1; y <= y2; ++y) {
+    const int32_t dy = 2 * (y - t.pivot_y) + 1;
+    const int32_t dx = 2 * (x1 - t.pivot_x) + 1;
+    int32_t u = cosma * dx - sinma * dy, v = sinma * dx + cosma * dy;
+    for (int32_t x = x1; x <= x2; ++x, u += 2 * cosma, v += 2 * sinma) {
+      const int32_t sx = t.pivot_x + floor_div(u, div_x);
+      const int32_t sy = t.pivot_y + floor_div(v, div_y);
+      if (sx < 0 || sx >= src_w || sy < 0 || sy >= src_h) {
+        *out++ = C32{0, 0, 0, 0};
+        continue;
+      }
+      const uint8_t* s = src + sy * src_stride + sx * bpp;
+      *out++ = C32{s[0], s[1], s[2], bpp == 4 ? s[3] : uint8_t{0xff}};
     }
-    const uint8_t* s = src + ys * src_stride + xs * bpp;
-    out[x] = C32{s[0], s[1], s[2], bpp == 4 ? s[3] : uint8_t{0xff}};
   }
 }
 
@@ -681,9 +695,7 @@ inline void transform(const uint8_t* src,
                       int32_t y1,
                       int32_t x2,
                       int32_t y2,
-                      C32* out,
-                      bool nearest = false) {
-  const auto sample = nearest ? nearest_row : sample_row;
+                      C32* out) {
   const Sampler s(t);
   const int32_t dest_w = x2 - x1 + 1;
   const int32_t dest_h = y2 - y1 + 1;
@@ -722,8 +734,8 @@ inline void transform(const uint8_t* src,
       xs_ups = xs1 + 0x80;
       ys_ups = ys1 + 0x80;
     }
-    sample(src, src_w, src_h, src_stride, f, xs_ups, ys_ups, xs_step, ys_step,
-           dest_w, out);
+    sample_row(src, src_w, src_h, src_stride, f, xs_ups, ys_ups, xs_step,
+               ys_step, dest_w, out);
   }
 }
 

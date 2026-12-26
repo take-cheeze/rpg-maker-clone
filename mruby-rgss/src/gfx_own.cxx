@@ -733,9 +733,9 @@ void draw_transformed(const Node* n,
   const unsigned bpp = pixel_size(n->format);
   for (int32_t y = r.y1; y <= r.y2; y += buf_h) {
     const int32_t yl = std::min<int32_t>(y + buf_h - 1, r.y2);
-    px::transform(n->px, n->iw, n->ih, n->iw * static_cast<int32_t>(bpp),
-                  n->format, x, r.x1 - img.x1, y - img.y1, r.x2 - img.x1,
-                  yl - img.y1, d.xform, n->nearest);
+    const auto sample = n->nearest ? px::transform_nearest : px::transform;
+    sample(n->px, n->iw, n->ih, n->iw * static_cast<int32_t>(bpp), n->format, x,
+           r.x1 - img.x1, y - img.y1, r.x2 - img.x1, yl - img.y1, d.xform);
     for (int32_t i = 0; i <= yl - y; ++i)
       t.row(r.x1, y + i, reinterpret_cast<const uint8_t*>(d.xform + i * bw), bw,
             kPixelARGB8888, opa);

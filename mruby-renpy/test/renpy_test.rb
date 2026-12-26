@@ -2594,8 +2594,8 @@ assert "Renpy::ATL sizes, tiles, pans and cuts as Ren'Py does" do
   assert_equal [400, 200, [[0, 0], [200, 0], [0, 100], [200, 100]]], play.call("xtile 2 ytile 2").layout
   assert_equal [200, 100, [[-50, 0], [150, 0]]], play.call("linear 2.0 xpan 180", 1.0).layout
   assert_nil play.call("xpan 90\nxpan None").layout
-  assert_equal [0, 307, 1], %w[0.0 0.2 1.0].map { |v| play.call("additive #{v}").blend_type }
-  assert_equal [10, 1, 384], ['blend "min"', "gl_blend_func (GL_FUNC_ADD, GL_ONE, GL_ONE, GL_FUNC_ADD, GL_ZERO, GL_ONE)",
+  assert_equal [0, 307, 511], %w[0.0 0.2 1.0].map { |v| play.call("additive #{v}").blend_type }
+  assert_equal [10, 511, 384], ['blend "min"', "gl_blend_func (GL_FUNC_ADD, GL_ONE, GL_ONE, GL_FUNC_ADD, GL_ZERO, GL_ONE)",
                               'blend "normal" additive 0.5'].map { |v| play.call(v).blend_type }
   assert_equal [nil, true, false], ["zoom 2.0", "nearest True", "nearest False"].map { |v| play.call(v).nearest }
   assert_equal [false, true], [play.call("show_cancels_hide False").cancels_hide?, play.call("zoom 1.0").cancels_hide?]

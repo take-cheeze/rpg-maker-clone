@@ -545,7 +545,7 @@ module Renpy
                "xpan" => nil, "ypan" => nil, "xtile" => 1, "ytile" => 1, "additive" => 0.0, "fps" => nil }.freeze
     SIZES = %w[xsize ysize xmaxsize ymaxsize].freeze
     # `blend` modes as Sprite#blend_type=; "normal" leaves it to additive.
-    BLENDS = { "normal" => nil, "add" => 1, "multiply" => 8, "min" => 10, "max" => 11 }.freeze
+    BLENDS = { "normal" => nil, "add" => 511, "multiply" => 8, "min" => 10, "max" => 11 }.freeze
     # gl_blend_func's colour half for each of them.
     BLEND_FUNCS = { "GL_FUNC_ADD,GL_ONE,GL_ONE_MINUS_SRC_ALPHA" => "normal", "GL_FUNC_ADD,GL_ONE,GL_ONE" => "add",
                     "GL_FUNC_ADD,GL_DST_COLOR,GL_ONE_MINUS_SRC_ALPHA" => "multiply",
@@ -1562,7 +1562,7 @@ module Renpy
       own = BLENDS[@flags["blend"]]
       return own unless own.nil?
       share = (@state["additive"] * 255).round
-      share <= 0 ? 0 : (share >= 255 ? 1 : 256 + share)
+      share <= 0 ? 0 : 256 + (share > 255 ? 255 : share)
     end
 
     # nil leaves it to config.nearest_neighbor.
