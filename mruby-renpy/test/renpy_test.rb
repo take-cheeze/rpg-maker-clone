@@ -2893,6 +2893,11 @@ assert "Renpy::Nest draws a contains child through the transforms around it" do
   # A cut is a part of that box, also by a transform further out.
   cut = Renpy::Nest.new([pl.call("contains:\n  \"a\""), pl.call("crop (0.0, 0.0, 0.125, 0.5)")]).advance(0.0)
   assert_equal [100.0, 60.0, 160.0, 160.0], at.call(Renpy::Nest.new([pl.call("pos (100, 60)")], cut).advance(0.0))
+  # xysize is also the size the box has, and here what it is drawn at.
+  sized = Renpy::Nest.new([pl.call("contains:\n  \"a\""), pl.call("zoom 0.5"), pl.call("xysize (300, 200)")]).advance(0.0)
+  assert_equal [300, 200], sized.room
+  small = Renpy::ATL.new([[:set, [["xpos", 0.5]]]], "e", *sized.room, 200, 100, "topleft")
+  assert_equal [150.0, 0.0, 350.0, 100.0], at.call(Renpy::Nest.new([small], sized).advance(0.0))
   # Boxes in boxes.
   twice = Renpy::Nest.new([pl.call("zoom 0.5")], Renpy::Nest.new([pl.call("zoom 0.5 xpos 100")]).advance(0.0))
   assert_equal [100.0, 0.0, 150.0, 25.0], at.call(Renpy::Nest.new([pl.call("pass")], twice.advance(0.0)).advance(0.0))

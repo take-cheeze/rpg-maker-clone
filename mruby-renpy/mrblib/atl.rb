@@ -1358,6 +1358,11 @@ module Renpy
       !@contains.nil?
     end
 
+    # The size a child that fills what it is given has in w x h.
+    def room(w = @scr[0], h = @scr[1])
+      [@state["xsize"] || w, @state["ysize"] || h].map { |v| [v.round, 1].max }
+    end
+
     # The displayable a step showed since the last call, else nil.
     def take_child
       return nil if @taken == @children
@@ -1486,9 +1491,8 @@ module Renpy
           @children += 1
           th[:pc] += 1
         when :contains
-          # They stand in a box of the screen's size.
           @contains = ins[1]
-          @child_box = @scr
+          @child_box = room
           @base = nil
           @children += 1
           th[:pc] += 1
@@ -2268,7 +2272,7 @@ module Renpy
   # Several transforms on one image, the innermost first, each around what the
   # one before drew, as Ren'Py nests them. Stands in for the image's ATL
   # player; PlayScene#apply_nest draws it. A child of a `contains` is drawn
-  # through its own ones and then, from a box of the screen's size, those
+  # through its own ones and then, from the box it is laid out in, those
   # around it: the parent's player, which plays on its own.
   class Nest
     def initialize(players, around = nil)
@@ -2297,12 +2301,17 @@ module Renpy
         pl.inherit(at) unless at.nil?
         pl.child_box(*box) unless box.nil?
         pl.advance(dt)
-        box = pl.screen if pl.contains?
+        box = room if pl.contains?
         box = pl.extent(*pl.picture) unless box.nil?
         w, h = @boxes.nil? ? [0, 0] : @boxes[i]
         at = Nest.around(at, pl, w, h)
       end
       self
+    end
+
+    # As ATL#room: the innermost size set.
+    def room
+      @players.reverse.inject(@players[0].screen) { |q, pl| pl.room(*q) }
     end
 
     # Placement at with pl's around it: per property the outer one's when it
@@ -2427,7 +2436,7 @@ module Renpy
       end
       cur = { fx: [nil, 0.0, nil, nil], cut: nil, w: w, h: h, m: m, bw: bw, bh: bh, new: @base.nil? }
       @groups.each_with_index do |players, i|
-        cur[:bw], cur[:bh] = players[0].screen if i > 0
+        cur[:bw], cur[:bh] = @groups[i - 1][0].screen if i > 0
         cur = through(out, cur, players, i == 0, lens, eye)
       end
       out.push(cur)
@@ -2442,7 +2451,8 @@ module Renpy
         at = Nest.around(at, pl, cur[:pw], cur[:ph])
         x, y = Nest.corner(at, cur[:bw], cur[:bh])
         next unless pl.staged?
-        eye ||= [pl.screen[0] / 2.0, pl.screen[1] / 2.0, Stage.lens(true, pl.screen[0], {})[1]]
+        w, h = @all.last.screen
+        eye ||= [w / 2.0, h / 2.0, Stage.lens(true, w, {})[1]]
         up = pl.stand(x, y, cur[:bw], cur[:bh], lens, eye)
         cur[:m] = Stage.mul(Stage.mul(Stage.offset(-x, -y, 0), Stage.mul(up, Stage.offset(x, y, 0))), cur[:m])
       end
