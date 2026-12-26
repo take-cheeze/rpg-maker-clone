@@ -91,7 +91,7 @@ class NScripter
     when :select
       update_select(clicked)
     when :button
-      update_button(clicked)
+      update_button(clicked, cancel)
     when :end
       $stderr.puts "[NSCR-END]"
       @done = true
@@ -218,25 +218,29 @@ class NScripter
       @screen.draw_choices(rows, @choice)
     when :button
       @skip = false
-      $stderr.puts "[NSCR-BUTTONS] #{@wait[1].map { |pair| pair[1] }.sort.join(' ')}"
+      numbers = @wait[1].map { |pair| pair[1] } + @wait[3].map { |area| area[0] }
+      $stderr.puts "[NSCR-BUTTONS] #{numbers.sort.join(' ')}"
       @screen.show_now
+      @screen.button_picture(@wait[2])
     end
   end
 
   # The auto test presses the lowest-numbered button.
-  def update_button(clicked)
+  def update_button(clicked, cancel)
     pairs = @wait[1]
-    hover = @screen.button_at(pairs, RGSS::Input.mouse_x, RGSS::Input.mouse_y)
+    hover = @screen.button_at(pairs, @wait[3], RGSS::Input.mouse_x, RGSS::Input.mouse_y)
     value = nil
     if @auto
-      value = pairs.empty? ? 0 : pairs.map { |pair| pair[1] }.min
+      numbers = pairs.map { |pair| pair[1] } + @wait[3].map { |area| area[0] }
+      value = numbers.empty? ? 0 : numbers.min
     elsif clicked
       value = hover || 0
-    elsif RGSS::Input.trigger?(RGSS::Input::B)
+    elsif cancel
       value = -1
     end
     return if value.nil?
     $stderr.puts "[NSCR-BUTTON] #{value}"
+    @screen.button_picture(nil)
     @interp.press(value)
     @wait = nil
   end
@@ -290,6 +294,10 @@ class NScripter
       # the [:char] ops of the page on show, and of the pages before it
       @page = []
       @history = []
+      @btn_spec = nil
+      @btn_hover = RGSS::Sprite.new(@viewport)
+      @btn_hover.z = SPRITE_Z + 1
+      @btn_hover.visible = false
       @overlay = RGSS::Sprite.new(@viewport)
       @overlay.z = OVERLAY_Z
       @overlay.visible = false
@@ -422,10 +430,33 @@ class NScripter
       drop_overlay
     end
 
-    # The button of the sprite under a point, or nil; a sprite with a second
-    # cell shows it while the pointer is over it.
-    def button_at(pairs, x, y)
+    # The picture `btn` areas show while a button wait lasts; nil ends it.
+    def button_picture(spec)
+      @btn_hover.visible = false
+      return if spec == @btn_spec
+      old = @btn_hover.bitmap
+      @btn_hover.bitmap = nil
+      old.dispose unless old.nil?
+      @btn_spec = spec
+      @btn_hover.bitmap = load_image(spec, "copy", "btndef") unless spec.nil?
+    end
+
+    # The button under a point, or nil. A sprite button with a second cell
+    # shows it while the pointer is over it; a `btn` area shows its part of
+    # the btndef picture.
+    def button_at(pairs, areas, x, y)
       found = nil
+      @btn_hover.visible = false
+      areas.each do |area|
+        next if x.nil? || y.nil? || x < area[1] || y < area[2] || x >= area[1] + area[3] || y >= area[2] + area[4]
+        found = area[0]
+        next if @btn_hover.bitmap.nil?
+        @btn_hover.src_rect = RGSS::Rect.new(area[5], area[6], area[3], area[4])
+        @btn_hover.x = area[1]
+        @btn_hover.y = area[2]
+        @btn_hover.visible = true
+        break
+      end
       pairs.each do |pair|
         entry = @sprites[pair[0]]
         next if entry.nil?
@@ -640,6 +671,7 @@ class NScripter
     # The picture keeps every cell of a `/n` tag, side by side.
     def load_image(spec, mode, what)
       tag, _cells, file = Screen.split_spec(spec)
+      return text_image(tag, spec) if !tag.nil? && tag.start_with?("s")
       mode = Screen.trans_mode(tag, @transmode, file) if mode.nil?
       image = RGSS::Bitmap.new(asset_path(file))
       return image if mode == "copy"
@@ -651,7 +683,46 @@ class NScripter
       nil
     end
 
-    # [tag or nil, cells, file] of `[:tag[/cells,...];]file`.
+    # A text sprite, `:s[/w,h,pitch[,bold]];#colour[#colour..]text`: one cell
+    # per colour, side by side.
+    def text_image(tag, spec)
+      _tag, cells, text = Screen.split_spec(spec)
+      colours = Screen.text_colours(spec)
+      slash = tag.index("/")
+      sizes = slash.nil? ? [] : tag[slash + 1, tag.size - slash - 1].split(",").map { |v| v.to_i }
+      fw = sizes[0] || @font_h
+      fh = sizes[1] || @font_h
+      pitch = sizes[2] || 0
+      cw = NScr.sjis_width(text) * (fw + pitch) / 2
+      cw = 1 if cw < 1
+      out = RGSS::Bitmap.new(cw * cells, fh + 4)
+      font = out.font
+      font.size = fh
+      font.bold = sizes[3].nil? ? @bold : sizes[3] != 0
+      cells.times do |i|
+        font.color = Screen.color(colours[i])
+        x = cw * i
+        NScr.utf8_chars(text).each do |ch|
+          out.draw_text(x, 0, fw * 2, fh + 4, ch)
+          x += NScr.cell_width(ch) * (fw + pitch) / 2
+        end
+      end
+      out
+    end
+
+    # The colours a text sprite's body starts with; white when it names none.
+    def self.text_colours(spec)
+      body = spec[spec.index(";") + 1, spec.size]
+      colours = []
+      while body.size >= 7 && body.start_with?("#")
+        colours << body[0, 7]
+        body = body[7, body.size - 7]
+      end
+      colours.empty? ? ["#ffffff"] : colours
+    end
+
+    # [tag or nil, cells, file] of `[:tag[/cells,...];]file`. For a text
+    # sprite the cells are its colours and the file is its text.
     def self.split_spec(spec)
       file = spec
       tag = nil
@@ -661,6 +732,11 @@ class NScripter
           tag = spec[1, semi - 1]
           file = spec[semi + 1, spec.size - semi - 1]
         end
+      end
+      if !tag.nil? && tag.start_with?("s")
+        colours = Screen.text_colours(spec)
+        named = file.start_with?("#") ? colours.size : 0
+        return [tag, colours.size, file[named * 7, file.size - named * 7]]
       end
       cells = 1
       unless tag.nil?

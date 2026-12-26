@@ -269,6 +269,17 @@ assert "sprites queue their ops and btnwait stores the button pressed" do
   assert_true ops.include?([:csp, 2])
 end
 
+assert "btndef and btn give btnwait a picture and its areas" do
+  script = NScr::Script.new(NSCR_GAME + "btndef \"b.bmp\"\nbtn 2,10,20,30,40,5,6\nbtnwait %0\nbtndef clear\nbtnwait %1\nend\n")
+  interp = NScr::Interpreter.new(script)
+  assert_equal [:button, [], "b.bmp", [[2, 10, 20, 30, 40, 5, 6]]], interp.run
+  interp.press(2)
+  assert_equal [:button, [], nil, []], interp.run
+  interp.press(0)
+  assert_equal [:end], interp.run
+  assert_equal [2, 0], [interp.num(0), interp.num(1)]
+end
+
 assert "trap jumps away from a delay until trap off" do
   script = NScr::Script.new(NSCR_GAME + "trap *out\ndelay 100\nmov %0,1\n*out\ntrap off\ndelay 5\nmov %1,1\nend\n")
   interp = NScr::Interpreter.new(script)

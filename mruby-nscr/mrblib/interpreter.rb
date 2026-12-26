@@ -92,6 +92,8 @@ module NScr
       @fresh_page = false
       @select = nil
       @spbtns = {}
+      @btn_image = nil
+      @btns = {}
       @button_target = nil
       @trap = nil
       @rmenu = DEFAULT_RMENU
@@ -142,7 +144,9 @@ module NScr
     # Runs until something has to wait. Returns the wait:
     #   [:click, text]     a click; `text` is what was shown since the last wait
     #   [:select, rows]    a choice; rows are [x, y, text]; answer with #choose
-    #   [:button, pairs]   a button; pairs are [sprite, button]; answer with #press
+    #   [:button, pairs, picture, areas]  a button; pairs are [sprite, button]
+    #                      and areas [button, x, y, w, h, sx, sy] of `picture`
+    #                      (btndef / btn); answer with #press
     #   [:system, kind]    a `systemcall` screen: "save", "load", "lookback", ..
     #   [:delay, ms, skippable]
     #   [:effect]          the [:effect, ...] op just queued has to finish
@@ -999,8 +1003,9 @@ module NScr
         comma!
         @spbtns[no] = num_expr
       when "btndef"
-        # only sprite buttons are modelled; an image for `btn` is not loaded
-        @spbtns.clear
+        cmd_btndef
+      when "btn"
+        cmd_btn
       when "btnwait"
         return cmd_btnwait
       when "btnwait2"
@@ -1367,6 +1372,8 @@ module NScr
       @strs.delete_if { |no, _| no < border }
       @stack.clear
       @spbtns.clear
+      @btns = {}
+      @btn_image = nil
       @trap = nil
       @scene_bg = nil
       @scene_ld = {}
@@ -1722,6 +1729,7 @@ module NScr
         nums: @nums.select { |no, _| no < border }, strs: @strs.select { |no, _| no < border },
         window: [@win_x, @win_y, @cols, @rows, @fw, @fh, @sx, @sy], color: @color, tx: @tx, ty: @ty,
         clickstr: @clickstr.keys, clickstr_lines: @clickstr_lines, spbtns: @spbtns, trap: @trap,
+        btn_image: @btn_image, btns: @btns,
         in_text: @in_text, pending: @pending, after_click: @after_click, fresh_page: @fresh_page,
         suppress_newline: @suppress_newline, select: @select, button_target: @button_target,
         held: @held, page: @page, bg: @scene_bg, ld: @scene_ld, sprites: @scene_sprites,
@@ -1754,6 +1762,8 @@ module NScr
       d[:clickstr].each { |ch| @clickstr[ch] = true }
       @clickstr_lines = d[:clickstr_lines]
       @spbtns = d[:spbtns]
+      @btn_image = d[:btn_image]
+      @btns = d[:btns] || {}
       @trap = d[:trap]
       @in_text = d[:in_text]
       @pending = d[:pending]
@@ -1794,11 +1804,37 @@ module NScr
       @ops << [:effect, 1, 0, nil]
     end
 
+    # btndef clear, or btndef "picture": the picture `btn` areas show.
+    def cmd_btndef
+      @spbtns.clear
+      @btns = {}
+      skip_ws
+      if word_at?("clear")
+        @pos += 5
+        @btn_image = nil
+      else
+        image = str_expr
+        @btn_image = image.empty? ? nil : image
+      end
+    end
+
+    # btn no,x,y,w,h,sx,sy: under the pointer, the screen's x,y,w,h shows the
+    # btndef picture from sx,sy.
+    def cmd_btn
+      v = []
+      7.times do |i|
+        comma! if i > 0
+        v << num_expr
+      end
+      @btns[v[0]] = [v[1], v[2], v[3], v[4], v[5], v[6]]
+    end
+
     def cmd_btnwait
       @button_target = var_target
       skip_statement
       @jumped = true
-      [:button, @spbtns.to_a]
+      areas = @btns.map { |no, a| [no, a[0], a[1], a[2], a[3], a[4], a[5]] }
+      [:button, @spbtns.to_a, @btn_image, areas]
     end
 
     def cmd_trap
