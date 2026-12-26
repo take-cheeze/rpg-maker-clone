@@ -1,0 +1,1 @@
+- Showing a frame takes less time on desktop, browser and Android builds: the picture's pixel format changes run several pixels at a time.
