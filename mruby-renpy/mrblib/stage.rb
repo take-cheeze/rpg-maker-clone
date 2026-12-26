@@ -684,12 +684,13 @@ class RenpyVN
       end
       src = spr.bitmap
       tint = (@tinted || []).find { |q| q[0].equal?(spr) }
-      key = [map, tint.nil? ? nil : tint[2], [box.x, box.y, box.width, box.height], [l, t, r, b]]
+      crisp = nearest?(sprite_player(spr))
+      key = [map, tint.nil? ? nil : tint[2], [box.x, box.y, box.width, box.height], [l, t, r, b], crisp]
       rec = warped(spr)
       if rec[1] != key || !src.equal?(rec[3]) || live || redrawn_in_place?(spr, src, tint)
         out = warped_bitmap(rec, r - l, b - t)
         out._warp_blt(src, box.x, box.y, box.width, box.height,
-                      *Renpy::Stage.from(inv, l, t), near, far)
+                      *Renpy::Stage.from(inv, l, t), near, far, crisp)
         rec[1] = key
         rec[3] = src
       end

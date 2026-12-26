@@ -891,7 +891,7 @@ class RenpyVN
       return if base.nil?
       passes = nest.passes(base.width, base.height)
       last = passes.last
-      pic = nest_picture(spr, base, passes[0...-1])
+      pic = nest_picture(spr, base, passes[0...-1], nearest?(nest))
       tint = (@tinted || []).find { |r| r[0].equal?(spr) }
       spr.bitmap = pic unless spr.bitmap.equal?(pic) || (!tint.nil? && spr.bitmap.equal?(tint[3]) && tint[1].equal?(pic))
       w = last[:w]
@@ -927,7 +927,7 @@ class RenpyVN
     # The image through the passes, each on a picture kept until something
     # changes. A record is [sprite, image, [[key, picture, spare], ...]];
     # drawing goes to the spare, so what shows the picture sees a new one.
-    def nest_picture(spr, base, passes)
+    def nest_picture(spr, base, passes, crisp)
       return base if passes.empty?
       @nested ||= []
       @nested.reject! { |r| r[0].disposed? }
@@ -941,21 +941,21 @@ class RenpyVN
       src = base
       passes.each_with_index do |ps, i|
         pic = rec[2][i] ||= [nil, nil, nil]
-        key = [ps[:fx], ps[:cut], ps[:w], ps[:h], ps[:m], ps[:bw], ps[:bh]]
+        key = [ps[:fx], ps[:cut], ps[:w], ps[:h], ps[:m], ps[:bw], ps[:bh], crisp]
         sh = ps[:fx][2]
         if fresh || pic[0] != key || (!sh.nil? && sh[3])
           fresh = true
           out = pic[2]
           out = RGSS::Bitmap.new(ps[:bw], ps[:bh]) if out.nil? || out.width != ps[:bw] || out.height != ps[:bh]
           rec[2][i] = [key, out, pic[1]]
-          draw_pass(out, src, ps)
+          draw_pass(out, src, ps, crisp)
         end
         src = rec[2][i][1]
       end
       src
     end
 
-    def draw_pass(out, src, ps)
+    def draw_pass(out, src, ps, crisp)
       from = src
       unless ps[:fx].all? { |v| v.nil? || v == 0 }
         from = ps[:fx][3].nil? ? RGSS::Bitmap.new(src.width, src.height) : RGSS::Bitmap.new(ps[:fx][3][0], ps[:fx][3][1])
@@ -966,7 +966,7 @@ class RenpyVN
       if inv.nil? || ps[:w] < 1 || ps[:h] < 1
         out.clear
       else
-        out._warp_blt(from, x, y, ps[:w].to_i, ps[:h].to_i, *inv, 0.5, 2.0)
+        out._warp_blt(from, x, y, ps[:w].to_i, ps[:h].to_i, *inv, 0.5, 2.0, crisp)
       end
       from.dispose unless from.equal?(src)
     end
@@ -993,9 +993,14 @@ class RenpyVN
       blend = player.blend_type
       blend = Renpy::ATL.blend_type(in_it[1] || player.blend_mode, 1.0 - (1.0 - in_it[2]) * (1.0 - player.additive)) unless in_it.nil?
       spr.blend_type = blend unless (spr.blend_type || 0) == blend
-      near = player.nearest
-      near = Renpy::Expr.truthy?(@store["config.nearest_neighbor"]) if near.nil?
-      spr._nearest = near
+      spr._nearest = nearest?(player)
+    end
+
+    # Whether a picture is scaled by whole pixels: its transform's `nearest`,
+    # else config.nearest_neighbor.
+    def nearest?(player)
+      near = player.nil? ? nil : player.nearest
+      near.nil? ? Renpy::Expr.truthy?(@store["config.nearest_neighbor"]) : near
     end
 
     # rotate, crop and displayable steps of a transform's ATL player.

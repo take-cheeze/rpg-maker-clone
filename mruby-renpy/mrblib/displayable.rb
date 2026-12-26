@@ -1122,6 +1122,13 @@ module Renpy
 end
 
 class RenpyVN
+  # b scaled to w x h onto out, a clear bitmap of that size: smoothly, as
+  # Ren'Py does, or by whole pixels.
+  def self.scale_onto(out, b, w, h, crisp)
+    out._warp_blt(b, 0, 0, b.width, b.height, b.width / w.to_f, 0.0, 0.0, 0.0, b.height / h.to_f, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0, crisp)
+    out
+  end
+
   # Draws Renders and whole-picture transitions onto bitmaps. load turns an
   # image's source text (a file, an image name) into a bitmap or nil; the
   # painter keeps those, and gives their sizes to renpy.render.
@@ -1183,6 +1190,11 @@ class RenpyVN
       b = RGSS::Bitmap.new(w < 1 ? 1 : w, h < 1 ? 1 : h)
       paint(b, r)
       b
+    end
+
+    # config.nearest_neighbor: pictures are scaled by whole pixels.
+    def crisp_default
+      Renpy::Expr.truthy?((Renpy::PyRef.store || {})["config.nearest_neighbor"])
     end
 
     private
@@ -1317,12 +1329,8 @@ class RenpyVN
       end
       if dw == w && dh == h
         dst.blt(x0 + cx0, y0 + cy0, b, RGSS::Rect.new(cx0, cy0, cx1 - cx0, cy1 - cy0), alpha)
-      elsif cx0 == 0 && cy0 == 0 && cx1 == dw && cy1 == dh
-        dst.stretch_blt(RGSS::Rect.new(x0, y0, dw, dh), b, RGSS::Rect.new(0, 0, w, h), alpha)
       else
-        # Whole source pixels only: cut the scaled picture, not the source.
-        whole = temp(dw, dh)
-        whole.stretch_blt(RGSS::Rect.new(0, 0, dw, dh), b, RGSS::Rect.new(0, 0, w, h))
+        whole = RenpyVN.scale_onto(temp(dw, dh), b, dw, dh, crisp_default)
         dst.blt(x0 + cx0, y0 + cy0, whole, RGSS::Rect.new(cx0, cy0, cx1 - cx0, cy1 - cy0), alpha)
       end
     end
