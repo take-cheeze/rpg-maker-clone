@@ -79,7 +79,7 @@ closed_srcs += %w[wolf data_wolf data vars save_data interpreter runtime].map { 
 closed_srcs += %w[script atl expr archive rpyc runtime transition screen style controls audio image statement pylib displayable]
                .map { |name| "#{ROOT}/mruby-renpy/mrblib/#{name}.rb" } + ["#{ROOT}/mruby-renpy/mrblib_mrbbc/native_py_off.rb"]
 # NScripter: Ruby only, in mrbgem.rake's load order
-closed_srcs += %w[nscr archive save interpreter runtime menu].map { |f| "#{ROOT}/mruby-nscr/mrblib/#{f}.rb" }
+closed_srcs += %w[nscr archive save plugin interpreter runtime menu].map { |f| "#{ROOT}/mruby-nscr/mrblib/#{f}.rb" }
 # RPG Tsukuru Dante98 / Dante98 II: OpenDT's engines are native; this is their frame loop
 closed_srcs << "#{ROOT}/mruby-dante98/mrblib/dante98.rb"
 # the XP module: rgss_library.rb without the fill-ins for mruby (Errno, Module, Time, String, Dir): the runtime has its

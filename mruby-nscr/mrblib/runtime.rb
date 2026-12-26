@@ -24,7 +24,8 @@ class NScripter
     @interp = NScr::Interpreter.new(@script, @dir)
     @interp.store = NScr::Save::Files.new(@dir)
     RGSS.asset_archive = NScr::Assets.new(archives) unless archives.empty?
-    @screen = Screen.new(@dir, @script.width, @script.height, @interp.font_height)
+    @interp.plugins = NScr::Plugins.new(DllHost)
+    @screen = Screen.new(@dir, @script.width, @script.height, @interp.font_height, @interp.plugins)
     @menu = Menu.new(@screen, @interp, @script.width, @script.height)
     @auto = defined?(NSCR_AUTO_TEST) && NSCR_AUTO_TEST
     @skip = false
@@ -472,6 +473,14 @@ class NScripter
     @wait = nil
   end
 
+  # NScr::Plugins' way to tools/rgss-dll-host, which runs only when the player
+  # asked for it (docs/nscr-dll.md).
+  module DllHost
+    def self.request(line)
+      RGSS.respond_to?(:dll_host_request) ? RGSS.dll_host_request(line + "\n") : nil
+    end
+  end
+
   # The picture: background, three standing images, the text window and its
   # text, and the old screen held above them while an effect fades it out.
   class Screen
@@ -483,7 +492,12 @@ class NScripter
 
     attr_reader :viewport
 
-    def initialize(dir, width, height, font_height)
+    def initialize(dir, width, height, font_height, plugins)
+      @plugins = plugins
+      # sprite number => [sprite, layer number] of the plugin layers shown
+      @layers = {}
+      @layer_ms = 0
+      @plugin_effect = false
       @dir = dir
       @w = width
       @h = height
@@ -552,7 +566,7 @@ class NScripter
     end
 
     def fading?
-      @fade_left > 0
+      @fade_left > 0 || @plugin_effect
     end
 
     QUAKE_SIZE = 12
@@ -649,6 +663,8 @@ class NScripter
 
     def update
       step_quake unless @quake.nil?
+      step_layers unless @layers.empty?
+      step_plugin_effect if @plugin_effect
       if @fade_left > 0
         @fade_left -= 1
         step_effect(@fade_total - @fade_left)
@@ -708,7 +724,13 @@ class NScripter
         clear_standing(op[1])
       when :lsp
         hold_screen
-        set_sprite(op[1], op[2], op[3], op[4], op[5], op[6])
+        if op[2].start_with?("*")
+          set_layer(op[1], op[2], op[6])
+        else
+          set_sprite(op[1], op[2], op[3], op[4], op[5], op[6])
+        end
+      when :layer_changed
+        refresh_layers if !@holding && @layers.any? { |_no, entry| entry[1] == op[1] }
       when :csp
         hold_screen
         clear_sprite(op[1])
@@ -799,6 +821,7 @@ class NScripter
 
     # Shows what is pending without an effect.
     def show_now
+      refresh_layers
       refresh_filter
       drop_overlay
     end
@@ -947,6 +970,7 @@ class NScripter
 
     def drop_overlay
       @fade_left = 0
+      @plugin_effect = false
       return unless @holding
       @holding = false
       @overlay.visible = false
@@ -963,10 +987,12 @@ class NScripter
 
     def run_effect(number, ms, mask)
       clear_blt
+      refresh_layers
       refresh_filter
+      return if number == 99 && ms > 0 && @holding && start_plugin_effect(mask, ms)
       if number == 99 && !@effect_dlls.key?(mask)
         @effect_dlls[mask] = true
-        $stderr.puts "[NSCR] effect plugin #{mask.inspect} is not run; cross-fading"
+        $stderr.puts "[NSCR] effect plugin #{mask.inspect} is not run (docs/nscr-dll.md); cross-fading"
       end
       frames = ms * FRAME_RATE / 1000
       if !@holding || number == 1 || frames < 1
@@ -991,6 +1017,91 @@ class NScripter
       end
     end
 
+    # The screen as it is without these sprites, or nil.
+    def snap_without(sprites)
+      shown = sprites.map { |sprite| sprite.visible }
+      sprites.each { |sprite| sprite.visible = false }
+      snap = RGSS::Graphics.snap_to_bitmap
+      sprites.each_with_index { |sprite, i| sprite.visible = shown[i] }
+      snap
+    end
+
+    # A plugin's transition: its host draws each frame from the old and the
+    # new picture. False when no host runs it.
+    def start_plugin_effect(call, ms)
+      new = snap_without([@text, @back, @overlay])
+      return false if new.nil? || call.nil?
+      started = @plugins.start_effect(call, @w, @h, ms, RGSS.bitmap_rgba(@overlay.bitmap), RGSS.bitmap_rgba(new))
+      new.dispose
+      return false unless started
+      $stderr.puts "[NSCR-PLUGIN] effect #{call}"
+      @plugin_effect = true
+    end
+
+    def step_plugin_effect
+      frame = @plugins.effect_frame
+      if frame.nil?
+        drop_overlay
+      elsif frame != :same
+        RGSS.bitmap_set_rgba(@overlay.bitmap, frame)
+      end
+    end
+
+    # A plugin layer draws on the whole picture beneath it, so its sprite is as
+    # large as the screen; its place in the script says nothing.
+    def set_layer(no, spec, visible)
+      clear_sprite(no)
+      layer = spec[1, spec.size - 1].to_i
+      # setlayer has said why
+      return unless @plugins.layer?(layer)
+      sprite = RGSS::Sprite.new(@viewport)
+      sprite.bitmap = RGSS::Bitmap.new(@w, @h)
+      sprite.z = SPRITE_Z - no
+      sprite.visible = visible
+      @sprites[no] = [sprite, 1]
+      @layers[no] = [sprite, layer]
+      $stderr.puts "[NSCR-PLUGIN] layer #{layer} on sprite #{no}"
+    end
+
+    # The picture has changed: every layer draws on the new one, the hindmost
+    # first.
+    def refresh_layers
+      @layers.keys.sort.reverse.each do |no|
+        sprite, layer = @layers[no]
+        next unless sprite.visible
+        above = [@text, @back, @overlay, @blt, @filter, @btn_hover]
+        @sprites.each { |other, entry| above << entry[0] if other <= no || other >= NScr::Interpreter::OWN_SPRITES }
+        snap = snap_without(above)
+        if snap.nil?
+          $stderr.puts "[NSCR] layer: the screen cannot be read here"
+          return
+        end
+        draw_layer(no, layer, RGSS.bitmap_rgba(snap))
+        snap.dispose
+      end
+    end
+
+    # rgba: the picture beneath, or nil for the one the layer got last.
+    def draw_layer(no, layer, rgba)
+      drawn = @plugins.draw(layer, @w, @h, rgba)
+      RGSS.bitmap_set_rgba(@layers[no][0].bitmap, drawn) unless drawn.nil?
+    end
+
+    # With one layer on show its Timer needs no new look at what is beneath;
+    # with more, each stands on the ones behind it.
+    def step_layers
+      @layer_ms += 1000 / FRAME_RATE
+      return if @holding
+      shown = @layers.keys.select { |no| @layers[no][0].visible }
+      changed = shown.select { |no| @plugins.tick(@layers[no][1], @layer_ms) }
+      return if changed.empty?
+      if shown.size == 1
+        draw_layer(shown[0], @layers[shown[0]][1], nil)
+      else
+        refresh_layers
+      end
+    end
+
     # Redraws the picture under monocro and nega. As in NScripter it changes
     # with the next print, not with the sprites.
     def refresh_filter
@@ -999,11 +1110,7 @@ class NScripter
       @filter.bitmap = nil
       old.dispose unless old.nil?
       return if @monocro.nil? && @nega == 0
-      above = [@text, @back, @overlay, @blt]
-      shown = above.map { |sprite| sprite.visible }
-      above.each { |sprite| sprite.visible = false }
-      snap = RGSS::Graphics.snap_to_bitmap
-      above.each_with_index { |sprite, i| sprite.visible = shown[i] }
+      snap = snap_without([@text, @back, @overlay, @blt])
       if snap.nil?
         $stderr.puts "[NSCR] monocro / nega: the screen cannot be read here"
         return
@@ -1248,6 +1355,7 @@ class NScripter
       numbers = no < 0 ? @sprites.keys : [no]
       numbers.each do |n|
         entry = @sprites.delete(n)
+        @layers.delete(n)
         next if entry.nil?
         image = entry[0].bitmap
         entry[0].dispose

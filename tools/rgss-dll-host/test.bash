@@ -31,6 +31,18 @@ check() {
 }
 check "$(cd "$out" && ./rgss-dll-emu --serve fixture.dll <<<"$requests")"
 
+# NScripter's plugins: exec_dll, then a 2x1 layer drawn, timed and drawn again on the same picture.
+"$cxx" -std=c++17 -O1 -Wall -shared -static -s -o "$out/nscr_fixture.dll" "$src/nscr_fixture.cpp" -lgdi32
+nscr_requests=$(printf '%s\n' 'X dll\nscr_fixture.dll NScrPlugInMain l i0 i0 p616263 p05000000 p0000000000000000' 'P 0 72' \
+  'D 1 nscr_fixture 2 1 010203ff040506ff' 'X nscr_fixture Message l p31 p00000000 p00000000' 'D 1 nscr_fixture 2 1' 'S')
+nscr_check() {
+  local replies
+  replies=$(grep -a $'^\x01' <<<"$1" | tr -d '\001' | sed 's/R i.*/R i/' | tr '\n' ' ')
+  [ "$replies" = "$2" ] || { printf 'FAIL: NScripter plugins\n got: %s\nwant: %s\n' "$replies" "$2" >&2; exit 1; }
+}
+nscr_want='B 3 02000000 B 4 6162630000000000 R 0 . R i . R s000000ff000000ff . B 1 00000000 R 1 . R s000000ff000000ff . '
+nscr_check "$(cd "$out" && ./rgss-dll-emu --serve nscr_fixture.dll <<<"$nscr_requests")" "${nscr_want/B 1 00000000 /}U . "
+
 # Every kind of translated arithmetic answers as the interpreter does, and in check mode agrees with it block by block.
 "${MINGW_CC:-i686-w64-mingw32-gcc}" -O1 -Wall -ffloat-store -shared -static -s -Wl,--kill-at -o "$out/arithmetic.dll" "$src/arithmetic.c"
 EMU_MAIN=$src/emu.cpp EMU_NAME=rgss-dll-emu "$src/../dynrpg-emu/build.bash" "$out/translated" "$out/arithmetic.dll"
@@ -59,10 +71,15 @@ RUBY18=1 RGSS_DLL_OFFSETS=341F0=rb_obj_ivar_get,34230=rb_obj_ivar_set,89CC0=rb_a
   ruby "$src/engine_check.rb" "$out" "$out/rgss-dll-emu"
 
 if [ -n "${RGSS_DLL_TEST_WINE-}" ]; then
-  "$cxx" -std=c++17 -O1 -Wall -Wextra -static -o "$out/rgss-dll-host.exe" "$src/host.cpp"
+  "$cxx" -std=c++17 -O1 -Wall -Wextra -static -o "$out/rgss-dll-host.exe" "$src/host.cpp" -lgdi32
   # A minimal environment: Wine can crash on variables inherited from a development shell.
   check "$(cd "$out" && env -i HOME="$HOME" PATH="$PATH" WINEDEBUG=-all ${WINE-wine} ./rgss-dll-host.exe --serve fixture.dll \
     <<<"$requests" | tr -d '\r')"
+  # The host has effects too: one over in no time, then one that faults.
+  nscr_requests+=$'\nS nscr_fixture 00 2 1 0 010203ff040506ff 070809ff0a0b0cff\nS nscr_fixture 637261736800 2 1 100 010203ff040506ff 070809ff0a0b0cff'
+  nscr_wine=$( (printf '%s\n' "$nscr_requests" | head -n 7; sleep 1; echo S; printf '%s\n' "$nscr_requests" | tail -n 1; sleep 1; echo S) |
+    (cd "$out" && env -i HOME="$HOME" PATH="$PATH" WINEDEBUG=-all ${WINE-wine} ./rgss-dll-host.exe --serve nscr_fixture.dll) | tr -d '\r')
+  nscr_check "$nscr_wine" "${nscr_want/B 1 00000000 /}R n . R 1 . R n . R 1 . R n . "
   # What the engine's own stand-ins are compared with (scripts/rpgxp/win32_check.rb).
   "$cc" -std=gnu99 -O1 -Wall -s -o "$out/win32_reference.exe" "$src/win32_reference.c" -lgdi32 -lrpcrt4 -lole32
   rm -rf "$out/reference" && mkdir "$out/reference"

@@ -79,6 +79,8 @@ module NScr
     # click wait.
     attr_accessor :auto
     attr_reader :auto_ms, :said_chars
+    # The game's plugin DLLs (Plugins); the runtime gives it a host.
+    attr_accessor :plugins
     # What getret answers next.
     attr_writer :ret_int
 
@@ -140,6 +142,7 @@ module NScr
       @ret_str = ""
       @dlls = nil
       @unknown_dlls = {}
+      @plugins = Plugins.new
       @scene_monocro = nil
       @scene_nega = 0
       @mouse_down = false
@@ -1078,6 +1081,10 @@ module NScr
         declare_plugin(str_expr)
       when "exec_dll"
         exec_dll(str_expr)
+      when "setlayer"
+        cmd_setlayer
+      when "layermessage"
+        cmd_layermessage
       when "getret"
         target = var_target
         assign(target, target[0] == :str ? @ret_str : @ret_int)
@@ -2165,17 +2172,41 @@ module NScr
       report("plugin #{spec}: its files are not read")
     end
 
-    # A DLL is never run: getret answers what dll.txt says for it, else 0 and
-    # an empty string.
+    # getret answers what the player's dll.txt says for the DLL, else what the
+    # DLL does where a host runs it, else 0 and an empty string.
     def exec_dll(call)
       @dlls = DllResults.load(@dir) if @dlls.nil?
       name = DllResults.name_of(call)
-      found = @dlls[name]
+      found = @dlls[name] || @plugins.run_main(call, @ret_int, @ret_str)
       @ret_int = found.nil? ? 0 : found[0]
       @ret_str = found.nil? ? "" : found[1]
-      return unless found.nil? && !@unknown_dlls.key?(name)
+      not_run("exec_dll #{call}", name) if found.nil?
+    end
+
+    def not_run(what, name)
+      return if @unknown_dlls.key?(name)
       @unknown_dlls[name] = true
-      report("exec_dll #{call}: not run; #{DllResults::FILE} can say what #{name} answers")
+      report("#{what}: #{name} is not run (docs/nscr-dll.md)")
+    end
+
+    # setlayer no,interval,"name.dll/args"; `lsp n,"*no",0,0` shows it.
+    def cmd_setlayer
+      no = num_expr
+      comma!
+      interval = num_expr
+      comma!
+      call = str_expr
+      not_run("setlayer #{no}", DllResults.name_of(call)) unless @plugins.set_layer(no, interval, call)
+    end
+
+    # layermessage no,"text", answered through getret
+    def cmd_layermessage
+      no = num_expr
+      comma!
+      found = @plugins.message(no, str_expr, @ret_int, @ret_str)
+      @ret_int = found.nil? ? 0 : found[0]
+      @ret_str = found.nil? ? "" : found[1]
+      @ops << [:layer_changed, no] if !found.nil? && found[2]
     end
 
     # monocro #rrggbb, or off

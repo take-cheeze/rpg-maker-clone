@@ -15,9 +15,13 @@ module LCF
   def self.cp932_to_utf8(s)
     s.dup.force_encoding('Windows-31J').encode('UTF-8')
   end
+
+  def self.utf8_to_cp932(s)
+    s.dup.force_encoding('UTF-8').encode('Windows-31J').b
+  end
 end
 
-%w[nscr archive save interpreter].each { |f| load File.join(root, 'mruby-nscr/mrblib', "#{f}.rb") }
+%w[nscr archive save plugin interpreter].each { |f| load File.join(root, 'mruby-nscr/mrblib', "#{f}.rb") }
 
 $failures = []
 $asserts = 0
