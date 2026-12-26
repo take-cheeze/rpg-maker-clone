@@ -1208,8 +1208,9 @@ assert "Renpy::ATL moves in circles" do
     times.map do |t|
       pl.advance(t - now)
       now = t
-      pd = pl.placed(100, 60, true)
-      [pd["xpos"], pd["ypos"], Renpy::ATL.in_box(pd["xanchor"], 100), Renpy::ATL.in_box(pd["yanchor"], 60)].map { |v| v.round }
+      pd = pl.placed(100, 60)
+      none = [:px, 0.0]
+      [pd["xpos"].to_f, pd["ypos"].to_f, Renpy::ATL.in_box(pd["xanchor"] || none, 100), Renpy::ATL.in_box(pd["yanchor"] || none, 60)].map(&:round)
     end
   end
   assert_equal [[1280, 0, 50, 30], [752, 1036, 52, 29], [0, -1280, 38, 30], [1280, 0, 50, 0]],
@@ -3044,7 +3045,7 @@ assert "Renpy::Nest draws a contains child through the transforms around it" do
     [[0, 0], [last[:w], last[:h]]].flat_map { |x, y| Renpy::Stage.point(Renpy::Stage.plane(last[:m], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), x, y)[0, 2] }.map { |v| v.round(3) }
   end
   # The child stands in a box as big as the screen, which its parent moves.
-  outer = Renpy::Nest.new([pl.call("contains:\n  \"a\"", 200, 100, "default"), pl.call("zoom 0.5 alpha 0.5 additive 0.5")]).advance(0.0)
+  outer = Renpy::Nest.new([pl.call("contains:\n  \"a\"").take(Renpy::ATL.kept_place("default", 1280, 720)), pl.call("zoom 0.5 alpha 0.5 additive 0.5")]).advance(0.0)
   kid = Renpy::Nest.new([pl.call("pos (100, 60) alpha 0.5")], outer).advance(0.0)
   assert_equal [370.0, 390.0, 470.0, 440.0], at.call(kid)
   assert_equal [0.25, 0.5], [kid.alpha, kid.additive]
@@ -3061,12 +3062,32 @@ assert "Renpy::Nest draws a contains child through the transforms around it" do
   assert_equal [100.0, 0.0, 150.0, 25.0], at.call(Renpy::Nest.new([pl.call("pass")], twice.advance(0.0)).advance(0.0))
 end
 
+assert "Renpy::Stage.slice tells what is left without a lens" do
+  got = [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 100.0], [0.0, 0.5, -10.0], [0.01, 0.0, 1.5]].map { |z| Renpy::Stage.slice(z, 200, 100) }
+  assert_equal [:whole, :whole, :none, :part, :none], got
+end
+
+assert "Renpy::ATL hands its state to the transform after it" do
+  mk = ->(pairs) { Renpy::ATL.new([[:set, pairs]], "e", 1280, 720, 200, 100) }
+  first = mk.call([["zoom", 0.5], ["xpos", 100], ["yanchor", 10]]).advance(0.0)
+  kept = first.kept(first.placed(200, 100).merge("xanchor" => [:both, 4.0, 0.5]))
+  # As a save slot writes it and reads it back.
+  kept = Renpy::Expr.value(Renpy::Expr.dump(kept), {})
+  nxt = mk.call([["ypos", 30]]).take(kept).advance(0.0)
+  assert_equal 0.5, nxt.zoom
+  at = Renpy::Nest.around(nil, nxt, 200, 100)
+  assert_equal [100, 30, [:both, 4.0, 0.5], [:px, 10.0]], [at["xpos"], at["ypos"], at["xanchor"], at["yanchor"]]
+  # A place alone brings nothing else, and is asked for last.
+  moved = mk.call([["xpos", 7]]).take(kept, true).advance(0.0)
+  assert_equal [1.0, 7], [moved.zoom, Renpy::Nest.around(nil, moved, 200, 100)["xpos"]]
+end
+
 assert "Renpy::ATL runs a property through its knots" do
   play = lambda do |text, t|
     ins, bad = Renpy::ATL.parse([[1, 4, text]])
     assert_equal [], bad
-    pd = Renpy::ATL.new(ins, "e", 1000, 1000, 0, 0, "topleft").advance(0.0).advance(t).placed(0, 0, true)
-    [pd["xpos"], pd["ypos"]]
+    pd = Renpy::ATL.new(ins, "e", 1000, 1000, 0, 0, "topleft").advance(0.0).advance(t).placed(0, 0)
+    [pd["xpos"], pd["ypos"]].map(&:to_f)
   end
   assert_equal [100.0, 0.0], play.call("linear 1.0 xpos 200", 0.5)
   assert_equal [150.0, 50.0], play.call("linear 1.0 pos (200, 0) knot (200, 100)", 0.5)
