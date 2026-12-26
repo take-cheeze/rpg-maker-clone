@@ -8198,11 +8198,15 @@ static void put565_run(uint16_t* d,
 // the frame it reads (chip_frame); the memo is one chipset's under one
 // palette.
 enum : uint8_t { kChipMixed, kChipOpaque, kChipClear };
+struct ChipMemoQuad {
+  int16_t sx, sy;
+  uint8_t dx, dy, size, fill;
+};
 struct ChipMemo {
-  int32_t id = -1;
-  int16_t frame = 0, k = 0;
-  ChipQuad q[4];
-  uint8_t fill[4];
+  int16_t id = -1;
+  int16_t frame = 0;
+  ChipMemoQuad q[4];
+  uint8_t k = 0;
 };
 static const ChipMemo& chip_memo(int id,
                                  int abf,
@@ -8221,25 +8225,33 @@ static const ChipMemo& chip_memo(int id,
   ChipMemo& m = memo[(static_cast<unsigned>(id) * 31u + frame) & 63u];
   if (m.id == id && m.frame == frame)
     return m;
-  m.id = id;
+  ChipQuad raw[4];
+  const int k = chip_quads(id, abf, cf, raw);
+  m.id = static_cast<int16_t>(id);
   m.frame = static_cast<int16_t>(frame);
-  m.k = static_cast<int16_t>(chip_quads(id, abf, cf, m.q));
-  for (int j = 0; j < m.k; ++j) {
-    const ChipQuad& q = m.q[j];
-    m.fill[j] = kChipMixed;
-    if (q.sx < 0 || q.sy < 0 || q.sx + q.size > cs.width ||
-        q.sy + q.size > cs.height)
+  m.k = static_cast<uint8_t>(k);
+  for (int j = 0; j < k; ++j) {
+    const ChipQuad& r = raw[j];
+    ChipMemoQuad& q = m.q[j];
+    q.sx = r.sx;
+    q.sy = r.sy;
+    q.dx = static_cast<uint8_t>(r.dx);
+    q.dy = static_cast<uint8_t>(r.dy);
+    q.size = static_cast<uint8_t>(r.size);
+    q.fill = kChipMixed;
+    if (r.sx < 0 || r.sy < 0 || r.sx + r.size > cs.width ||
+        r.sy + r.size > cs.height)
       continue;
     int opaque = 0;
-    for (int y = 0; y < q.size; ++y) {
+    for (int y = 0; y < r.size; ++y) {
       const uint8_t* s =
-          cs.px() + static_cast<size_t>(q.sy + y) * cs.width + q.sx;
-      for (int x = 0; x < q.size; ++x)
+          cs.px() + static_cast<size_t>(r.sy + y) * cs.width + r.sx;
+      for (int x = 0; x < r.size; ++x)
         opaque += (pc.opaque[s[x] >> 5] >> (s[x] & 31)) & 1;
     }
-    m.fill[j] = opaque == q.size * q.size ? kChipOpaque
-                : opaque == 0             ? kChipClear
-                                          : kChipMixed;
+    q.fill = opaque == r.size * r.size ? kChipOpaque
+             : opaque == 0             ? kChipClear
+                                       : kChipMixed;
   }
   return m;
 }
@@ -8256,10 +8268,10 @@ static inline void put565_chip(uint16_t* d,
                                const Pal565& pc) {
   const ChipMemo& m = chip_memo(id, g.abf, g.cf, cs, pc);
   for (int j = 0; j < m.k; ++j) {
-    const ChipQuad& q = m.q[j];
-    if (y < q.dy || y >= q.dy + q.size || m.fill[j] == kChipClear)
+    const ChipMemoQuad& q = m.q[j];
+    if (y < q.dy || y >= q.dy + q.size || q.fill == kChipClear)
       continue;
-    if (m.fill[j] == kChipMixed) {
+    if (q.fill == kChipMixed) {
       put565_run(d, bx0, bx1, cx + q.dx, q.size, cs, q.sx, q.sy + (y - q.dy),
                  pc);
       continue;

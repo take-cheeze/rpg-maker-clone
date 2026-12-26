@@ -1,0 +1,1 @@
+- **Wio Terminal:** Pack `ChipMemo` (`52 → 38 B` × 64, −896 B `.bss`) in `mruby-rgss/src/lib.cxx` and narrow `lcf_rom::FieldMemo::value` to `int16_t` (`8 → 6 B` × 64, −128 B `.bss`), saving 1,024 B of static RAM with no cache-size or behavior change.
