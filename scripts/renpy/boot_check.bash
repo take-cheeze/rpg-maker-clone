@@ -299,7 +299,7 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-PREFS] closed' || { echo "boot_check: preferences screen not closed; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF "[RENPY-PREFS] volumes = {'music': 0.8}" || { echo "boot_check: preferences.set_volume not kept; full output:"; echo "$OUT"; exit 1; }
   # Both place their window and box through `style` statements and gui.* defines.
-  echo "$OUT" | grep -qF "[RENPY-STYLE] choice: styles choice_button_text, choice_vbox" || { echo "boot_check: choice styles not applied; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF "[RENPY-STYLE] choice: styles button, choice_button_text, choice_vbox" || { echo "boot_check: choice styles not applied; full output:"; echo "$OUT"; exit 1; }
   # Script features: a Solid background, a parameterised call whose binding
   # is undone at return, the menu's say caption, a side image and a
   # translate block kept for its language, so not logged.

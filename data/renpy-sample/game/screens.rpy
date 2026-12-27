@@ -144,6 +144,7 @@ screen extras():
         text "Fades in" at fade_in
 
 style window:
+    background Solid("#101030c8")
     xalign 0.5
     yalign 1.0
     xsize 1200

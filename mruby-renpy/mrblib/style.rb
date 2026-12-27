@@ -961,13 +961,14 @@ class RenpyVN
       g[:names][name] = [nb, who].map { |it| it.nil? ? nil : [it.x - g[:x], it.y - g[:y], it] }
     end
 
-    # The say box: window background (a dark fill when it has none it can
-    # draw), the speaker's namebox and name, then the dialogue rows.
+    # The say box: its window's background (a dark fill for one that cannot be
+    # drawn), the speaker's namebox and name, then the dialogue rows.
     def draw_say_geo(c, page, ch)
       g = @say_geo
       c.clear
       win = g[:win]
-      c.fill_rect(win[0], win[1], win[2].w, win[2].h, RGSS::Color.new(16, 16, 48, 200)) unless say_paint(c, win)
+      bare = [nil, "None"].include?(win[2].props["background"])
+      say_paint(c, win) || bare || c.fill_rect(win[0], win[1], win[2].w, win[2].h, RGSS::Color.new(16, 16, 48, 200))
       name = ch.nil? ? nil : ch[:name]
       unless name.nil? || name.empty?
         nb, who = say_name_geo(name)
