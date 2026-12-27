@@ -56,23 +56,6 @@ module NScr
       end
     end
 
-    # The window's close button: NSCALL_close says whether the game ends. It may
-    # wait, so the wait it interrupts is put aside, a Lua function's included.
-    def close_window
-      return if @ended || !@lua_closing.nil?
-      if @lua.nil? || !@lua_calls.key?("close")
-        @ended = true
-        return
-      end
-      @lua_closing = [@lua_fiber, @lua_from, @lua_after, @lua_moved, @lua_function, @lua_drew, @held, @after_click,
-                      @dialog_target]
-      from = @lua_fiber.nil? ? [@line, @pos] : @lua_from
-      @held = nil
-      @after_click = nil
-      @lua_drew = false
-      lua_start("NSCALL_close", [], from, false)
-    end
-
     # NSCALL_animation, when it is due. Not while Lua itself is waiting, as in
     # NScripter.
     def lua_animate
@@ -113,38 +96,15 @@ module NScr
       @lua_fiber = nil
       @ops << [:direct_end] if @lua_drew
       @lua_drew = false
-      return lua_closed(out[1]) unless @lua_closing.nil?
-      return lua_unwound if @lua_stop
+      if @lua_stop
+        @lua_stop = false
+        due = @lua_due
+        @lua_due = []
+        due.each { |kind, args| lua_notify(kind, *args) }
+        return nil
+      end
       lua_result(@lua_function, out[1])
       skip_statement if @lua_after && !@lua_moved
-      nil
-    end
-
-    # What was called during the unwinding of lua_abandon may run now.
-    def lua_unwound
-      @lua_stop = false
-      due = @lua_due
-      @lua_due = []
-      due.each { |kind, args| lua_notify(kind, *args) }
-      nil
-    end
-
-    # NSCALL_close is over. Without an answer the game ends: no script error may
-    # keep a window open.
-    def lua_closed(out)
-      moved = @lua_moved
-      @lua_fiber, @lua_from, @lua_after, @lua_moved, @lua_function, @lua_drew, held, after_click, target = @lua_closing
-      @lua_closing = nil
-      unless moved || @lua_stop
-        @held = held
-        @after_click = after_click
-        @dialog_target = target
-      end
-      @lua_moved = true if moved
-      # after a reset or a load the function below, if any, unwinds next
-      return @lua_fiber.nil? ? lua_unwound : nil if @lua_stop
-      yes = lua_result("NSCALL_close", out)
-      @ended = true if yes || out.nil? || !out[0]
       nil
     end
 

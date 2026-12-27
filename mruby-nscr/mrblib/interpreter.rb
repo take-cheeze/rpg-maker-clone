@@ -173,8 +173,6 @@ module NScr
       # what `dwaveload` and NSOggLoad put on a channel
       @sounds = {}
       @lua_fiber = nil
-      # what NSCALL_close interrupted, while it runs
-      @lua_closing = nil
       @lua_function = nil
       @lua_from = nil
       @lua_after = false
@@ -1065,8 +1063,8 @@ module NScr
         skip_ws
         kind = read_ident
         raise Error, "no callback #{kind}" unless LUA_CALLBACKS.include?(kind)
+        report("luacall #{kind}: never called here") if kind == "close"
         @lua_calls[kind] = true
-        @ops << [:hold_close] if kind == "close" || kind == "end"
       when "getparam"
         cmd_getparam
       when "effect"
