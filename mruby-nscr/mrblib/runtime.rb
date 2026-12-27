@@ -25,6 +25,9 @@ class NScripter
       RGSS::Font.default_path ||= RGSS.default_font_path
     end
     @archives = archives = NScr::Archive.open_all(@dir, @script.key_table)
+    sub = @script.archive_dir
+    sub = NScr.find_file(@dir, sub) unless sub.nil?
+    archives.concat(NScr::Archive.open_all(sub, @script.key_table)) unless sub.nil?
     archives.each do |a|
       $stderr.puts "[NSCR-ARCHIVE] #{File.basename(a.path)}: #{a.entries.size} entries"
     end
@@ -717,6 +720,7 @@ class NScripter
       @underline = height - 1
       draw_back("#999999", [0, 0, width - 1, height - 1])
       show_text(false)
+      @keep_text = false
       init_direct
     end
 
@@ -884,6 +888,8 @@ class NScripter
       when :texton
         end_direct
         show_text(true)
+      when :erasetextwindow
+        @keep_text = !op[1]
       when :textoff
         end_direct
         show_text(false)
@@ -1193,8 +1199,11 @@ class NScripter
     def hold_screen
       flush_direct
       return end_direct if @holding
+      shown = @text.visible
       show_text(false)
       snap = RGSS::Graphics.snap_to_bitmap
+      # under `erasetextwindow 0` the window stays, live, over the held picture
+      show_text(true) if shown && @keep_text
       end_direct
       return if snap.nil?
       @overlay.bitmap = snap
