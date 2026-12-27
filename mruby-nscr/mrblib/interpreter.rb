@@ -45,16 +45,15 @@ module NScr
     NOOPS = %w[
       abssetcursor arc autoclick automode autosaveoff autosaveon bdown btndown
       btnnowindowerase clickvoice defaultfont defbgmvol defmp3vol defsevol
-      defvoicevol deletemenu dsound effectblank effectcut erasetextbtn
-      filelog getskipoff globalon h_fontstyle h_indentstr
-      h_ligate h_mapfont h_rendering insertmenu intlimit kidokumode kidokuskip
-      killmenu labellog language linepage linkcolor lookbackbutton lookbackcolor
-      lookbackflush lookbackvoice maxkaisoupage menu_full menu_window
-      menuselectcolor menuselectvoice menusetwindow mode_ext mode_saya
-      mode_wave_demo mousecursor nsa nsadir ofscpy play playonce r_trap repaint
-      resetmenu roff rubyoff rubyon savedir saveoff saveon savepoint selectcolor
-      selectvoice setcursor shadedistance spfont textspeeddefault versionstr
-      windowback windoweffect
+      defvoicevol deletemenu dsound effectblank effectcut erasetextbtn filelog
+      getskipoff globalon h_indentstr h_ligate h_rendering insertmenu intlimit
+      kidokumode kidokuskip killmenu labellog language linepage linkcolor
+      lookbackbutton lookbackcolor lookbackflush lookbackvoice maxkaisoupage
+      menu_full menu_window menuselectcolor menuselectvoice menusetwindow
+      mode_ext mode_saya mode_wave_demo mousecursor nsa nsadir ofscpy play
+      playonce r_trap repaint resetmenu roff rubyoff rubyon savedir saveoff
+      saveon savepoint selectcolor selectvoice setcursor shadedistance spfont
+      textspeeddefault versionstr windowback windoweffect
     ].freeze
 
     GLOBALS_FILE = "nscr_global.sav".freeze
@@ -143,8 +142,14 @@ module NScr
       @pretextgosub = nil
       @tag = nil
       # a `.utf` script is Ponscripter's: `^` marks text, `~...~` styles it
-      @ponscripter = script.sources.any? { |path| path.downcase.end_with?(".utf") }
+      @ponscripter = script.sources.any? do |path|
+        lower = path.downcase
+        lower.end_with?(".utf") || lower.end_with?("pscript.dat")
+      end
       @windows = {}
+      @fonts = {}
+      @fontstyle = nil
+      reset_style
       @text_wait = nil
       @skipping = false
       @reported = {}
@@ -980,6 +985,10 @@ module NScr
         return nil
       end
       @in_text = true
+      unless @fontstyle.nil?
+        @slot = 0
+        apply_tags(@fontstyle)
+      end
       nil
     end
 
@@ -1113,6 +1122,8 @@ module NScr
         alias_name = read_ident
         comma!
         @numalias[alias_name] = num_expr
+        # how a script asks whether Ponscripter is running it
+        assign([:num, @numalias[alias_name]], 1) if @ponscripter && alias_name.downcase == "ponscripter"
       when "stralias"
         skip_ws
         alias_name = read_ident
@@ -1313,7 +1324,8 @@ module NScr
         x = num_expr
         comma!
         @ty = num_expr
-        @tx = x * 2
+        @tx = @ponscripter ? x * (@fw + @sx) : x * 2
+        @dy = 0
       when "texton"
         @ops << [:texton]
       when "textoff"
@@ -1622,6 +1634,14 @@ module NScr
           @scene_window[4] = back
           @ops << @scene_window
         end
+      when "h_mapfont"
+        slot = num_expr
+        comma!
+        @fonts[slot] = str_expr
+        skip_statement
+        @jumped = true
+      when "h_fontstyle"
+        @fontstyle = str_expr
       when "h_defwindow"
         cmd_h_defwindow
       when "h_usewindow"
@@ -2000,6 +2020,7 @@ module NScr
       @stack.clear
       @spbtns.clear
       @exbtn_default = nil
+      reset_style
       @btns = {}
       @btn_image = nil
       @trap = nil
@@ -2086,12 +2107,9 @@ module NScr
     # script shows it next.
     def cmd_h_centreline
       skip_ws
-      line = untagged(@src.byteslice(@pos, @len - @pos))
-      width = 0
-      NScr.utf8_chars(line).each do |ch|
-        width += NScr.cell_width(ch) unless ch == "^" || ch == "\\" || ch == "@" || ch == "/"
-      end
-      @tx = width < @cols * 2 ? (@cols * 2 - width) / 2 : 0
+      line = @src.byteslice(@pos, @len - @pos)
+      width = line_width(line)
+      @tx = width < right_edge ? (right_edge - width) / 2 : 0
       @pos = @len
       @jumped = true
     end
@@ -2101,8 +2119,9 @@ module NScr
       x = num_expr
       comma!
       y = num_expr
-      @tx = x * 2 / (@fw + @sx)
+      @tx = x
       @ty = y / (@fh + @sy)
+      @dy = y % (@fh + @sy)
     end
 
     def cmd_clickstr
@@ -2119,6 +2138,8 @@ module NScr
       end
       @tx = 0
       @ty = 0
+      @indent = 0
+      @dy = 0
       @page = []
       @ops << [:clear]
     end
@@ -2142,7 +2163,7 @@ module NScr
     end
 
     def newline_text
-      @tx = 0
+      @tx = @indent
       @ty += 1
       @text_log << "\n"
     end
@@ -2209,7 +2230,12 @@ module NScr
         elsif b == BACKQUOTE || (b == CARET && @ponscripter)
           @pos += 1
         elsif b == TILDE && @ponscripter
-          skip_tags
+          style_tags
+        elsif b == HASH && @ponscripter && @src.getbyte(@pos + 1) == HASH
+          @pos += 2
+          @pending << "#"
+        elsif @ponscripter && braced_variable?
+          braced_variable
         elsif b == UNDERSCORE && clickstr_at?(@pos + 1)
           @pos += 1
           @pending << next_char
@@ -2238,17 +2264,6 @@ module NScr
       @src.getbyte(i) == BACKQUOTE || (@ponscripter && @src.getbyte(i) == CARET)
     end
 
-    # A `~...~` block of styles, none of them drawn; `~~` is a tilde.
-    def skip_tags
-      @pos += 1
-      if peek == TILDE
-        @pending << next_char
-        return
-      end
-      @pos += 1 while @pos < @len && @src.getbyte(@pos) != TILDE
-      @pos += 1
-    end
-
     # A `^...^` string without its style blocks.
     def untagged(s)
       out = ""
@@ -2266,7 +2281,7 @@ module NScr
     # At the start of a word that would cross the edge, starts the next row; a
     # space that would is dropped.
     def wrap_word
-      edge = @cols * 2
+      edge = right_edge
       if @src.getbyte(@pos) == SPACE
         if @tx >= edge
           # not drawn, but still between the two words in the log
@@ -2280,9 +2295,9 @@ module NScr
       width = 0
       while i < @len
         b = @src.getbyte(i)
-        break if b == SPACE || b == AT || b == BACKSLASH
+        break if b == SPACE || b == AT || b == BACKSLASH || (b == TILDE && @ponscripter)
         n = NScr.utf8_len(b)
-        width += NScr.cell_width(@src.byteslice(i, n))
+        width += advance(@src.byteslice(i, n))
         i += n
       end
       newline_text if @tx + width > edge && width <= edge
@@ -2355,14 +2370,16 @@ module NScr
     def place_pending
       until @pending.empty?
         ch = @pending[0]
-        w = NScr.cell_width(ch)
-        if @tx + w > @cols * 2
-          @tx = 0
+        w = advance(ch)
+        if @tx + w > right_edge
+          @tx = @indent
           @ty += 1
         end
         return text_wait(:newpage) if @ty >= @rows
-        @page << [char_x, char_y, ch, @color]
-        @ops << [:char, char_x, char_y, ch, @color]
+        op = [:char, char_x, char_y, ch, @color]
+        op << face if @ponscripter
+        @page << op[1, op.size - 1]
+        @ops << op
         @fresh_page = false
         @text_log << ch
         @tx += w
@@ -2372,11 +2389,11 @@ module NScr
     end
 
     def char_x
-      @win_x + @tx * (@fw + @sx) / 2
+      @win_x + (@ponscripter ? @tx : @tx * (@fw + @sx) / 2)
     end
 
     def char_y
-      @win_y + @ty * (@fh + @sy)
+      @win_y + @ty * (@fh + @sy) + @dy
     end
 
     # ---- screen ----------------------------------------------------------

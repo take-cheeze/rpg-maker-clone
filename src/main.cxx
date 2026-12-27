@@ -1041,7 +1041,7 @@ bool is_nscr_game(const fs::path& game_dir) {
     });
     if ((name == "nscript.dat" || name == "nscr_sec.dat" ||
          name == "nscript.___" || name == "0.txt" || name == "00.txt" ||
-         name == "0.utf") &&
+         name == "0.utf" || name == "pscript.dat") &&
         it->is_regular_file(ec))
       return true;
   }
