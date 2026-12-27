@@ -760,7 +760,7 @@ class RenpyVN
       return if spec[:leave].nil? && spec[:zoom_out].nil?
       before.each do |tag, o|
         next if @shown.key?(tag) || o[2].nil?
-        ghost = RGSS::Sprite.new(@viewport)
+        ghost = layer_sprite(tag)
         ghost.bitmap = o[2]
         ghost.x = o[0]
         ghost.y = o[1]

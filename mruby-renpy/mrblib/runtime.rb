@@ -23,6 +23,7 @@ class RenpyVN
     RGSS._ignore_sprite_origin
     @dir = GAME_DIR
     @project = Renpy::Project.new(@dir)
+    RGSS.asset_archive = Renpy::ArchivedSounds.new(@project) unless @project.archives.empty?
     @title = @project.title
     @title = File.basename(@dir) if @title.strip.empty?
     w, h = @project.screen_size
@@ -91,6 +92,7 @@ class RenpyVN
   def main_loop
     Pointer.poll
     @scene.update if @scene
+    Renpy::PyLib.title_tick
     RGSS::Input.update
     RGSS::Graphics.update
   end
@@ -101,9 +103,11 @@ class RenpyVN
   # mruby core; Kernel#method lives in the mruby-method gem this build does
   # not carry, and Kernel#proc is not core either).
   def build_menu_scene
-    play_title_music
+    Renpy::Saves.adopt(@project.dir)
     # The game's own main_menu screen when screen.rb can draw it.
-    @scene = RenpyVN.game_main_menu(@project, lambda { |label| begin_start(label) }, lambda { |slot| load_slot(slot) })
+    @scene = RenpyVN.game_main_menu(@project, lambda { |label| begin_start(label) }, lambda { |slot| load_slot(slot) },
+                                    lambda { |what, menu| begin_replay(what, menu) })
+    play_title_music
     return unless @scene.nil?
     @scene = MenuScene.new(@project, lambda { |_label| begin_start },
                            lambda { continue_saved },
@@ -120,6 +124,18 @@ class RenpyVN
     $stderr.puts "[RENPY-SCENE] start#{label.nil? ? '' : " #{label}"}"
     leave_title
     @scene = PlayScene.new(@project, @stmts, pc, lambda { back_to_menu })
+  end
+
+  # Replay(label): the label alone, then the menu it was picked in.
+  def begin_replay(what, menu)
+    pc = @project.labels[what[0]]
+    return $stderr.puts("[RENPY-REPLAY] no label #{what[0].inspect}") if pc.nil?
+    leave_title
+    @scene = PlayScene.new(@project, @stmts, pc,
+                           lambda do
+                             back_to_menu
+                             @scene.open_menu(menu) if @scene.is_a?(ScreenMenuScene) && !menu.nil?
+                           end, nil, what)
   end
 
   # Continue: resume the autosave, the last line read. No save yet means
@@ -145,6 +161,7 @@ class RenpyVN
   # disposes its view itself.
   def leave_title
     @scene.dispose if @scene.is_a?(MenuScene)
+    Renpy::PyLib.leave_title
   end
 
   def back_to_menu
@@ -311,7 +328,8 @@ class RenpyVN
     def row_h
       Renpy.scaled_row(@store, ROW_H)
     end
-    def initialize(project, stmts, pc, on_quit, state = nil)
+    # replay: the [label, scope] of a Replay().
+    def initialize(project, stmts, pc, on_quit, state = nil, replay = nil)
       @project = project
       Renpy::PyLib.bind_scene(project, lambda { |text, scope| python_hook(text, scope) })
       bind_painter
@@ -400,11 +418,14 @@ class RenpyVN
       # The modal `call screen` view (screen.rb) and `show screen`s by name.
       @screen_call = nil
       @screens_shown = {}
+      # A Gallery's images over the game (GalleryShow).
+      @gallery = nil
       init_controls
       init_store
       init_language
       apply_say_screen
       restore_state(state) unless state.nil?
+      init_replay(replay)
       advance
     end
 
@@ -424,7 +445,6 @@ class RenpyVN
       tick_cutscene unless @cutscene.nil?
       tick_hiding unless @hiding.nil? || @hiding.empty?
       tick_widgets unless @widgets.nil? || @widgets.empty?
-      tick_anims
       tick_reveal if revealing?
       sync_ctc
       tick_audio
@@ -435,6 +455,8 @@ class RenpyVN
         update_transition
       elsif @confirm
         update_confirm
+      elsif @gallery
+        update_gallery
       elsif @picker
         update_save_picker
       elsif @text_input
@@ -463,8 +485,10 @@ class RenpyVN
           due = @say_wait <= 0
         end
         if RGSS::Input.trigger?(RGSS::Input::B)
-          # Cancel at a line opens the save picker over the manual slots;
-          # the autosave is not offered, it is rewritten at the next say.
+          # Cancel at a line opens the game's save screen, else the picker
+          # over the manual slots; the autosave is not offered, it is
+          # rewritten at the next say.
+          return open_preferences("save") if Renpy.menu_screen?("save")
           @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save",
                                    { prefs: "Preferences" })
         elsif RGSS::Input.trigger?(RGSS::Input::C) || Pointer.click?
@@ -503,6 +527,8 @@ class RenpyVN
     end
 
     def advance
+      clear_brief_layers
+      drop_transient
       step until @waiting || @pausing || @choices_win || @trans || @text_input || @confirm || done?
       widgets_interact
       start_queued_transition
@@ -802,7 +828,9 @@ class RenpyVN
       # (once typed out; see reveal_done).
       @waiting = @say_stages.nil? || @say_stages.size > 1 || @say_stages[0][1] != :nowait || revealing?
       @say_stages = nil unless @waiting
+      return unless @replay.nil?
       save_state
+      count_autosave
     end
 
     # Draws the line up to the current stage. A later stage of a say shows
@@ -1013,33 +1041,38 @@ class RenpyVN
 
     # Saves at the line or menu on screen, so loading shows it again: step
     # has already moved @pc past it, and the last rollback record holds it.
-    def save_shown(slot)
+    def save_shown(slot, extra = nil)
       pc = @pc
       @pc = @rollback.last["pc"] unless @rollback.empty?
-      save_state(slot)
+      save_state(slot, extra)
     ensure
       @pc = pc
     end
 
-    def save_state(slot = Renpy::AUTO_SLOT)
+    def save_state(slot = Renpy::AUTO_SLOT, extra = nil)
       Dir.mkdir("#{@project.dir}/#{SAVE_DIR}") unless File.directory?("#{@project.dir}/#{SAVE_DIR}")
       # `define`d names are rebuilt from the script at load, as Ren'Py does.
       vars = []
       @store.each { |name, v| vars.push([name, v]) unless @constants[name] || !Renpy.slot_var?(name, v) }
       # One ref table over the slot, so names sharing a value load sharing it.
+      head = slot_lines(slot, extra)
       refs = Renpy::Expr.shared_refs(vars.map { |nv| nv[1] } + @call_scopes.map { |fr| fr.values.map { |saved| saved[1] } })
       File.open(Renpy.slot_path(@project.dir, slot), "w") do |f|
+        head.each { |l| f.puts l }
         f.puts "pc=#{@pc}"
         @call_stack.each { |v| f.puts "call=#{v}" }
         scope_entries(refs).each { |i, name, repr| f.puts "scope=#{i}:#{name}#{repr.nil? ? '' : ':' + repr}" }
         f.puts "bg=#{@bg_rel}" unless @bg_rel.nil?
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
         @shown_at.each { |tag, t| f.puts "at=#{tag}:#{t}" }
+        @shown.each { |tag, spr| f.puts "z=#{tag}:#{spr.z}" }
         @shown_from.each { |tag, t| f.puts "from=#{tag}:#{t}" }
         kept_rows.each { |tag, k| f.puts "kept=#{tag}:#{Renpy::Expr.dump(k)}" }
         layer_rows.each { |row| f.puts "layer=#{row.join('|')}" }
         vars.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.dump(v, refs)}" }
         Renpy.save_music_lines(music_state).each { |l| f.puts l }
+        f.puts "chans=#{Renpy::Expr.dump(channel_state)}"
+        f.puts "screens=#{Renpy::Expr.dump(screen_state, refs)}" unless @screens_shown.empty?
       end
       Renpy.save_persistent(@project.dir, @store)
       $stderr.puts "[RENPY-SAVE] slot=#{slot} pc=#{@pc}"
@@ -1049,6 +1082,7 @@ class RenpyVN
     end
 
     def restore_state(state)
+      @interacted = false
       @pc = state["pc"].to_i
       @call_stack = state["call"]
       loaded = {}
@@ -1077,8 +1111,8 @@ class RenpyVN
       (state["kept"] || []).each { |tag, k| @shown_kept[tag] = k.is_a?(String) ? Renpy::Expr.value(k, @store) : k }
       state["shown"].each do |tag, rel|
         begin
-          spr = RGSS::Sprite.new(@viewport)
-          spr.z = 10 + @shown.size
+          spr = layer_sprite(tag)
+          spr.z = (state["z"] || {})[tag] || layer_base(key_layer(tag)) + 10 + @shown.size
           spr.bitmap, spec = restored_image(tag, rel)
           @shown[tag] = spr
           @shown_rel[tag] = rel
@@ -1097,6 +1131,8 @@ class RenpyVN
       end
       restore_audio(state)
       restore_layers(state["layers"] || [])
+      # A live snapshot's come back once its line is up again (roll_back).
+      restore_screens(state["screens"].is_a?(String) ? Renpy::Expr.load(state["screens"], @store, loaded) : []) unless state["live"]
       $stderr.puts "[RENPY-RESTORE] pc=#{@pc} shown=#{@shown.keys.size} vars=#{state['vars'].size}"
     end
 
@@ -1105,37 +1141,27 @@ class RenpyVN
     # statement runs; a save's vars override them in restore_state.
     # A Character is a Renpy::PyRef naming its define; the speaker layer
     # reads the define itself.
-    # `define`s and init python blocks run in script order (Ren'Py's init
-    # priorities are not applied); names either sets are constants.
+    # Names the `define`s and init blocks (Project#inits) set are constants.
     def init_store
-      # config lists the template's init python appends to.
-      @store = {
-        "config.overlay_screens" => [],
-        "config.statement_callbacks" => [],
-        "config.searchpath" => [],
-        "config.savedir" => "saves",
-        "config.keymap" => {},
-        "__renpy_statements" => {}
-      }
-      @constants = {
-        "config.overlay_screens" => true,
-        "config.statement_callbacks" => true,
-        "config.searchpath" => true,
-        "config.savedir" => true,
-        "config.keymap" => true
-      }
+      @store = { "config.overlay_screens" => [], "__renpy_statements" => {} }.merge(Renpy.config_defaults(@project))
+      @constants = {}
+      @store.each_key { |k| @constants[k] = true unless k.start_with?("__") }
+      Renpy.scan_audio(@project).each do |name, file|
+        @store["audio.#{name}"] = file
+        @constants["audio.#{name}"] = true
+      end
       Renpy::PyRef.store = @store
       Renpy.load_persistent(@project.dir, @store)
-      @stmts.each_with_index do |s, i|
-        if s.kind == :define
+      @project.inits.each do |kind, s|
+        if kind == :define
           @store[s.text] = if s.who.to_s.match?(/\A\s*\w*Character\s*\(/)
                              Renpy::PyRef.new(:character, s.text, nil, Renpy.speaker(@project.defines, s.text))
                            else
                              Renpy::Expr.value(s.who, @store)
                            end
           @constants[s.text] = true
-        elsif s.kind == :python_line && init_python?(s.text)
-          Renpy::Python.run(python_body(i), @store).each { |n| @constants[n] = true }
+        else
+          Renpy::Python.run(s, @store).each { |n| @constants[n] = true }
         end
       end
       prepare_statements(@store.delete("__renpy_statements"), @project.cds)
@@ -1310,9 +1336,11 @@ class RenpyVN
       end
       screen = python_screen_hook(text, scope)
       return screen unless screen.nil?
+      return lambda { python_call_screen(text[18, text.size - 19], scope) } if text.match?(/\Arenpy\.call_screen\(.*\)\z/m)
       act = Renpy.menu_action_call(text)
       return lambda { python_menu_action(act, text, scope) } unless act.nil?
-      if text.match?(/\Arenpy\.full_restart\(.*\)\z/m)
+      if text.match?(/\Arenpy\.(?:full_restart|end_replay)\(.*\)\z/m)
+        return lambda { false } if @replay.nil? && text.start_with?("renpy.end")
         return lambda do
           @py_leave = [:restart, text]
           true
@@ -1337,15 +1365,17 @@ class RenpyVN
     end
 
     # renpy.show(name, at_list=[], what=None, zorder=None, tag=None,
-    # behind=[], atl=None), renpy.hide(name) and renpy.scene(): the show,
-    # hide and scene statements they stand for. layer= is not read.
+    # behind=[], atl=None), renpy.hide(name) and renpy.scene(), each with a
+    # layer=: the show, hide and scene statements they stand for.
     def python_image(fn, src, scope)
       pos, kw = Renpy.transition_args(src)
       snap_old if @trans_old.nil? && !@pc.nil? && @pc > 0 && transition_ahead?(@pc - 1)
+      layer = kw["layer"] || (fn == "scene" ? pos[0] : (fn == "hide" ? pos[1] : pos[2]))
+      layer = layer.nil? ? nil : Renpy::Expr.value(layer, scope)
       if fn == "scene"
-        clear_shown
-        scene_clears_layer
-        return set_background("")
+        clear_layer(layer || "master")
+        scene_clears_layer(layer || "master")
+        return layer.nil? || layer == "master" ? set_background("") : nil
       end
       name = Renpy::Expr.value(kw["name"] || pos[0] || "None", scope)
       name = name.join(" ") if name.is_a?(Array)
@@ -1353,7 +1383,8 @@ class RenpyVN
         $stderr.puts "[RENPY-PY] skipped: renpy.#{fn}(#{src}) (needs an image name)"
         return
       end
-      return hide_sprite(name) if fn == "hide"
+      on = layer.nil? ? "" : " onlayer #{layer}"
+      return hide_sprite(name + on) if fn == "hide"
       tag = kw.key?("tag") ? Renpy::Expr.value(kw["tag"], scope) : nil
       what = kw["what"]
       desc = what.nil? || what == "None" ? name : "expression #{what} as #{tag || name.split.first}"
@@ -1364,7 +1395,7 @@ class RenpyVN
       desc += " zorder #{zorder}" if zorder.is_a?(Integer)
       behind = kw.key?("behind") ? Renpy::Expr.value(kw["behind"], scope) : nil
       desc += " behind #{behind.join(', ')}" if behind.is_a?(Array) && !behind.empty?
-      show_sprite(desc, key)
+      show_sprite(desc + on, key)
     end
 
     # An at_list's transforms: [names for an `at` clause, the key of a
@@ -1418,7 +1449,8 @@ class RenpyVN
     # A menu's keyword arguments, {name => source}: [nvl?, screen, {name =>
     # value}], the last handed to the screen as Ren'Py does.
     def menu_options(kw, scope)
-      nvl = @project.defines["menu"].to_s.strip == "nvl_menu"
+      held = @store["menu"]
+      nvl = held.is_a?(Renpy::PyFunc) && held.name == "nvl_menu"
       screen = "choice"
       extra = {}
       kw.each do |k, src|
@@ -1546,21 +1578,9 @@ class RenpyVN
         $stderr.puts "[RENPY] renpy.call(#{args.join(', ')}): no label #{Renpy::Expr.repr(label)}"
         return false
       end
-      pos = []
-      kw = {}
-      args[1..].each do |a|
-        m = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
-        if a.start_with?("*")
-          $stderr.puts "[RENPY] renpy.call: unpacked argument #{a} not supported; dropped"
-        elsif m.nil?
-          pos.push(Renpy::Expr.value(a, scope))
-        elsif m[1] == "from_current"
-          $stderr.puts "[RENPY] renpy.call: from_current= not supported; returns after the python statement"
-        else
-          kw[m[1]] = Renpy::Expr.value(m[2], scope)
-        end
-      end
-      @py_leave = [:call, label, pos.empty? && kw.empty? ? nil : [pos, kw]]
+      pos, kw = Renpy.call_values(args[1..].join(", "), scope)
+      again = Renpy::Expr.truthy?(kw.delete("from_current"))
+      @py_leave = [:call, label, pos.empty? && kw.empty? ? nil : [pos, kw], again]
       true
     end
 
@@ -1575,7 +1595,8 @@ class RenpyVN
         @call_args = leave[2]
         task.abandon("renpy.call(#{leave[1].inspect})")
         $stderr.puts "[RENPY-CALL] python block -> #{leave[1]}"
-        @call_stack.push(@pc)
+        # from_current: back to the statement that called, run again.
+        @call_stack.push(leave[3] ? @py_pc : @pc)
         @call_scopes.push({})
         @pc = @project.labels[leave[1]]
       else
@@ -1805,6 +1826,7 @@ class RenpyVN
           else
             @menu_end = after
             record_interaction(nil, nil)
+            force_autosave("autosave_on_choice") unless @rolling_back
             opts = statement_menu_options(s)
             show_caption(@pc, opts[0])
             show_choices(rows, opts)
@@ -1826,7 +1848,8 @@ class RenpyVN
           @pc = take ? next_pc(@pc) : leave(@pc, block_end(@pc))
         when :assign
           @pc = next_pc(@pc)
-          if s.who.include?("renpy.input") || s.who.include?("renpy.display_menu")
+          # A call may wait for the player, itself or inside a game function.
+          if s.who.include?("(") && !s.text.start_with?("preferences.")
             return if run_block_lines([[0, "#{s.text} = #{s.who}"]])
           else
             run_assign(s.text, s.who)
@@ -1842,10 +1865,12 @@ class RenpyVN
         when :python_line
           if !s.text.end_with?(":")
             lines = [[0, s.text]]
+            @py_pc = @pc
             @pc = next_pc(@pc)
           else
             # An init block already ran in init_store.
             lines = init_python?(s.text) ? [] : python_body(@pc)
+            @py_pc = @pc
             @pc = leave(@pc, block_end(@pc))
           end
           return if run_block_lines(lines)
@@ -1865,7 +1890,7 @@ class RenpyVN
             $stderr.puts "[RENPY] call to unknown label #{name.inspect}" unless name.nil?
             @pc = next_pc(@pc)
           else
-            @call_args = s.who.nil? ? nil : eval_args(s.who)
+            @call_args = s.who.nil? ? nil : Renpy.call_values(s.who, @store)
             $stderr.puts "[RENPY-CALL] #{name}(#{s.who})" unless s.who.nil? && s.kind == :call
             @call_stack.push(next_pc(@pc))
             @call_scopes.push({})
@@ -1887,14 +1912,15 @@ class RenpyVN
         when :scene, :show, :hide
           snap_old if transition_ahead?(@pc)
           if s.kind == :scene
-            clear_shown
-            scene_clears_layer
-            if s.who.nil? && Renpy.show_at(s.text.to_s).empty?
+            layer = layer_named(s.text.to_s) || "master"
+            clear_layer(layer)
+            scene_clears_layer(layer)
+            if s.who.nil? && layer == "master" && Renpy.show_at(s.text.to_s).empty?
               set_background(s.text)
             else
               # Placed by a transform: the first image of the emptied layer.
-              blank_background
-              show_sprite(s.text, s.who)
+              blank_background if layer == "master"
+              show_sprite(s.text, s.who) unless Renpy.show_parts(s.text.to_s)[0].empty?
             end
           elsif s.kind == :show
             show_sprite(s.text, s.who)
@@ -1948,8 +1974,11 @@ class RenpyVN
         when :hide_screen
           hide_screen(s.text)
           @pc = next_pc(@pc)
-        when :define, :default, :image, :init_begin, :transform
+        when :define, :define_op, :default, :image, :transform
           @pc = next_pc(@pc)
+        when :init_begin
+          # Its block already ran in init_store.
+          @pc = leave(@pc, block_end(@pc))
         else
           $stderr.puts "[RENPY] skipped: #{s.text}"
           @pc = next_pc(@pc)
@@ -2159,23 +2188,6 @@ class RenpyVN
       nil
     end
 
-    # A call's argument list as [positional values, {name => value}].
-    def eval_args(src)
-      pos = []
-      kw = {}
-      Renpy.split_args(src).each do |a|
-        m = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
-        if a.start_with?("*")
-          $stderr.puts "[RENPY] call: unpacked argument #{a} not supported; dropped"
-        elsif m.nil?
-          pos.push(Renpy::Expr.value(a, @store))
-        else
-          kw[m[1]] = Renpy::Expr.value(m[2], @store)
-        end
-      end
-      [pos, kw]
-    end
-
     # Binds the pending call arguments to label s's parameters (defaults
     # are evaluated now, as Ren'Py does), remembering what each name held
     # so the frame's return puts it back.
@@ -2187,33 +2199,51 @@ class RenpyVN
         return
       end
       pos, kw = args || [[], {}]
+      pos = pos.dup
       kw = kw.dup
-      frame = @call_scopes.last
       bound = []
-      Renpy.split_args(s.who).each_with_index do |p, i|
-        m = p.match(/\A([A-Za-z_]\w*)(?:=(.*))?\z/m)
-        if m.nil?
-          $stderr.puts "[RENPY] label #{s.text}: parameter #{p} not supported"
-          next
-        end
-        name = m[1]
-        if i < pos.size
-          v = pos[i]
-        elsif kw.key?(name)
-          v = kw.delete(name)
-        elsif !m[2].nil?
-          v = Renpy::Expr.value(m[2], @store)
+      # Past a bare * or *args, only a keyword sets a parameter; the names
+      # before a / are only set by position.
+      by_name = false
+      params = Renpy.split_args(s.who)
+      slash = params.index("/") || -1
+      params.each_with_index do |p, i|
+        next if p == "/"
+        if p.start_with?("**")
+          bound.push(bind_param(p[2..], kw))
+          kw = {}
+        elsif p.start_with?("*")
+          by_name = true
+          next if p == "*"
+          bound.push(bind_param(p[1..], pos))
+          pos = []
+        elsif (m = p.match(/\A([A-Za-z_]\w*)\s*(?:=(.*))?\z/m))
+          name = m[1]
+          if !by_name && !pos.empty?
+            v = pos.shift
+          elsif kw.key?(name) && i > slash
+            v = kw.delete(name)
+          elsif !m[2].nil?
+            v = Renpy::Expr.value(m[2], @store)
+          else
+            $stderr.puts "[RENPY] label #{s.text}: no value for parameter #{name}; None"
+            v = nil
+          end
+          bound.push(bind_param(name, v))
         else
-          $stderr.puts "[RENPY] label #{s.text}: no value for parameter #{name}; None"
-          v = nil
+          $stderr.puts "[RENPY] label #{s.text}: parameter #{p} not read"
         end
-        frame[name] = @store.key?(name) ? [true, @store[name]] : [false, nil] unless frame.nil? || frame.key?(name)
-        @store[name] = v
-        @constants.delete(name)
-        bound.push("#{name}=#{Renpy::Expr.repr(v)}")
       end
-      $stderr.puts "[RENPY] label #{s.text}: unexpected arguments dropped" if pos.size > bound.size || !kw.empty?
+      $stderr.puts "[RENPY] label #{s.text}: unexpected arguments dropped" unless pos.empty? && kw.empty?
       $stderr.puts "[RENPY-LABEL] #{s.text}(#{bound.join(', ')})"
+    end
+
+    def bind_param(name, v)
+      frame = @call_scopes.last
+      frame[name] = @store.key?(name) ? [true, @store[name]] : [false, nil] unless frame.nil? || frame.key?(name)
+      @store[name] = v
+      @constants.delete(name)
+      "#{name}=#{Renpy::Expr.repr(v)}"
     end
 
     def restore_scope(frame)
@@ -2339,6 +2369,7 @@ class RenpyVN
       when :file
         RGSS::Bitmap.new(File.join(@project.dir, spec[1]))
       when :solid
+        w, h = Renpy.solid_box(spec, w, h)
         b = RGSS::Bitmap.new(w, h)
         b.fill_rect(0, 0, w, h, parse_color(spec[1]))
         b
@@ -2475,6 +2506,10 @@ class RenpyVN
 
     def set_background(desc)
       name, _tag = shown_parts(desc.to_s)
+      if @project.transforms.key?("image #{name}")
+        blank_background
+        return show_sprite(desc)
+      end
       $stderr.puts "[RENPY] scene: #{desc}"
       @widgets.delete(:bg) unless @widgets.nil?
       if name.empty?
@@ -2496,6 +2531,7 @@ class RenpyVN
         note_widget(:bg, spec, @bg)
         @bg_rel = rel
         $stderr.puts "[RENPY-BG] #{name} -> #{rel}"
+        Renpy::Seen.mark("images", name)
       rescue StandardError => e
         $stderr.puts "[RENPY] scene: #{rel.inspect} failed to load: #{e.class}"
       end
@@ -2518,7 +2554,9 @@ class RenpyVN
         $stderr.puts "[RENPY] show: empty image name"
         return
       end
-      name = show_name(name, tag)
+      key = layer_key(tag, desc.to_s)
+      name = show_name(name, tag, key)
+      tag = key
       return if name.nil?
       art, rel, spec = image_bitmap(name, "show")
       return if art.nil?
@@ -2529,28 +2567,32 @@ class RenpyVN
         drop_hiding(tag)
         # A re-show with no `at` or block keeps a running ATL going, as
         # Ren'Py keeps the transform's state across an image change.
-        keep = @atl.key?(tag) && atl_key.nil? && Renpy.show_at(desc.to_s).empty?
+        # An image's own ATL starts and ends with it.
+        keep = @atl.key?(tag) && atl_key.nil? && Renpy.show_at(desc.to_s).empty? &&
+               own_steps(rel).nil? && own_steps(@shown_rel[tag]).nil?
         if !shown || (!keep && hold_outgoing(tag, spr, @atl[tag], "replaced"))
-          z = shown ? spr.z : 10 + @shown.size
-          spr = RGSS::Sprite.new(@viewport)
+          z = shown ? spr.z : layer_base(key_layer(tag)) + 10 + @shown.size
+          spr = layer_sprite(tag)
           spr.z = z
           @shown[tag] = spr
         end
-        layer_order(desc.to_s, spr)
+        layer_order(desc.to_s, spr, key_layer(tag))
         spr.bitmap = art
         note_shown(tag, name, rel, spec, spr)
+        old_rel = @shown_rel[tag]
         @shown_rel[tag] = rel
         prev = @shown_at[tag]
         # A built-in position named inside an ATL transform or a show block
         # is where that ATL starts.
         base = Renpy.show_at(desc.to_s).take_while { |n| Renpy::TRANSFORMS.key?(n) }.last
-        kept = keep || !shown ? [] : kept_state(prev, @atl[tag], was)
+        kept = keep || !shown ? [] : kept_state(prev, @atl[tag], was, own_steps(old_rel))
         @shown_at[tag] = pick_transform(desc.to_s, prev, atl_key)
         unless keep
           base.nil? ? @shown_from.delete(tag) : @shown_from[tag] = base
           kept.empty? ? @shown_kept.delete(tag) : @shown_kept[tag] = kept
         end
         $stderr.puts "[RENPY-SHOW] #{name} -> #{rel}"
+        Renpy::Seen.mark("images", name)
         position_sprite(tag, spr, shown ? "replace" : "show") unless keep
         place_by_image(tag, spr, spec)
         place_widget(tag, spr, spec) unless keep
@@ -2561,21 +2603,21 @@ class RenpyVN
 
     # `zorder N` stacks the image by N (later shows above earlier ones of the
     # same N); `behind a, b` puts it just under the lowest of those tags.
-    def layer_order(desc, spr)
+    def layer_order(desc, spr, layer)
       words = desc.split
       cut = words.index { |w| Renpy::SHOW_PROPS.include?(w) }
       return if cut.nil?
       zi = words[cut..].index("zorder")
       zo = zi.nil? ? nil : words[cut + zi + 1].to_s
       if !zo.nil? && zo.match?(/\A-?\d+\z/)
-        spr.z = [10 + zo.to_i * 100 + @shown.size, 1].max
+        spr.z = layer_base(layer) + [10 + zo.to_i * 100 + @shown.size, 1].max
         $stderr.puts "[RENPY-SHOW] zorder #{zo}"
       end
       bi = words[cut..].index("behind")
       return if bi.nil?
       rest = words[(cut + bi + 1)..]
       stop = rest.index { |w| Renpy::SHOW_PROPS.include?(w) } || rest.size
-      under = rest[0...stop].join(" ").split(",").map { |t| @shown[t.strip] }.compact.map { |o| o.z }.min
+      under = rest[0...stop].join(" ").split(",").map { |t| @shown[layer == "master" ? t.strip : "#{t.strip} onlayer #{layer}"] }.compact.map { |o| o.z }.min
       return if under.nil?
       spr.z = under - 1
       $stderr.puts "[RENPY-SHOW] behind #{rest[0...stop].join(' ')}"
@@ -2604,10 +2646,15 @@ class RenpyVN
     end
 
     # What the transforms a tag is shown under now hand to the next ones, the
-    # outermost first (ATL#kept).
-    def kept_state(at, player, bmp)
-      return player.kept if player.is_a?(Renpy::Nest)
-      return [player.kept(Renpy::Nest.around(nil, player, bmp.width, bmp.height))] unless player.nil?
+    # outermost first (ATL#kept). own: the innermost is the image's, which
+    # keeps its state to itself.
+    def kept_state(at, player, bmp, own)
+      if player.is_a?(Renpy::Nest)
+        return own.nil? ? player.kept : player.kept[0...-1]
+      end
+      if own.nil? && !player.nil?
+        return [player.kept(Renpy::Nest.around(nil, player, bmp.width, bmp.height))]
+      end
       Renpy::TRANSFORMS.key?(at) ? [Renpy::ATL.kept_place(at, RGSS::Graphics.width, RGSS::Graphics.height)] : []
     end
 
@@ -2615,6 +2662,12 @@ class RenpyVN
     # started from the built-in position named inside it.
     def start_kept(tag, player)
       layers = player.is_a?(Renpy::Nest) ? player.players : [player]
+      own = !own_steps(@shown_rel[tag]).nil?
+      if own && layers.size == 1
+        layers[0].take(Renpy::ATL.kept_place(@shown_from[tag] || "default", RGSS::Graphics.width, RGSS::Graphics.height), true)
+        return player
+      end
+      layers = layers[1..] if own
       (@shown_kept[tag] || []).each_with_index { |k, i| layers[-1 - i].take(k) if i < layers.size }
       from = @shown_from[tag]
       layers[0].take(Renpy::ATL.kept_place(from, RGSS::Graphics.width, RGSS::Graphics.height), true) if Renpy::TRANSFORMS.key?(from)
@@ -2631,10 +2684,17 @@ class RenpyVN
       h = RGSS::Graphics.height
       @atl.delete(tag)
       drop_kids(spr)
+      own = own_steps(@shown_rel[tag])
+      # What the image before it turned the sprite by.
+      spr.angle = 0 if (@turned || {})[tag].nil?
       # A built-in position leaves the rest as the transform before it set it.
-      if !Renpy::TRANSFORMS.key?(t) || (@shown_kept[tag] || []).any? { |k| !Renpy::ATL.only_place?(k) }
+      if !own.nil? || !Renpy::TRANSFORMS.key?(t) || (@shown_kept[tag] || []).any? { |k| !Renpy::ATL.only_place?(k) }
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
         names = @project.transforms.key?(t) ? [t] : Renpy.transform_names(t)
+        unless own.nil?
+          names = [own] + (t == "default" ? [] : names)
+          $stderr.puts "[RENPY-ANIM] #{own[6..]}: #{@project.transforms[own].count { |i| i[0] == :child }} frames"
+        end
         if names.size > 1
           player = start_kept(tag, nest_player(tag, names, w, h, b, event))
           player.base_rotate(@turned[tag][0], @turned[tag][1]) unless (@turned || {})[tag].nil?
@@ -2643,7 +2703,7 @@ class RenpyVN
           $stderr.puts "[RENPY-AT] #{tag} #{t} #{spr.x},#{spr.y}"
           return
         end
-        player = start_kept(tag, Renpy::ATL.new(layer_instrs(t), label, w, h, b.width, b.height, "topleft", event))
+        player = start_kept(tag, Renpy::ATL.new(layer_instrs(names[0]), label, w, h, b.width, b.height, "topleft", event))
         player.base_rotate(@turned[tag][0], @turned[tag][1]) unless (@turned || {})[tag].nil?
         @atl[tag] = player
         apply_atl(spr, player.advance(0.0))
@@ -2682,6 +2742,7 @@ class RenpyVN
 
     def hide_sprite(desc)
       _, tag = Renpy.show_parts(desc.to_s)
+      tag = layer_key(tag, desc.to_s)
       spr = @shown.delete(tag)
       @shown_rel.delete(tag)
       @shown_at.delete(tag)
@@ -2697,6 +2758,14 @@ class RenpyVN
         spr.dispose
         $stderr.puts "[RENPY-HIDE] #{tag}"
       end
+    end
+
+    def drop_shown(key)
+      spr = @shown.delete(key)
+      drop_kids(spr)
+      [@shown_rel, @shown_at, @shown_from, @shown_kept, @atl].each { |h| h.delete(key) }
+      forget_tag(key)
+      spr.dispose
     end
 
     def clear_shown
