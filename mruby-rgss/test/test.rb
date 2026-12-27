@@ -3111,18 +3111,16 @@ assert "RGSS::Bitmap reads a ROM bitmap in place, as its file would decode" do
   end
 end
 
-# A bitmap that nothing references once this returns.
-def rgss_test_unreferenced_bitmap(path)
-  b = RGSS::Bitmap.new(path, true)
-  b = nil
-end
-
-# Overwrite stale C stack slots left by rgss_test_unreferenced_bitmap so
-# conservative GC during the next Bitmap.new does not keep it pinned (even at -O0).
-def rgss_test_scrub_stack(n)
-  a = b = c = d = e = f = g = h = 0
-  return a + b + c + d + e + f + g + h if n <= 0
-  rgss_test_scrub_stack(n - 1)
+# A bitmap of `path` that nothing references once this returns. The collector
+# scans the C stack conservatively, so it is made on a fiber's own stack; and a
+# call site's cache copies its last receiver to the stack of the next call, so
+# `other` goes through the same call sites after it.
+def rgss_test_unreferenced_bitmap(path, other)
+  Fiber.new do
+    RGSS::Bitmap.new(path, true)
+    RGSS::Bitmap.new(other, true)
+    nil
+  end.resume
 end
 
 assert "RGSS::Bitmap pins a sourced ROM bitmap while it points into it" do
@@ -3156,10 +3154,8 @@ assert "RGSS::Bitmap pins a sourced ROM bitmap while it points into it" do
     assert_raise(RuntimeError) { RGSS::Bitmap.new("srcroot/Pics/c.png", true) }
     b.dispose
     assert_equal base + 1, RGSS::Bitmap._rom_bitmap_pins
-    # An unreferenced bitmap's pin goes with the collection the full source asks for. Made in a method, so that no
-    # register of this block still holds it (a compiled block keeps its temporaries in its frame).
-    rgss_test_unreferenced_bitmap("srcroot/Pics/b.png")
-    rgss_test_scrub_stack(64)
+    # An unreferenced bitmap's pin goes with the collection the full source asks for.
+    rgss_test_unreferenced_bitmap("srcroot/Pics/b.png", file)
     assert_equal base + 2, RGSS::Bitmap._rom_bitmap_pins
     cc = RGSS::Bitmap.new("srcroot/Pics/c.png", true)
     assert_equal [4, 2], [cc.width, cc.height]
