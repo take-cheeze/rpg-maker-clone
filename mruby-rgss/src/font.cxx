@@ -395,7 +395,8 @@ void font_vmetrics(const FontFace& f,
 double measure_font_width(const FontFace& f,
                           std::string_view s,
                           double px,
-                          bool pgothic) {
+                          bool pgothic,
+                          int widen) {
   const float scale =
       stbtt_ScaleForMappingEmToPixels(&f.info, static_cast<float>(px));
   const auto* bytes = reinterpret_cast<const unsigned char*>(s.data());
@@ -407,7 +408,7 @@ double measure_font_width(const FontFace& f,
     if (prev)
       w += scale *
            stbtt_GetCodepointKernAdvance(&f.info, prev, static_cast<int>(cp));
-    w += glyph_place(f, cp, scale, px, pgothic).advance;
+    w += glyph_place(f, cp, scale, px, pgothic).advance + widen;
     prev = static_cast<int>(cp);
   }
   return w;
@@ -418,11 +419,13 @@ void measure_font_box(const FontFace& f,
                       double px,
                       int& width,
                       int& height,
-                      bool pgothic) {
+                      bool pgothic,
+                      int widen) {
   float scale = 0;
   double asc = 0, desc = 0;
   font_vmetrics(f, px, scale, asc, desc);
-  width = static_cast<int>(std::lround(measure_font_width(f, s, px, pgothic)));
+  width = static_cast<int>(
+      std::lround(measure_font_width(f, s, px, pgothic, widen)));
   height = static_cast<int>(std::lround(asc - desc));
 }
 

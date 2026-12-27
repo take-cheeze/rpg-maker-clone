@@ -7084,6 +7084,8 @@ struct FontAttr {
 #if !defined(WIO_TERMINAL)
   std::shared_ptr<rgss::FontFace> ttf;
   bool pgothic = false;
+  // Pixels each glyph is made wider by (Font#embolden).
+  int widen = 0;
 #endif
   rgss::Real size = 22;
   bool bold = false, italic = false, outline = true, shadow = false;
@@ -7137,6 +7139,8 @@ FontAttr read_font(mrb_state* M, V self, V explicit_font = mrb_nil_value()) {
       fa.size = rgss::num_arg(M, sv);
     V bv = mrb_iv_get(M, fv, MRB_IVSYM(bold));
     fa.bold = mrb_bool(bv);
+    if (mrb_bool(mrb_iv_get(M, fv, MRB_IVSYM(embolden))))
+      fa.widen = static_cast<int>(fa.size) / 10;
     V iv = mrb_iv_get(M, fv, MRB_IVSYM(italic));
     fa.italic = mrb_bool(iv);
     V ov = mrb_iv_get(M, fv, MRB_IVSYM(outline));
@@ -7262,7 +7266,7 @@ void draw_text_ttf(Bitmap& bmp,
   rgss::font_vmetrics(f, fa.size, scale, asc, desc);
 
   int tw = 0, th = 0;
-  rgss::measure_font_box(f, s, fa.size, tw, th, fa.pgothic);
+  rgss::measure_font_box(f, s, fa.size, tw, th, fa.pgothic, fa.widen);
   if (align == 1)
     x += (w - tw) / 2;
   else if (align == 2)
@@ -7291,7 +7295,7 @@ void draw_text_ttf(Bitmap& bmp,
           blit_glyph_cov(bmp, g, gw, gh, ox + 1, oy, by, fa.color[0],
                          fa.color[1], fa.color[2], fa.color[3], 0, slant);
       },
-      fa.pgothic);
+      fa.pgothic, fa.widen);
   bmp.dirty = true;
 }
 
@@ -7316,7 +7320,7 @@ void draw_text_tex_ttf(Bitmap& bmp,
   rgss::font_vmetrics(f, fa.size, scale, asc, desc);
 
   int tw = 0, th = 0;
-  rgss::measure_font_box(f, s, fa.size, tw, th, fa.pgothic);
+  rgss::measure_font_box(f, s, fa.size, tw, th, fa.pgothic, fa.widen);
   if (align == 1)
     x += (w - tw) / 2;
   else if (align == 2)
@@ -7346,7 +7350,7 @@ void draw_text_tex_ttf(Bitmap& bmp,
           blit_glyph_tex(bmp, g, gw, gh, ox + 1, oy, by, slant, src, sx, sy, sw,
                          sh, top, tline_h);
       },
-      fa.pgothic);
+      fa.pgothic, fa.widen);
   bmp.dirty = true;
 }
 
@@ -7788,7 +7792,8 @@ mrb_value bmp_text_size_body(mrb_state* M,
   [[maybe_unused]] const FontAttr fa = read_font(M, self, font_obj);
 #if !defined(WIO_TERMINAL)
   if (fa.ttf && fa.ttf->ok) {
-    rgss::measure_font_box(*fa.ttf, sv, fa.size, w, height, fa.pgothic);
+    rgss::measure_font_box(*fa.ttf, sv, fa.size, w, height, fa.pgothic,
+                           fa.widen);
   } else
 #endif
   {

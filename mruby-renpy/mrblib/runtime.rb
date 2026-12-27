@@ -963,7 +963,7 @@ class RenpyVN
       base = @text_size || RGSS::Font.default_size
       size = st[:size].nil? ? base : parse_size(st[:size], base)
       font.size = (size * Renpy.font_scale(@store)).round
-      font.bold = st[:bold] ? true : false
+      font.embolden = st[:bold] ? true : false
       font.italic = st[:italic] ? true : false
       text_face(font, st)
     end

@@ -1560,9 +1560,9 @@ assert "Renpy::Script reads screen blocks and screen statements" do
   assert_equal [["x", "1"]], ask.params
   assert_equal ["ask: use other: no such screen"], Renpy.screen_problems(ask, sc.screens)
   assert_equal({ "xalign" => "0.5" }, ask.root.children[0].props)
-  assert_equal [[:frame, 608, 0, 64, 84, nil], [:text, 620, 12, 40, 28, "Hi 1"], [:button, 620, 44, 36, 28, "Go"]],
+  assert_equal [[:frame, 620, 0, 40, 60, nil], [:text, 620, 0, 40, 28, "Hi 1"], [:button, 620, 32, 20, 28, "Go"]],
                screen_items(sc.screens, "ask", { "n" => 1 })
-  assert_equal [:button, 617, 76, 46, 28, "Big"], screen_items(sc.screens, "ask", { "n" => 2 }).last
+  assert_equal [:button, 620, 64, 30, 28, "Big"], screen_items(sc.screens, "ask", { "n" => 2 }).last
 end
 
 assert "Renpy.screen_actions splits action lists" do
@@ -1589,7 +1589,7 @@ assert "Screen layout runs for, use, $, hbox, grid and the choice items" do
   sc = Renpy::Script.parse(src)
   items = Renpy.choice_items(["One", "Two"])
   got = screen_items(sc.screens, "choice", {}, [items])
-  assert_equal [[:button, 0, 0, 46, 28, "One"], [:button, 51, 0, 46, 28, "Two"]], got
+  assert_equal [[:button, 0, 0, 30, 28, "One"], [:button, 35, 0, 30, 28, "Two"]], got
   assert_equal [[:text, 0, 0, 20, 28, "a!"], [:text, 30, 0, 30, 28, "bb!"]], screen_items(sc.screens, "g", {})
 end
 

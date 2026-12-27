@@ -3667,11 +3667,11 @@ def lay(screens, name, store, pos = [])
   items = Renpy.screen_layout(sc, scope, ctx, 1280, 720).map { |it| [it.kind, it.x, it.y, it.w, it.h, it.text, it.action] }
   [items, ctx]
 end
-# frame xalign 0.25 (84 wide: 60 + 12 padding a side) around a spacing-6 vbox.
+# frame xalign 0.25 (60 wide: it has no padding of its own) around a spacing-6 vbox.
 items, = lay(sc.screens, "ask", { "mood" => "x" })
-want = [[:frame, 299, 0, 84, 198, nil, nil], [:text, 311, 12, 60, 28, "Mood x", nil],
-        [:button, 311, 46, 46, 28, "Off", nil], [:button, 311, 80, 46, 28, "Set", 'SetVariable("mood", "set")'],
-        [:text, 311, 114, 60, 28, "locked", nil], [:button, 311, 158, 56, 28, "Away", 'Jump("away")']]
+want = [[:frame, 305, 0, 60, 174, nil, nil], [:text, 305, 0, 60, 28, "Mood x", nil],
+        [:button, 305, 34, 30, 28, "Off", nil], [:button, 305, 68, 30, 28, "Set", 'SetVariable("mood", "set")'],
+        [:text, 305, 102, 60, 28, "locked", nil], [:button, 305, 146, 40, 28, "Away", 'Jump("away")']]
 screen_errors.push "ask layout #{items.inspect}" unless items == want
 items, = lay(sc.screens, "ask", { "mood" => "set" })
 screen_errors.push "if branch layout" unless items[4][5..] == ["Go", "[NullAction(), Return(5)]"]
@@ -3715,11 +3715,11 @@ screen_errors.push "layout ignored #{lsc.screens['boxes'].ignored.inspect}" unle
 screen_errors.push "layout problems" unless Renpy.screen_problems(lsc.screens["boxes"], lsc.screens).empty?
 items, ctx = lay(lsc.screens, "boxes", {}, ["T"])
 want = [[:text, 100, 50, 10, 28, "T", nil], [:text, 120, 50, 30, 28, "4 0", nil], [:image, 160, 50, 24, 32, "eileen", nil],
-        [:button, 0, 200, 26, 28, "a", 'SetScreenVariable("picked", i + 1)'],
-        [:button, 50, 200, 36, 28, "bb", 'SetScreenVariable("picked", i + 1)'],
-        [:button, 0, 232, 46, 28, "ccc", 'SetScreenVariable("picked", i + 1)'],
+        [:button, 0, 200, 10, 28, "a", 'SetScreenVariable("picked", i + 1)'],
+        [:button, 34, 200, 20, 28, "bb", 'SetScreenVariable("picked", i + 1)'],
+        [:button, 0, 232, 30, 28, "ccc", 'SetScreenVariable("picked", i + 1)'],
         [:text, 1250, 664, 10, 28, "L", nil], [:text, 1260, 664, 20, 28, "C1", nil], [:text, 1260, 692, 20, 28, "C2", nil],
-        [:frame, 592, 0, 96, 52, nil, nil], [:text, 604, 12, 10, 28, "x", nil], [:text, 616, 12, 60, 28, "inside", nil],
+        [:frame, 604, 0, 72, 28, nil, nil], [:text, 604, 0, 10, 28, "x", nil], [:text, 616, 0, 60, 28, "inside", nil],
         [:imagebutton, 600, 600, 24, 32, "eileen", 'Return("img")']]
 screen_errors.push "boxes layout #{items.inspect}" unless items == want
 screen_errors.push "timers/keys" unless ctx[:timers].size == 1 && ctx[:keys].size == 1
@@ -3730,7 +3730,7 @@ screen_errors.push "tokens" unless Renpy.screen_tokens('textbutton "a b" action 
                                    ["textbutton", '"a b"', "action", "Return((1, 2))", "xpos", "3"]
 # navigation's integer xpos is pixels, its yalign 0.5 centres the vbox.
 items, = lay(sc.screens, "navigation", {})
-screen_errors.push "nav layout #{items.inspect}" unless items == [[:button, 60, 346, 66, 28, "Start", "Start()"]]
+screen_errors.push "nav layout #{items.inspect}" unless items == [[:button, 60, 346, 50, 28, "Start", "Start()"]]
 Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
   File.write("#{tmp}/game/screens.rpy", SCREENS_SRC)
@@ -4031,7 +4031,7 @@ ELEMENTS_SRC = <<~RPY
       vbox:
           ypos 100
           for i in items:
-              textbutton i.caption action i.action
+              textbutton i.caption action i.action xsize 20
 RPY
 Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")

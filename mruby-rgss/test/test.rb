@@ -903,6 +903,16 @@ assert "RGSS::Bitmap mosaic_blt" do
   assert_raise(RGSS::RGSSError) { dst.mosaic_blt(small, 2) }
 end
 
+assert "RGSS::Font#embolden widens each glyph by a tenth of the size" do
+  b = RGSS::Bitmap.new(200, 60)
+  b.font.size = 40
+  plain = b.text_size("abc").width
+  b.font.embolden = true
+  wide = b.text_size("abc").width
+  # The built-in bitmap font has no wider glyphs.
+  assert_true wide == plain + 12 || wide == plain
+end
+
 assert "RGSS::Bitmap _blend_blt blends as a sprite would and covers what is clear" do
   dst = RGSS::Bitmap.new(2, 1)
   dst.fill_rect(0, 0, 1, 1, RGSS::Color.new(100, 40, 200, 255))

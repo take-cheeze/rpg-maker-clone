@@ -91,9 +91,6 @@ module Renpy
   SCREEN_NO_ARG = %i[null imagebutton bar vbar scrollbar vscrollbar input].freeze
   # Two-word statements that would otherwise read as `property value`.
   SCREEN_STATEMENTS = %w[use has key on timer default transclude python for].freeze
-  # Frame/window padding and a textbutton's side margin, in pixels.
-  SCREEN_PAD = 12
-  SCREEN_BUTTON_PAD = 8
   # `use` nesting past this is a cycle; the deeper use is logged and dropped.
   SCREEN_USE_DEPTH = 8
 
@@ -935,7 +932,7 @@ module Renpy
   # A frame/window: a background box padded around its children, which sit
   # by their own positions; sized to them unless it sets a size.
   def self.screen_lay_frame(node, scope, ctx, aw, ah)
-    pl, pt, pr, pb = screen_padding(node.props, scope, SCREEN_PAD)
+    pl, pt, pr, pb = screen_padding(node.props, scope, 0)
     fw = screen_size(node, scope, "x", aw)
     fh = screen_size(node, scope, "y", ah)
     iw = (fw || aw) - pl - pr
@@ -2216,27 +2213,19 @@ class RenpyVN
         frac = 0.0 if frac < 0
         frac = 1.0 if frac > 1
         return draw_hotbar(c, it, x, y, frac, selected) unless ex[:map].nil?
-        if draw_bar(c, it, x, y, frac, selected)
-          outline(c, x, y, it.w, it.h, RGSS::Color.new(255, 255, 255, 200)) if selected
-          return
-        end
-        c.fill_rect(x, y, it.w, it.h, RGSS::Color.new(32, 32, 64, 200))
-        fill = RGSS::Color.new(128, 160, 255, 255)
-        if ex[:vertical]
-          fh = (it.h * frac).round
-          c.fill_rect(x, y + it.h - fh, it.w, fh, fill)
-        else
-          c.fill_rect(x, y, (it.w * frac).round, it.h, fill)
-        end
+        draw_bar(c, it, x, y, frac, selected)
       elsif ex[:max] > 0 && %w[vertical both True].include?(ex[:scrollbars])
         th = it.h * it.h / (it.h + ex[:max])
         ty = (it.h - th) * ex[:off] / ex[:max]
-        unless draw_vscrollbar(c, it, x, y, th, ty, selected)
-          c.fill_rect(x + it.w - 6, y, 6, it.h, RGSS::Color.new(32, 32, 64, 160))
-          c.fill_rect(x + it.w - 6, y + ty, 6, th, RGSS::Color.new(200, 200, 255, 200))
-        end
+        draw_vscrollbar(c, it, x, y, th, ty, selected)
       end
-      outline(c, x, y, it.w, it.h, RGSS::Color.new(255, 255, 255, 200)) if selected
+      outline(c, x, y, it.w, it.h, RGSS::Color.new(255, 255, 255, 200)) if selected && !hover_look?(it)
+    end
+
+    # Whether the item's own style shows that it is chosen; one that does not
+    # is marked, so a game can be played without a mouse.
+    def hover_look?(it)
+      it.props.any? { |k, _| k.start_with?("hover_") || k.start_with?("text_hover_") }
     end
 
     # An imagemap hotspot: its rect cut from the state's image.
@@ -2406,35 +2395,21 @@ class RenpyVN
     def draw_item(c, it, x, y, selected)
       case it.kind
       when :frame
-        return if draw_background(c, it, x, y, selected)
-        c.fill_rect(x, y, it.w, it.h, RGSS::Color.new(16, 16, 48, 200))
-        edge = RGSS::Color.new(255, 255, 255, 128)
-        c.fill_rect(x, y, it.w, 1, edge)
-        c.fill_rect(x, y + it.h - 1, it.w, 1, edge)
-        c.fill_rect(x, y, 1, it.h, edge)
-        c.fill_rect(x + it.w - 1, y, 1, it.h, edge)
+        draw_background(c, it, x, y, selected)
       when :bar, :viewport
         draw_element(c, it, x, y, selected)
       when :cdd
         draw_cdd(c, it, x, y)
       when :text, :button
         draw_background(c, it, x, y, selected) if it.kind == :button
-        c.fill_rect(x, y, it.w, it.h, RGSS::Color.new(255, 255, 255, 64)) if selected
+        c.fill_rect(x, y, it.w, it.h, RGSS::Color.new(255, 255, 255, 64)) if selected && !hover_look?(it)
         return if container?(it)
         on = checked?(it)
         color = on ? item_color_of(it, [selected ? "selected_hover_color" : "selected_idle_color", "selected_color"]) : nil
-        # An unstyled button shows it by a mark on its left edge.
-        c.fill_rect(x, y + 2, 3, it.h - 4, RGSS::Color.new(255, 255, 160, 255)) if on && color.nil? && item_color(it, false).nil?
         color = item_color(it, selected) if color.nil?
         off = it.kind == :button && !live?(it)
         color = item_color_of(it, ["insensitive_color"]) if off
-        c.font.color = if off && color.nil?
-                         RGSS::Color.new(128, 128, 128, 255)
-                       elsif color.nil?
-                         RGSS::Color.new(255, 255, 255, 255)
-                       else
-                         text_color(color)
-                       end
+        c.font.color = color.nil? ? RGSS::Color.new(255, 255, 255, 255) : text_color(color)
         button = it.kind == :button
         size = scaled_size(Renpy.screen_size_prop(Renpy::ScreenNode.new(button ? :textbutton : :text, nil, it.props, [], 0), it.scope))
         old = c.font.size

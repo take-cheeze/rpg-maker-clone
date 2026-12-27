@@ -1806,7 +1806,7 @@ class RenpyVN
     def set_font(f, look, size, rgba, font_path = nil)
       f.path = font_path unless font_path.nil?
       f.size = size.round
-      f.bold = Renpy::Expr.truthy?(look["bold"])
+      f.embolden = Renpy::Expr.truthy?(look["bold"])
       f.italic = Renpy::Expr.truthy?(look["italic"])
       f.color = RGSS::Color.new(rgba[0], rgba[1], rgba[2], rgba[3]) unless rgba.nil?
       ol = Renpy.style_outline(look["outlines"])
