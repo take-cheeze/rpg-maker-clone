@@ -12,7 +12,7 @@ class NScripter
     def reset_volumes
       @se = 100
       @voice = 100
-      # those of chvol, until the next sevol or voicevol
+      # those of chvol, until the channel's next sound, sevol or voicevol
       @volumes = {}
       # channel => [from, to, frames, frames done, whether it stops then]
       @fades = {}
@@ -22,8 +22,9 @@ class NScripter
       @volumes[channel] || (channel == VOICE ? @voice : @se)
     end
 
-    def play(channel, path, looped)
+    def play(channel, path, looped, keeps_volume)
       @fades.delete(channel)
+      @volumes.delete(channel) unless keeps_volume
       RGSS::Audio.voice_play(channel, path, volume(channel), looped)
     end
 

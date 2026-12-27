@@ -1574,7 +1574,7 @@ module RGSS
         _se_stop
       end
 
-      # Not RGSS: samples on numbered voices (0..63), each with its own volume.
+      # Not RGSS: samples on numbered voices (0..200), each with its own volume.
       # A new one replaces what its voice plays; voice_stop(-1) stops them all.
       def voice_play(voice, filename, volume, looped)
         path = resolve(filename, SOUND_DIRS)

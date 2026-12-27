@@ -912,7 +912,7 @@ class NScripter
         RGSS::Audio.bgm_stop
         RGSS::Audio.me_stop
       when :se
-        @sounds.play(op[1], asset_path(op[2]), op[3])
+        @sounds.play(op[1], asset_path(op[2]), op[3], op[4])
       when :volume
         case op[1]
         when :bgm

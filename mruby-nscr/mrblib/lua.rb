@@ -453,10 +453,10 @@ module NScr
       when "NSOggLoad"
         @sounds[lua_channel(args)] = LCF.cp932_to_utf8(lua_string(args, 1))
       when "NSOggPlay"
-        play_loaded(lua_channel(args), args[1] ? true : false)
+        play_loaded(lua_channel(args), args[1] ? true : false, true)
       when "NSOggPlay2"
         # the loop goes back to the start of the file
-        play_loaded(lua_channel(args), true)
+        play_loaded(lua_channel(args), true, true)
       when "NSOggClose"
         @ops << [:se_stop, lua_channel(args)]
       when "NSOggVolume"

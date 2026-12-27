@@ -173,7 +173,8 @@ struct RgssAudioBackend {
   int (*voice_playing)(int voice);
 };
 
-#define RGSS_AUDIO_VOICES 64
+// NScripter's 200 `dwave` channels and its `wave`.
+#define RGSS_AUDIO_VOICES 201
 
 // Only Standard MIDI files make a sound; any other BGM/ME file plays silence.
 #define RGSS_AUDIO_MIDI_ONLY 1u

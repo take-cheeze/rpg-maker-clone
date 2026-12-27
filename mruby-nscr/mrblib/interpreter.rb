@@ -211,6 +211,7 @@ module NScr
       @scene_sprites = {}
       @scene_sprites2 = {}
       @scene_bgm = nil
+      @scene_wave = nil
       @scene_window = nil
       @scene_transmode = nil
       @scene_underline = nil
@@ -1294,11 +1295,11 @@ module NScr
       when "playstop"
         stop_bgm
       when "wave"
-        @ops << [:se, WAVE_CHANNEL, str_expr, false]
+        play_wave(false)
       when "waveloop"
-        @ops << [:se, WAVE_CHANNEL, str_expr, true]
+        play_wave(true)
       when "wavestop"
-        @ops << [:se_stop, WAVE_CHANNEL]
+        stop_wave
       when "dwave"
         cmd_dwave(false)
       when "dwaveloop"
@@ -1320,8 +1321,9 @@ module NScr
         comma!
         @ops << [:channel_volume, channel, num_expr]
       when "stop"
+        # the dwave channels play on
         stop_bgm
-        @ops << [:se_stop, -1]
+        stop_wave
       when "lsp"
         cmd_lsp(true)
       when "lsph"
@@ -1882,6 +1884,7 @@ module NScr
       @scene_sprites = {}
       @scene_sprites2 = {}
       @scene_bgm = nil
+      @scene_wave = nil
       @scene_monocro = nil
       @scene_nega = 0
       @ops << [:reset]
@@ -2632,7 +2635,7 @@ module NScr
         in_text: @in_text, pending: @pending, after_click: @after_click, fresh_page: @fresh_page,
         suppress_newline: @suppress_newline, select: @select, button_target: @button_target,
         held: lua ? nil : @held, page: @page, bg: @scene_bg, ld: @scene_ld, sprites: @scene_sprites, sprites2: @scene_sprites2,
-        bgm: @scene_bgm, scene_window: @scene_window, transmode: @scene_transmode,
+        bgm: @scene_bgm, wave: @scene_wave, scene_window: @scene_window, transmode: @scene_transmode,
         underline: @scene_underline, monocro: @scene_monocro, nega: @scene_nega
       }
     end
@@ -2692,6 +2695,7 @@ module NScr
       @scene_sprites = d[:sprites]
       @scene_sprites2 = d[:sprites2] || {}
       @scene_bgm = d[:bgm]
+      @scene_wave = d[:wave]
       @scene_window = d[:scene_window]
       @scene_transmode = d[:transmode]
       @scene_underline = d[:underline]
@@ -2723,6 +2727,7 @@ module NScr
       end
       @scene_sprites2.each { |no, s| @ops << [:lsp2, no] + s }
       @ops << [:bgm, @scene_bgm[0], @scene_bgm[1]] unless @scene_bgm.nil?
+      @ops << [:se, WAVE_CHANNEL, @scene_wave, true] unless @scene_wave.nil?
       @page.each { |ch| @ops << [:char, ch[0], ch[1], ch[2], ch[3]] }
       @ops << [:effect, 1, 0, nil]
     end
@@ -2780,7 +2785,18 @@ module NScr
     end
 
     # `wave` plays apart from every `dwave` channel.
-    WAVE_CHANNEL = 63
+    WAVE_CHANNEL = 200
+
+    def play_wave(looped)
+      file = str_expr
+      @scene_wave = looped ? file : nil
+      @ops << [:se, WAVE_CHANNEL, file, looped]
+    end
+
+    def stop_wave
+      @scene_wave = nil
+      @ops << [:se_stop, WAVE_CHANNEL]
+    end
 
     def sound_channel
       check_channel(num_expr)
@@ -2791,10 +2807,11 @@ module NScr
       channel
     end
 
-    def play_loaded(channel, looped)
+    # keeps: whether the channel keeps the volume it was given before.
+    def play_loaded(channel, looped, keeps = false)
       file = @sounds[channel]
       raise Error, "sound channel #{channel} has no file" if file.nil?
-      @ops << [:se, channel, file, looped]
+      @ops << (keeps ? [:se, channel, file, looped, true] : [:se, channel, file, looped])
     end
 
     # Sprites the engine makes for itself start here.
