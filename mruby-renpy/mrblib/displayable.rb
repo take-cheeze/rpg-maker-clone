@@ -649,12 +649,12 @@ module Renpy
       lens = pl.lens(store)
       if lens.nil?
         x, y = place_at(placement(v).map { |n| n.nil? ? 0 : n }, rw, rh, w, h)
-        m = pl.stand(x, y, rw, rh, nil, [w / 2.0, h / 2.0, stage.lens(true, w, store)[1]])
-        m = stage.mul(stage.offset(-x, -y, 0), stage.mul(m, stage.offset(x, y, 0)))
+        eye = [w / 2.0, h / 2.0, stage.lens(true, w, store)[1]]
       else
-        m = stage.mul(stage.projection(rw, rh, lens), pl.view(rw, rh, lens))
+        x = y = 0
       end
-      m = stage.mul(stage.offset(ox, oy, 0), stage.mul(m, stage.offset(-ox, -oy, 0)))
+      m = pl.stand(x, y, rw, rh, nil, eye, [ox, oy])
+      m = stage.mul(stage.offset(-x, -y, 0), stage.mul(m, stage.offset(x, y, 0)))
       new_render(rw, rh, stand: [m, lens], cull: pl.space("gl_cull_face"), blits: [[r, 0, 0]])
     end
 
@@ -700,9 +700,10 @@ module Renpy
         zy = pl.mirror_y ? -pl.zoom_y : pl.zoom_y
       end
       ox = oy = 0.0
+      ox, oy = -q[0] * zx, -q[1] * zy unless q.nil? || (p["rotate"].is_a?(Numeric) && !p["perspective"])
       if zx != 1 || zy != 1
-        ox = r.data[:w] * -zx if zx < 0
-        oy = r.data[:h] * -zy if zy < 0
+        ox += r.data[:w] * -zx if zx < 0
+        oy += r.data[:h] * -zy if zy < 0
         r = new_render(r.data[:w] * zx.abs, r.data[:h] * zy.abs, zoom: [zx, zy], blits: [[r, 0, 0]])
       end
       deg = p["rotate"]
@@ -721,10 +722,11 @@ module Renpy
       note_redraw(v, 0) if !sh.nil? && sh[3]
       r = new_render(r.data[:w], r.data[:h], matrix: [mc, blur, sh], blits: [[r, 0, 0]]) unless mc.nil? && blur <= 0 && sh.nil?
       r = staged_render(v, pl, r, w, h, store, ox, oy) if pl&.staged?
-      add = !blending(v).nil?
-      if add || !p["nearest"].nil?
+      how = blending(v)
+      add = how.nil? ? 0 : ATL.blend_type(*how)
+      if add != 0 || !p["nearest"].nil?
         more = r.data.dup
-        more[:add] = true if add
+        more[:add] = add if add != 0
         more[:nearest] = Expr.truthy?(p["nearest"]) unless p["nearest"].nil?
         r = PyNative.new(:render, more)
       end
@@ -1315,7 +1317,7 @@ class RenpyVN
       d = r.data
       alpha = alpha * d[:alpha] / 255 unless d[:alpha].nil?
       return if alpha <= 0
-      note_covering(r)
+      return put_blended(dst, r) { |out, own| put(out, own, x, y, zx, zy, alpha, clip) } if blended?(r)
       if d[:clip]
         box = [x.round, y.round, (x + d[:w] * zx).round, (y + d[:h] * zy).round]
         clip = clip.nil? ? box : [greater(clip[0], box[0]), greater(clip[1], box[1]), lesser(clip[2], box[2]), lesser(clip[3], box[3])]
@@ -1526,9 +1528,18 @@ class RenpyVN
       b
     end
 
-    def note_covering(r)
-      return if !r.data[:add] || r.equal?(@whole)
-      Renpy::PyLib.note_once("Transform additive= or blend=: covers, as it is inside another picture")
+    # Whether r blends with what is under it in the same picture; what the
+    # picture shows whole blends as a sprite.
+    def blended?(r)
+      !r.data[:add].nil? && !r.equal?(@whole)
+    end
+
+    # What the block draws of r, given without its blending and opacity, on
+    # dst by r's blending.
+    def put_blended(dst, r)
+      out = temp(dst.width, dst.height)
+      yield out, Renpy::PyNative.new(:render, r.data.reject { |k, _| k == :add || k == :alpha })
+      dst._blend_blt(0, 0, out, 255, r.data[:add])
     end
 
     # r through v onto dst: what stands in 3D inside it goes through its own
@@ -1537,7 +1548,7 @@ class RenpyVN
       d = r.data
       alpha = alpha * d[:alpha] / 255 unless d[:alpha].nil?
       return if alpha <= 0
-      note_covering(r)
+      return put_blended(dst, r) { |out, own| put_space(out, own, v, alpha, clip) } if blended?(r)
       unless d[:nearest].nil? && d[:cull].nil?
         v = v.through(nil)
         v.crisp = d[:nearest] unless d[:nearest].nil?
@@ -1795,7 +1806,7 @@ class RenpyVN
     def set_font(f, look, size, rgba, font_path = nil)
       f.path = font_path unless font_path.nil?
       f.size = size.round
-      f.bold = Renpy::Expr.truthy?(look["bold"])
+      f.embolden = Renpy::Expr.truthy?(look["bold"])
       f.italic = Renpy::Expr.truthy?(look["italic"])
       f.color = RGSS::Color.new(rgba[0], rgba[1], rgba[2], rgba[3]) unless rgba.nil?
       ol = Renpy.style_outline(look["outlines"])

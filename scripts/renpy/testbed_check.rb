@@ -22,6 +22,7 @@ load File.join(mrblib, 'expr.rb')
 load File.join(mrblib, 'archive.rb')
 load File.join(mrblib, 'rpyc.rb')
 load File.join(mrblib, 'image.rb')
+load File.join(mrblib, 'layer.rb')
 # screen.rb's parser runs at parse time; its PlayScene part is reopened
 # again by runtime.rb below.
 load File.join(mrblib, 'screen.rb')
@@ -532,6 +533,15 @@ module RGSS
   class Viewport < Stub; end
   class Sprite < Stub
     attr_accessor :x, :y, :z, :bitmap, :mirror
+    attr_writer :blend_type, :visible
+
+    def blend_type
+      @blend_type || 0
+    end
+
+    def visible
+      @visible != false
+    end
   end
   class Window < Stub; end
   class Bitmap < Stub; end
@@ -3657,11 +3667,11 @@ def lay(screens, name, store, pos = [])
   items = Renpy.screen_layout(sc, scope, ctx, 1280, 720).map { |it| [it.kind, it.x, it.y, it.w, it.h, it.text, it.action] }
   [items, ctx]
 end
-# frame xalign 0.25 (84 wide: 60 + 12 padding a side) around a spacing-6 vbox.
+# frame xalign 0.25 (60 wide: it has no padding of its own) around a spacing-6 vbox.
 items, = lay(sc.screens, "ask", { "mood" => "x" })
-want = [[:frame, 299, 0, 84, 198, nil, nil], [:text, 311, 12, 60, 28, "Mood x", nil],
-        [:button, 311, 46, 46, 28, "Off", nil], [:button, 311, 80, 46, 28, "Set", 'SetVariable("mood", "set")'],
-        [:text, 311, 114, 60, 28, "locked", nil], [:button, 311, 158, 56, 28, "Away", 'Jump("away")']]
+want = [[:frame, 305, 0, 60, 174, nil, nil], [:text, 305, 0, 60, 28, "Mood x", nil],
+        [:button, 305, 34, 30, 28, "Off", nil], [:button, 305, 68, 30, 28, "Set", 'SetVariable("mood", "set")'],
+        [:text, 305, 102, 60, 28, "locked", nil], [:button, 305, 146, 40, 28, "Away", 'Jump("away")']]
 screen_errors.push "ask layout #{items.inspect}" unless items == want
 items, = lay(sc.screens, "ask", { "mood" => "set" })
 screen_errors.push "if branch layout" unless items[4][5..] == ["Go", "[NullAction(), Return(5)]"]
@@ -3705,11 +3715,11 @@ screen_errors.push "layout ignored #{lsc.screens['boxes'].ignored.inspect}" unle
 screen_errors.push "layout problems" unless Renpy.screen_problems(lsc.screens["boxes"], lsc.screens).empty?
 items, ctx = lay(lsc.screens, "boxes", {}, ["T"])
 want = [[:text, 100, 50, 10, 28, "T", nil], [:text, 120, 50, 30, 28, "4 0", nil], [:image, 160, 50, 24, 32, "eileen", nil],
-        [:button, 0, 200, 26, 28, "a", 'SetScreenVariable("picked", i + 1)'],
-        [:button, 50, 200, 36, 28, "bb", 'SetScreenVariable("picked", i + 1)'],
-        [:button, 0, 232, 46, 28, "ccc", 'SetScreenVariable("picked", i + 1)'],
+        [:button, 0, 200, 10, 28, "a", 'SetScreenVariable("picked", i + 1)'],
+        [:button, 34, 200, 20, 28, "bb", 'SetScreenVariable("picked", i + 1)'],
+        [:button, 0, 232, 30, 28, "ccc", 'SetScreenVariable("picked", i + 1)'],
         [:text, 1250, 664, 10, 28, "L", nil], [:text, 1260, 664, 20, 28, "C1", nil], [:text, 1260, 692, 20, 28, "C2", nil],
-        [:frame, 592, 0, 96, 52, nil, nil], [:text, 604, 12, 10, 28, "x", nil], [:text, 616, 12, 60, 28, "inside", nil],
+        [:frame, 604, 0, 72, 28, nil, nil], [:text, 604, 0, 10, 28, "x", nil], [:text, 616, 0, 60, 28, "inside", nil],
         [:imagebutton, 600, 600, 24, 32, "eileen", 'Return("img")']]
 screen_errors.push "boxes layout #{items.inspect}" unless items == want
 screen_errors.push "timers/keys" unless ctx[:timers].size == 1 && ctx[:keys].size == 1
@@ -3720,7 +3730,7 @@ screen_errors.push "tokens" unless Renpy.screen_tokens('textbutton "a b" action 
                                    ["textbutton", '"a b"', "action", "Return((1, 2))", "xpos", "3"]
 # navigation's integer xpos is pixels, its yalign 0.5 centres the vbox.
 items, = lay(sc.screens, "navigation", {})
-screen_errors.push "nav layout #{items.inspect}" unless items == [[:button, 60, 346, 66, 28, "Start", "Start()"]]
+screen_errors.push "nav layout #{items.inspect}" unless items == [[:button, 60, 346, 50, 28, "Start", "Start()"]]
 Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
   File.write("#{tmp}/game/screens.rpy", SCREENS_SRC)
@@ -3831,7 +3841,7 @@ Dir.mktmpdir do |tmp|
         frame:
             xalign 0.5
             has vbox
-            textbutton "Prefs" action ShowMenu("preferences")
+            textbutton "Prefs" xsize 18 action ShowMenu("preferences")
             textbutton "Start" action Start()
             textbutton "Load" action ShowMenu("load")
             textbutton "Quit" action Quit(confirm=False)
@@ -4021,7 +4031,7 @@ ELEMENTS_SRC = <<~RPY
       vbox:
           ypos 100
           for i in items:
-              textbutton i.caption action i.action
+              textbutton i.caption action i.action xsize 20
 RPY
 Dir.mktmpdir do |tmp|
   Dir.mkdir("#{tmp}/game")
@@ -4162,8 +4172,8 @@ Dir.mktmpdir do |tmp|
         text "still"
         text "note" at away
     screen pick():
-        textbutton "Big" at Transform(zoom=10.0, xpos=100, ypos=100) action Return("big")
-        textbutton "Bob" at bob xpos 500 action Return("bob")
+        textbutton "Big" xsize 18 at Transform(zoom=10.0, xpos=100, ypos=100) action Return("big")
+        textbutton "Bob" xsize 18 at bob xpos 500 action Return("bob")
         vbox:
             xpos 700
             text "above" at pulse
@@ -4269,7 +4279,7 @@ SCREEN_3D_SRC = <<~RPY
       yrotate 60
       linear 1.0 yrotate 60 alpha 0.5
   screen deep():
-      textbutton "0123456789" at turn, Transform(perspective=(100, 600, 3000)), Transform(xzoom=10.0, yzoom=10.0, xpos=100, ypos=100) action Return("tilted")
+      textbutton "0123456789" xsize 18 at turn, Transform(perspective=(100, 600, 3000)), Transform(xzoom=10.0, yzoom=10.0, xpos=100, ypos=100) action Return("tilted")
       add Pad() at Transform(zoom=2.0, rotate=90, rotate_pad=False, xpos=300, ypos=300)
       frame:
           at Transform(xpos=600, zoom=1.5)
@@ -4564,8 +4574,8 @@ Dir.mktmpdir do |tmp|
     screen picks():
         vbox:
             bar value Meter()
-            textbutton "off" action Pick(0)
-            textbutton "two" action Pick(2)
+            textbutton "off" xsize 18 action Pick(0)
+            textbutton "two" xsize 18 action Pick(2)
     screen typed():
         input value name_value
     label start:
@@ -4977,7 +4987,7 @@ quietly do
   gctx = LAYOUT_CTX.merge(store: gstore, screens: { "g" => gsc }, timers: [], keys: [])
   got = Renpy.screen_layout(gsc, Renpy::ScreenScope.new({}, gstore, gstore), gctx, 1280, 720).map(&:w)
 end
-style_errors.push "size_group #{got.inspect}" unless got == [76, 76]
+style_errors.push "size_group #{got.inspect}" unless got == [60, 60]
 style_errors.push "outlines" unless Renpy.style_outline([[2, "#000", 0, 0]]) == [0, 0, 0, 255] &&
                                     Renpy.style_outline([]) == false && Renpy.style_outline(nil).nil?
 # Played from a copy: the run autosaves into the project's save/. Text is
@@ -5162,8 +5172,8 @@ Dir.mktmpdir do |tmp|
         hbox:
             xalign 0.5
             yalign 1.0
-            textbutton "Back" action Rollback()
-            textbutton "Prefs" action ShowMenu("preferences")
+            textbutton "Back" xsize 18 action Rollback()
+            textbutton "Prefs" xsize 18 action ShowMenu("preferences")
     init python:
         config.overlay_screens.append("quick_menu")
   RPY
@@ -5854,6 +5864,71 @@ Dir.mktmpdir do |tmp|
   else
     errs.each { |m| warn "  FAIL #{m}" }
     warn log
+    exit 1
+  end
+end
+
+# The camera's colours, shader and blending on the pictures of its layer, and
+# `show layer`'s blur, which takes them all as one; `scene` ends only the blur.
+LAYER_LOOK_SRC = <<~'RPY'
+  image bg a = Solid("#888")
+  image bar = Transform(Solid("#f00"), crop=(0, 0, 100, 300))
+  label start:
+      camera:
+          matrixcolor InvertMatrix(1.0) additive 1.0
+      scene bg a
+      show bar at topleft
+      "coloured"
+      show layer master:
+          blur 8
+      "blurred"
+      scene bg a
+      "sharp"
+      camera
+      "plain"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", LAYER_LOOK_SRC)
+  proj = Renpy::Project.new(tmp)
+  errs = []
+  quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    bar = scene.instance_variable_get(:@shown)["bar"]
+    own = bar.bitmap
+    # What is on the screen between two updates: [the bar's own picture is
+    # shown, its blending, whether it shows, whether a blurred layer does].
+    look = lambda do
+      2.times { scene.update }
+      rec = (scene.instance_variable_get(:@blurred) || {})["master"]
+      [bar.bitmap.equal?(own), bar.blend_type, bar.visible, !rec.nil? && rec[:spr].visible]
+    end
+    say = lambda do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+    got = look.call
+    errs.push "coloured #{got.inspect}" unless got == [false, 511, true, false]
+    say.call
+    got = look.call
+    errs.push "blurred #{got.inspect}" unless got == [false, 511, false, true]
+    scene.send(:unplace_layers)
+    errs.push "not put back" unless bar.bitmap.equal?(own) && bar.blend_type == 0 && bar.visible
+    say.call
+    2.times { scene.update }
+    errs.push "still blurred" unless scene.instance_variable_get(:@blurred).empty?
+    errs.push "colours gone with the scene" if scene.instance_variable_get(:@lit).empty?
+    say.call
+    2.times { scene.update }
+    errs.push "still coloured" unless scene.send(:layer_look, "master").nil?
+  end
+  if errs.empty?
+    puts "== Layer effects"
+    puts "  ok: a camera's matrixcolor and additive on each picture, show layer's blur on all as one"
+  else
+    errs.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

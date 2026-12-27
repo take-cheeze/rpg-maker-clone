@@ -407,13 +407,23 @@ module Renpy
       end
       turn = turn.inject { |a, b| Stage.mul(b, a) }
       m = Stage.mul(Stage.offset(w / 2.0, h / 2.0, z), Stage.mul(turn, Stage.mul(Stage.offset(-w / 2.0, -h / 2.0, -z), m)))
-      m = Stage.mul(Stage.about(Stage.rotate(0, 0, -angle), w / 2.0, h / 2.0), m)
+      m = Stage.mul(Stage.about(Stage.rotate(0, 0, -@state["rotate"]), w / 2.0, h / 2.0), m)
       Stage.mul(placing(w, h, lens), m)
     end
 
     # The w x h box, its corner at (x, y) of the layer, in the layer's space.
-    # eye is where Camera() stands.
-    def stand(x, y, w, h, lens, eye)
+    # eye is where Camera() stands; at: see corner.
+    def stand(x, y, w, h, lens, eye, at = corner(*child_size))
+      x += at[0]
+      y += at[1]
+      Stage.mul(Stage.offset(x, y, 0), Stage.mul(standing(x - at[0], y - at[1], w, h, lens, eye), Stage.offset(-x, -y, 0)))
+    end
+
+    private
+
+    def standing(x, y, w, h, lens, eye)
+      own = lens(Renpy::PyRef.store || {})
+      return Stage.mul(ScreenGroup.projection(w, h, own), view(w, h, own)) unless own.nil?
       ax, ay = matrix_anchor(w, h)
       poi = @space["point_to"]
       poi = eye if poi == :camera
@@ -422,11 +432,8 @@ module Renpy
       m = Stage.mul(Stage.rotate(o[0], o[1], o[2]), m) unless o.nil?
       m = Stage.mul(Stage.rotate(@state["xrotate"], @state["yrotate"], @state["zrotate"]), m)
       m = Stage.mul(Stage.offset(0, 0, @state["zpos"]), Stage.about(m, ax, ay))
-      m = Stage.mul(placing(w, h, lens), m)
-      Stage.mul(Stage.offset(x, y, 0), Stage.mul(m, Stage.offset(-x, -y, 0)))
+      Stage.mul(placing(w, h, lens), m)
     end
-
-    private
 
     def matrix_anchor(w, h)
       a = @space["matrixanchor"] || [0.5, 0.5]
@@ -504,12 +511,13 @@ class RenpyVN
           %w[xpos ypos xanchor yanchor].each { |p| at[p] = pd[p] unless pd[p].nil? }
           off = [off[0] + pd["xoffset"], off[1] + pd["yoffset"]]
           nw, nh = pl.extent(cw, ch)
+          from = pl.corner(cw, ch)
           m = stage.mul(stage.offset(-cw / 2.0, -ch / 2.0, 0), m)
           m = stage.mul(stage.mul(stage.rotate(0, 0, pl.angle), stage.scale(pl.zoom, pl.zoom, 1)), m)
           m = stage.mul(stage.offset(nw / 2.0, nh / 2.0, 0), m)
           cw = nw
           ch = nh
-          m = stage.mul(pl.stand(0, 0, cw, ch, sp[:lens], sp[:eye]), m)
+          m = stage.mul(pl.stand(0, 0, cw, ch, sp[:lens], sp[:eye], from), m)
         else
           m = stage.mul(settled(at, off, cw, ch), m)
           at = {}
@@ -593,13 +601,14 @@ class RenpyVN
       save_sprite(spr, ox, oy)
       fade_sprite(spr, sp[:alpha])
       ws = [[0, 0], [w, 0], [w, h], [0, h]].map { |u, v| Renpy::Stage.point(map, u, v)[2] }
-      near, far = Renpy::Stage.range(sp[:lens])
+      lens = (live ? nil : sprite_player(spr)&.lens(@store)) || sp[:lens]
+      near, far = Renpy::Stage.range(lens)
       if ws.max < near || ws.min > far || Renpy::Stage.culled?(live ? sp[:cull] : sprite_cull(spr, sp), map)
         spr.visible = false
         return
       end
       heights = Renpy::Stage.heights(m, flat)
-      part = sp[:lens].nil? ? Renpy::Stage.slice(heights, w, h) : :whole
+      part = lens.nil? ? Renpy::Stage.slice(heights, w, h) : :whole
       if part == :none
         spr.visible = false
         return
@@ -670,18 +679,28 @@ class RenpyVN
       end
       drawn = warped(spr)
       cull = sprite_cull(spr, sp)
-      key = [m, [l, t, r, b], cull, cuts_key(cuts), Painter.ticking?(rec[1]) ? Renpy::Shader.time : nil]
+      key = [m, [l, t, r, b], cull, cuts_key(cuts), Painter.ticking?(rec[1]) || ticking_look?(sp) ? Renpy::Shader.time : nil, look_key(sp)]
       if drawn[1] != key || !drawn[3].equal?(rec[1])
         out = warped_bitmap(drawn, r - l, b - t)
         out.clear
         place = Renpy::Model.place(stage.mul(sp[:world], own), sp[:eyes], sp[:proj], sp[:lens])
         painter.paint_space(out, rec[1], place, cull, l, t)
+        light_drawn(out, sp[:look][:tint]) unless look_key(sp).nil?
         cut_depth(out, l, t, screen_picture(out, l, t, r, b, z), cuts)
         drawn[1] = key
         drawn[3] = rec[1]
       end
       solid[:picture] = screen_picture(drawn[2], l, t, r, b, z) unless solid.nil?
       show_warped(spr, drawn, l, t)
+    end
+
+    def look_key(sp)
+      sp[:look].nil? ? nil : sp[:look][:tint]
+    end
+
+    def ticking_look?(sp)
+      tint = look_key(sp)
+      !tint.nil? && !tint[2].nil? && tint[2][3]
     end
 
     # A solid's picture that lies flat on a part of the screen.
@@ -717,8 +736,8 @@ class RenpyVN
         zx = -zx
         px = w - ox
       end
-      [c * zx, -s * zy, spr.x + ox - c * zx * px + s * zy * oy,
-       s * zx, c * zy, spr.y + oy - s * zx * px - c * zy * oy]
+      [c * zx, -s * zy, sprite_num(spr.x, 0) + ox - c * zx * px + s * zy * oy,
+       s * zx, c * zy, sprite_num(spr.y, 0) + oy - s * zx * px - c * zy * oy]
     end
 
     # The sprite's record of what stage_sprite drew for it: [sprite, key,
@@ -784,6 +803,8 @@ class RenpyVN
     # shaders that read the clock.
     def redrawn_in_place?(spr, src, tint)
       return true if !tint.nil? && !tint[2][2].nil? && tint[2][2][3]
+      lit = lit_record(spr)
+      return true if !lit.nil? && lit[4] && src.equal?(lit[3])
       from = tint.nil? ? src : tint[1]
       return true if !@movies.nil? && @movies.any? { |r| from.equal?(r[:bitmap]) }
       !@widgets.nil? && @widgets.any? { |_, e| e[:spr].equal?(spr) }

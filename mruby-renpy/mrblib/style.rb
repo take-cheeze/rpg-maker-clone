@@ -257,8 +257,8 @@ module Renpy
   end
 
   # The node with its style's properties under its own; a textbutton also
-  # takes its text style's as text_*. A styled frame without padding has
-  # none, Ren'Py's default. Unchanged when the game defines no styles.
+  # takes its text style's as text_*. Unchanged when the game defines no
+  # styles.
   def self.screen_styled(node, ctx)
     styles = ctx[:styles]
     return node if styles.nil? || styles.empty? || !STYLE_KIND.key?(node.kind)
@@ -282,7 +282,6 @@ module Renpy
       thit = style_hit(tname, styles)
       used[thit] = true unless thit.nil?
     end
-    props["padding"] = "0" if !hit.nil? && (node.kind == :frame || node.kind == :window) && PADDING_KEYS.none? { |k| props.key?(k) }
     props.each_key { |k| style_unknown(k) }
     node.props.each { |k, v| props[k] = v }
     done[node.object_id] = ScreenNode.new(node.kind, node.arg, props, node.children, node.line_no, node.prefix)
@@ -317,10 +316,8 @@ module Renpy
     pad.map { |v| v.is_a?(Integer) || v.is_a?(Float) ? v.to_i : 0 }
   end
 
-  # A textbutton's padding: its style's, else the subset's side margin.
   def self.screen_button_padding(props, scope)
-    return screen_padding(props, scope, 0) if PADDING_KEYS.any? { |k| props.key?(k) }
-    [SCREEN_BUTTON_PAD, 0, SCREEN_BUTTON_PAD, 0]
+    screen_padding(props, scope, 0)
   end
 
   # xmaximum/ymaximum: the node measured in the capped room, then clipped.
@@ -757,7 +754,7 @@ class RenpyVN
       fsrc = it.props["#{pre}font"]
       path = fsrc.nil? ? nil : Renpy.font_path(@project, Renpy::Expr.value(fsrc, it.scope))
       osrc = it.props["#{pre}outlines"]
-      ol = osrc.nil? ? nil : Renpy.style_outline(Renpy::Expr.value(osrc, it.scope))
+      ol = osrc.nil? ? false : Renpy.style_outline(Renpy::Expr.value(osrc, it.scope))
       f = c.font
       old_outline = f.outline
       old_out_color = f.out_color
@@ -778,15 +775,15 @@ class RenpyVN
     # Runs the block with f in a font file (nil: the current one), bold and
     # italic as told, and gives what it returns.
     def with_face(f, path, bold, italic)
-      old = [f.path, f.bold, f.italic]
+      old = [f.path, f.embolden, f.italic]
       f.path = path unless path.nil?
-      f.bold = bold
+      f.embolden = bold
       f.italic = italic
       begin
         yield
       ensure
         f.path = old[0]
-        f.bold = old[1]
+        f.embolden = old[1]
         f.italic = old[2]
       end
     end
@@ -964,13 +961,14 @@ class RenpyVN
       g[:names][name] = [nb, who].map { |it| it.nil? ? nil : [it.x - g[:x], it.y - g[:y], it] }
     end
 
-    # The say box: window background (a dark fill when it has none it can
-    # draw), the speaker's namebox and name, then the dialogue rows.
+    # The say box: its window's background (a dark fill for one that cannot be
+    # drawn), the speaker's namebox and name, then the dialogue rows.
     def draw_say_geo(c, page, ch)
       g = @say_geo
       c.clear
       win = g[:win]
-      c.fill_rect(win[0], win[1], win[2].w, win[2].h, RGSS::Color.new(16, 16, 48, 200)) unless say_paint(c, win)
+      bare = [nil, "None"].include?(win[2].props["background"])
+      say_paint(c, win) || bare || c.fill_rect(win[0], win[1], win[2].w, win[2].h, RGSS::Color.new(16, 16, 48, 200))
       name = ch.nil? ? nil : ch[:name]
       unless name.nil? || name.empty?
         nb, who = say_name_geo(name)
@@ -997,7 +995,7 @@ class RenpyVN
       f.color = color.nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(color)
       size = say_text_size(it)
       f.size = ((size.nil? ? RGSS::Font.default_size : size) * Renpy.font_scale(@store)).round
-      f.bold = false
+      f.embolden = false
       f.italic = false
       outline_font(f, say_outline(it) || false)
       fsrc = it.props["font"]

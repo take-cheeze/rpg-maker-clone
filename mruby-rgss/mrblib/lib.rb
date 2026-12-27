@@ -1065,6 +1065,10 @@ module RGSS
     attr_accessor :name, :size, :bold, :italic, :outline, :shadow,
                   :color, :out_color, :path
 
+    # Bold as Ren'Py makes it: each glyph a tenth of the size wider, and the
+    # next one as much further on, where #bold is RGSS's one pixel.
+    attr_accessor :embolden
+
     def initialize(name = Font.default_name, size = Font.default_size)
       @name = name
       @size = size
