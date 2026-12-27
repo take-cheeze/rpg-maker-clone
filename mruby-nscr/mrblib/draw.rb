@@ -225,6 +225,18 @@ class NScripter
       end
     end
 
+    # A character stretched to its cell, as Windows does for a font's width.
+    def draw_cell(image, x, y, width, height, ch)
+      natural = NScr.cell_width(ch) * height / 2
+      return image.draw_text(x, y, width + height, height, ch) if natural == width || natural < 1
+      cell = RGSS::Bitmap.new(natural, height)
+      cell.font.size = height
+      cell.font.color = image.font.color
+      cell.draw_text(0, 0, natural + height, height, ch)
+      image.stretch_blt(RGSS::Rect.new(x, y, width, height), cell, RGSS::Rect.new(0, 0, natural, height))
+      cell.dispose
+    end
+
     # `width,height,text`: half-width cells of that size, `%#rrggbb` a colour,
     # `%%` a percent sign, wrapped at the texture's edge.
     def draw_font(no, size, param)
@@ -265,7 +277,7 @@ class NScripter
           y += fh
         end
         break if y >= size[1]
-        image.draw_text(x, y, width + fw, fh, ch)
+        draw_cell(image, x, y, width, fh, ch)
         x += width
       end
       NSDraw._put(no, size[0], size[1], RGSS.bitmap_rgba(image))
