@@ -328,6 +328,27 @@ jobs:
             false
           )
 
+      - name: Record nfcxx submodule SHA
+        id: nfcxx-sha
+        run: echo "sha=$(git rev-parse HEAD:3rd/nfcxx)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache host mrbbc tools
+        id: mrbbc-host-tools
+        uses: actions/cache@v6
+        with:
+          path: |
+            build/mrbbc/work/mrbbc_lower
+            build/mrbbc/work/pathb-cg
+            build/xp-tools/mrbc_rb
+          key: host-mrbbc-tools-${{ runner.os }}-${{ hashFiles('flake.*', 'Gemfile.lock') }}-${{ steps.nfcxx-sha.outputs.sha }}
+
+      - name: Refresh cached host mrbbc tools mtimes
+        if: steps.mrbbc-host-tools.outputs.cache-hit == 'true'
+        run: |
+          for f in build/mrbbc/work/mrbbc_lower build/mrbbc/work/pathb-cg build/xp-tools/mrbc_rb; do
+            [ -f "$f" ] && touch "$f"
+          done
+
       - name: Run sccache-cache
         uses: mozilla-actions/sccache-action@v0.0.11
 
@@ -1077,6 +1098,25 @@ jobs:
         timeout-minutes: 5
         run: ./scripts/download/default-font.bash
 
+      - name: Record nfcxx submodule SHA
+        id: nfcxx-sha
+        run: echo "sha=$(git rev-parse HEAD:3rd/nfcxx)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache wasm mrbbc tools
+        id: wasm-mrbbc-tools
+        uses: actions/cache@v6
+        with:
+          path: |
+            wasm-build/mrbbc/work/mrbbc_lower
+            wasm-build/xp-tools.js
+            wasm-build/xp-tools.wasm
+          key: wasm-mrbbc-tools-${{ runner.os }}-${{ hashFiles('flake.*', 'Gemfile.lock', 'scripts/mrbbc/xp_tools.rb', 'src/xp_tools_*.js') }}-${{ steps.nfcxx-sha.outputs.sha }}
+
+      - name: Refresh cached wasm mrbbc_lower mtime
+        if: steps.wasm-mrbbc-tools.outputs.cache-hit == 'true'
+        run: |
+          [ -f wasm-build/mrbbc/work/mrbbc_lower ] && touch wasm-build/mrbbc/work/mrbbc_lower
+
       # Keyed on the toolchain pin rather than run_id: a unique key never gets an
       # exact hit and fills the 10GB per-repo cache, evicting the caches the other
       # jobs rely on.
@@ -1125,6 +1165,8 @@ jobs:
         wait: [mv-sample, freepats, default-font]
 
       - name: build
+        env:
+          RPGMAKER_XP_TOOLS_CACHED: ${{ steps.wasm-mrbbc-tools.outputs.cache-hit == 'true' && '1' || '0' }}
         run: |
           env EM_CACHE="$HOME/.emscripten_cache" bundle exec cmake --build wasm-build
 
@@ -1142,7 +1184,12 @@ jobs:
             -DWASM_MIDI_PATCHES=OFF \
             -DWASM_DEFAULT_FONT=ON \
             -DRPGMAKER_MRBBC_FIBERS=asyncify
-          env EM_CACHE="$HOME/.emscripten_cache" RPGMAKER_MRBBC_WORLD_OPT=-Oz bundle exec cmake --build wasm-build-asyncify
+          env EM_CACHE="$HOME/.emscripten_cache" \
+            BC2CPP_MRBBC_LOWER="$PWD/wasm-build/mrbbc/work/mrbbc_lower" \
+            RPGMAKER_MRBBC_REUSE_WORLD="$PWD/wasm-build/mrbbc/work" \
+            RPGMAKER_MRBBC_SKIP_XP_TOOLS=1 \
+            RPGMAKER_MRBBC_WORLD_OPT=-Oz \
+            bundle exec cmake --build wasm-build-asyncify
           mkdir -p wasm-build/asyncify
           cp wasm-build-asyncify/index.js wasm-build/asyncify/
           # index.wasm is over the 25 MiB limit below; the page puts its two halves together (src/shell.html).

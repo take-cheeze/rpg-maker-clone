@@ -7,6 +7,7 @@
 # an XP or VX game starts. src/xp_tools_post.js is its JavaScript side: compile(source, ...) runs the two in turn.
 #
 #   bundle exec ruby scripts/mrbbc/xp_tools.rb OUT_DIR       (emcc on PATH; CC names another)
+require 'etc'
 require 'fileutils'
 require 'open3'
 require 'rbconfig'
@@ -19,6 +20,12 @@ require File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/native/build')
 
 abort "usage: #{$PROGRAM_NAME} OUT_DIR" unless ARGV.size == 1
 out = File.expand_path(ARGV[0])
+js = File.join(out, 'xp-tools.js')
+wasm = File.join(out, 'xp-tools.wasm')
+if ENV['RPGMAKER_XP_TOOLS_CACHED'] == '1' && File.exist?(js) && File.exist?(wasm)
+  puts js
+  exit
+end
 work = File.join(out, 'xp-tools-work')
 FileUtils.mkdir_p(work)
 
@@ -70,17 +77,20 @@ shim = File.join(work, 'lower_entry.cpp')
 File.write(shim, "int mrbbc_lower_main(int argc, char **argv);\n" \
                  "extern \"C\" int xp_lower_main(int argc, char **argv) { return mrbbc_lower_main(argc, argv); }\n")
 jobs << [emxx, '-std=c++17', '-O2', '-c', shim, '-o', obj.call(shim)]
+# Queue the largest TUs (mrb_lower.cpp, mrbc_rb.c) first and run a work-stealing pool instead of fixed batches.
+jobs.unshift(jobs.delete_at(jobs.index { |j| j.any? { |a| a.end_with?('/mrb_lower.cpp') } }))
 failures = []
-jobs.each_slice(8) do |batch|
-  batch.map do |job|
-    Thread.new do
+queue = Queue.new
+jobs.each { |j| queue << j }
+Array.new([Etc.nprocessors, 8].min) do
+  Thread.new do
+    while (job = (queue.pop(true) rescue nil)) # rubocop:disable Style/RescueModifier -- empty queue ends worker
       _o, e, st = Open3.capture3(*job)
       failures << "#{job.last(3).first}: #{e.lines.first(10).join}" unless st.success?
     end
-  end.each(&:join)
-end
+  end
+end.each(&:join)
 abort "compile failures:\n#{failures.join("\n")}" unless failures.empty?
-js = File.join(out, 'xp-tools.js')
 run!({}, emxx, '-O2', '-sMODULARIZE=1', '-sEXPORT_NAME=createXpTools', '-sINVOKE_RUN=0', '-sEXIT_RUNTIME=0',
      '-sALLOW_MEMORY_GROWTH=1', '-sSTACK_SIZE=8MB', '-sFORCE_FILESYSTEM=1', '-sENVIRONMENT=web,worker,node',
      '-sEXPORTED_FUNCTIONS=_mrbc_rb_main,_xp_lower_main,_malloc,_free',
