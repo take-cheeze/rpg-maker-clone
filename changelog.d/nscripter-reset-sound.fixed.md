@@ -1,0 +1,1 @@
+- NScripter's `reset` stops the music and sound effects, which played on.

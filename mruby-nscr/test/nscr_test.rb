@@ -269,11 +269,11 @@ assert "the audio commands queue their ops" do
                 [:se_stop, 2], [:se_stop, -1], [:bgm_stop, 0], [:bgm_stop, 0], [:se_stop, 200], [:caption, "題"]], ops
 end
 
-assert "loopbgm and bgmdownmode queue their ops, and reset ends both" do
+assert "loopbgm and bgmdownmode queue their ops, and reset ends every sound" do
   _, _, ops = nscr_play("*define\ngame\n*start\nbgmdownmode 1:loopbgm \"a.wav\",\"b.wav\":loopbgmstop\n" \
                         "if %200==0 mov %200,1:reset\nend\n")
   assert_equal [[:bgmdownmode, true], [:loopbgm, "a.wav", "b.wav"], [:loopbgm_stop],
-                [:reset], [:loopbgm_stop], [:bgmdownmode, false]], ops[0, 6]
+                [:reset], [:bgm_stop, 0], [:se_stop, -1], [:bgmdownmode, false]], ops[0, 7]
 end
 
 assert "bgmfadein and bgmfadeout set the fades of the starts and stops to come" do

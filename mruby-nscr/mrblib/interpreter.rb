@@ -1908,7 +1908,7 @@ module NScr
       @scene_wave = nil
       @scene_monocro = nil
       @scene_nega = 0
-      @ops << [:reset] << [:loopbgm_stop] << [:bgmdownmode, false]
+      @ops << [:reset] << [:bgm_stop, 0] << [:se_stop, -1] << [:bgmdownmode, false]
       new_page
       lua_notify("reset")
       jump_label("start")
