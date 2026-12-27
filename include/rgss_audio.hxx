@@ -158,7 +158,7 @@ struct RgssAudioBackend {
   // on the audio thread. May be null.
   void (*stream)(RgssAudioFill fill, void* user);
 
-  // Numbered sound channels, slot 0..15, each playing one sound of its own:
+  // Numbered sound channels, slot 0..200, each playing one sound of its own:
   // starting one replaces what the slot plays. from_ms..to_ms is the part
   // played (to_ms <= 0: to the end), over and over with `loop`. The encoded
   // bytes come from `data`, or from the file `name` when it is null. All four

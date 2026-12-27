@@ -1574,7 +1574,7 @@ module RGSS
         _se_stop
       end
 
-      # Numbered sound channels (slot 0..15), not part of RGSS: each plays one
+      # Numbered sound channels (slot 0..200), not part of RGSS: each plays one
       # sound at a time, from +from+ to +to+ ms of it (to 0: its end). False
       # when there is no such file.
       def chan_play(slot, filename, volume = 100, loop = false, from = 0, to = 0)

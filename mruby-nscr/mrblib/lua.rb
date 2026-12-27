@@ -29,7 +29,7 @@ module NScr
     end
 
     # `engine` is NSLua, or a stand-in; `host` answers read_file, file_info,
-    # key_down?, take_clicks, sprite_size and direct. Runs the game's system.lua.
+    # key_down?, take_clicks, sprite_size, direct and playing?. Runs the game's system.lua.
     def start_lua(engine, host)
       @lua = engine
       @lua_host = host
@@ -491,17 +491,21 @@ module NScr
         # the whole screen is drawn every frame
         return []
       when "NSOggLoad"
-        @lua_sounds[lua_int(args, 0)] = lua_string(args, 1)
+        @sounds[lua_channel(args)] = LCF.cp932_to_utf8(lua_string(args, 1))
       when "NSOggPlay"
-        lua_play(lua_int(args, 0), args[1])
+        play_loaded(lua_channel(args), args[1] ? true : false, true)
       when "NSOggPlay2"
         # the loop goes back to the start of the file
-        lua_play(lua_int(args, 0), true)
+        play_loaded(lua_channel(args), true, true)
       when "NSOggClose"
-        lua_exec("_dwavestop #{lua_int(args, 0)}")
-      when "NSOggVolume", "NSOggFade", "NSOggIsPlaying"
-        report("Lua: #{name} is not supported")
-        return name == "NSOggIsPlaying" ? [false] : []
+        @ops << [:se_stop, lua_channel(args)]
+      when "NSOggVolume"
+        @ops << [:channel_volume, lua_channel(args), Interpreter.percent(lua_number(args, 1))]
+      when "NSOggFade"
+        @ops << [:channel_fade, lua_channel(args), lua_number(args, 1), lua_number(args, 2),
+                 lua_int(args, 3), args[4] ? true : false]
+      when "NSOggIsPlaying"
+        return [@lua_host.playing?(lua_channel(args))]
       when "NSLinear"
         x0 = lua_number(args, 0).to_f
         y0 = lua_number(args, 1).to_f
@@ -645,10 +649,8 @@ module NScr
       @lua_host.sprite_size(no, false)
     end
 
-    def lua_play(channel, looped)
-      file = @lua_sounds[channel]
-      raise Error, "channel #{channel} has no file" if file.nil?
-      lua_exec("_#{looped ? "dwaveloop" : "dwave"} #{channel},#{lua_quote(file)}")
+    def lua_channel(args)
+      check_channel(lua_int(args, 0))
     end
 
     def lua_system(kind)
@@ -664,6 +666,13 @@ module NScr
       else
         report("Lua: NSSystemCall #{kind} is not supported")
       end
+    end
+
+    # DirectSound's volume, hundredths of a decibel from 0 down to -10000, of 100.
+    def self.percent(level)
+      return 0 if level <= -10_000
+      return 100 if level >= 0
+      (100 * 10**(level / 2000.0)).round
     end
 
     # The natural cubic spline through the points: [xs, ys, second derivatives].

@@ -43,9 +43,9 @@ namespace {
 // Channel 0 is reserved for the looping BGS and the next ones for the numbered
 // slots (chan_play); SE plays on the rest.
 constexpr int kBgsChannel = 0;
-constexpr int kSlots = 16;
+constexpr int kSlots = 201;  // NScripter's 200 `dwave` channels and its `wave`
 constexpr int kReservedChannels = 1 + kSlots;
-constexpr int kTotalChannels = 48;
+constexpr int kTotalChannels = kReservedChannels + 31;
 
 bool g_opened = false;
 
