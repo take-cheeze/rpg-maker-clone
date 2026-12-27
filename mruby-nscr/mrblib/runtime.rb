@@ -38,6 +38,7 @@ class NScripter
     RGSS.asset_archive = NScr::Assets.new(archives) unless archives.empty?
     @interp.plugins = NScr::Plugins.new(DllHost)
     @screen = Screen.new(@dir, @script.width, @script.height, @interp.font_height, @interp.plugins)
+    @interp.measure = @screen.fonts
     @menu = Menu.new(@screen, @interp, @script.width, @script.height)
     @auto = defined?(NSCR_AUTO_TEST) && NSCR_AUTO_TEST
     @skip = false
@@ -724,6 +725,10 @@ class NScripter
       init_direct
     end
 
+    def fonts
+      @fonts ||= NScr::Fonts.new(@dir)
+    end
+
     def fading?
       @fade_left > 0 || @plugin_effect
     end
@@ -849,7 +854,7 @@ class NScripter
         while !@reveal.empty? && @reveal_ms >= @char_ms
           @reveal_ms -= @char_ms
           op = @reveal.shift
-          draw_string(op[1], op[2], op[3], op[4])
+          draw_string(op[1], op[2], op[3], op[4], op[5])
         end
       end
       @viewport.update
@@ -864,7 +869,7 @@ class NScripter
         if @char_ms > 0
           @reveal << op
         else
-          draw_string(op[1], op[2], op[3], op[4])
+          draw_string(op[1], op[2], op[3], op[4], op[5])
         end
       when :textspeed
         @char_ms = op[1] || @default_ms
@@ -1116,7 +1121,7 @@ class NScripter
     end
 
     def finish_reveal
-      @reveal.each { |op| draw_string(op[1], op[2], op[3], op[4]) }
+      @reveal.each { |op| draw_string(op[1], op[2], op[3], op[4], op[5]) }
       @reveal = []
       @reveal_ms = 0
     end
@@ -1156,16 +1161,24 @@ class NScripter
     def draw_page(page)
       @reveal = []
       @text.bitmap.clear
-      page.each { |op| draw_string(op[1], op[2], op[3], op[4]) }
+      page.each { |op| draw_string(op[1], op[2], op[3], op[4], op[5]) }
       show_text(true)
     end
 
-    def draw_string(x, y, text, color)
+    # face: Ponscripter's [font file, size, italic, bold] for one letter.
+    def draw_string(x, y, text, color, face = nil)
       font = @text.bitmap.font
-      font.size = @font_h
-      font.bold = @bold
+      height = @font_h
+      if face.nil?
+        font.size = height
+        font.bold = @bold
+      else
+        height = face[1]
+        fonts.apply(font, face)
+        font.bold = true if @bold
+      end
       font.color = Screen.color(color)
-      @text.bitmap.draw_text(x, y, @w - x, @font_h + 4, text)
+      @text.bitmap.draw_text(x, y, @w - x, height + 4, text)
     end
 
     def self.color(spec, alpha = 255)

@@ -471,6 +471,46 @@ assert "erasetextwindow tells the screen whether effects hide the window" do
   assert_equal [[:erasetextwindow, false]], ops.select { |op| op[0] == :erasetextwindow }
 end
 
+def nscr_pons_chars(body)
+  script = NScr::Script.new("*define\ngame\n*start\nsetwindow 0,0,10,5,20,20,0,4,0,0,0,#000000,0,0,639,479\n#{body}\nend\n",
+                            ["0.utf"])
+  interp = NScr::Interpreter.new(script)
+  interp.run
+  [interp, interp.ops.select { |op| op[0] == :char }]
+end
+
+assert "Ponscripter's tags pick font slots, sizes and positions" do
+  _, chars = nscr_pons_chars("h_mapfont 1,\"it.ttf\"\n^a~i~b~i b~c~=30~d~%50 x+100~e~=0 x0 y48~f@")
+  assert_equal ["a", "b", "c", "d", "e", "f"], chars.map { |op| op[3] }
+  assert_equal [["face0.ttf", 20, false, false], ["it.ttf", 20, true, false], ["face2.ttf", 20, false, true],
+                ["face2.ttf", 30, false, true], ["face2.ttf", 10, false, true], ["face2.ttf", 20, false, true]],
+               chars.map { |op| op[5] }
+  assert_equal [0, 10, 20, 30], chars[0, 4].map { |op| op[1] }
+  assert_equal 145, chars[4][1]
+  assert_equal [0, 48], [chars[5][1], chars[5][2]]
+end
+
+assert "Ponscripter wraps by width, braces variables and says it is running" do
+  interp, chars = nscr_pons_chars("numalias PONSCRIPTER,7\nmov $1,\"xy\"\n^aaaaaaaaaaaaaaa bbbbbbbbbb \#\#{$1}@")
+  assert_equal 1, interp.num(7)
+  rows = {}
+  chars.each { |op| rows[op[2]] = (rows[op[2]] || "") + op[3] }
+  assert_equal ["aaaaaaaaaaaaaaa ", "bbbbbbbbbb #xy"], rows.values
+end
+
+assert "a pscript.dat or 0.utf game is found, ahead of the older names" do
+  dir = "/tmp/nscr_pons_test"
+  Dir.mkdir(dir) unless File.directory?(dir)
+  dat = "#{dir}/pscript.dat"
+  File.open(dat, "wb") { |f| f.write("x") }
+  assert_equal [dat], NScr::Script.source_paths(dir)
+  utf = "#{dir}/0.utf"
+  File.open(utf, "wb") { |f| f.write("x") }
+  assert_equal [utf], NScr::Script.source_paths(dir)
+  File.delete(utf)
+  File.delete(dat)
+end
+
 assert "trap2 catches clicks only while skipping" do
   interp = NScr::Interpreter.new(NScr::Script.new(NSCR_GAME + "language english\nlr_trap2 *out\ndelay 100\n*out\nend\n"))
   assert_equal :delay, interp.run[0]
