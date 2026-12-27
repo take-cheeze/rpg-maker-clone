@@ -47,6 +47,9 @@ abort "RPGMAKER_MRBBC_TARGET=#{ENV['RPGMAKER_MRBBC_TARGET']}: only emscripten" i
 def tool(name, default) = Shellwords.split(ENV.fetch(name, default))
 CC = tool('CC', 'cc')
 CXX = tool('CXX', 'c++')
+# Reuse CMake's compiler launcher (e.g. sccache in CI) for -c compilations on native targets; emcc is not supported.
+CC_LAUNCHER = WASM ? [] : Shellwords.split(ENV.fetch('CMAKE_C_COMPILER_LAUNCHER', ''))
+CXX_LAUNCHER = WASM ? [] : Shellwords.split(ENV.fetch('CMAKE_CXX_COMPILER_LAUNCHER', ''))
 
 # notes: the stderr lines a successful run still shows
 def run!(*cmd, notes: nil, **opts)
@@ -197,12 +200,40 @@ type_flow_flags = ["--native-names=#{File.join(work, 'native_names.txt')}"] +
 File.write(File.join(work, 'natives.txt'), closed_natives.join("\n"))
 File.write(File.join(xp_work, 'natives.txt'), xp_natives.join("\n"))
 
-# 2. Lower and emit C, the two worlds at once.
+# 2. Lower and emit C, the two worlds at once, overlapped with independent codegen/host builds.
 # mrbc_rb run by this Ruby, not its `/usr/bin/env ruby` line: the Nix build sandbox has no /usr/bin/env
 mrbc = ENV.key?('MRBC') ? [ENV['MRBC']] : [RbConfig.ruby, File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/bin/mrbc_rb')]
 lower = ENV.fetch('BC2CPP_MRBBC_LOWER', File.join(work, 'mrbbc_lower'))
 lower_dir = File.join(NFCXX, 'tools/mrbbc')
 srcs_lower = %w[mrb_rite mrb_lower mrbbc_lower_main].map { |f| File.join(lower_dir, "#{f}.cpp") }
+# Start table codegen, Naraku, and (on non-WASM) pathb-cg in parallel with mrbbc_lower and IR lowering.
+ENV['MRBBC_NARAKU_DIR'] = File.join(work, 'naraku')
+naraku_env = { 'CC' => Shellwords.join(CC), 'AR' => Shellwords.join(tool('AR', 'ar')) }
+# Naraku longjmps: the browser's C uses the same exception and longjmp scheme as the runtime (below)
+if WASM
+  naraku_env['CFLAGS'] = ENV['RPGMAKER_MRBBC_FIBERS'] == 'asyncify' ? '-fexceptions' : '-fwasm-exceptions -sSUPPORT_LONGJMP=wasm'
+end
+codegen_thread = Thread.new do
+  run!({ 'cp932_table' => File.join(ROOT, 'data/unicode-mappings/bestfit932.txt') }, RbConfig.ruby,
+       File.join(ROOT, 'mruby-lcf/cp932_to_unicode.rb'), chdir: gen)
+  run!({ 'jis0208_table' => File.join(ROOT, 'data/unicode-mappings/JIS0208.TXT') }, RbConfig.ruby,
+       File.join(ROOT, 'mruby-rgss/gen_shinonome_data.rb'), chdir: gen)
+end
+naraku_thread = Thread.new { run!(naraku_env, 'bash', File.join(RT, 'naraku.sh')).lines.map(&:strip) }
+tools_out = ENV.fetch('RPGMAKER_XP_TOOLS', File.join(out, 'xp-tools'))
+qbe_target = ENV['XP_TOOLS_QBE_TARGET'].to_s
+compiler = File.join(tools_out, 'mrbc_rb')
+qbe_cmd = File.join(work, 'pathb-cg')
+pathb_cg_thread = unless WASM
+                    Thread.new do
+                      cg_srcs = Dir[File.join(NFCXX, 'tools/pathb-cg/*.cpp')].sort
+                      abort 'nfcxx has no tools/pathb-cg: is 3rd/nfcxx checked out?' if cg_srcs.empty?
+                      cg_deps = cg_srcs + Dir[File.join(NFCXX, 'tools/pathb-cg/*.h')]
+                      if !File.executable?(qbe_cmd) || cg_deps.any? { |f| File.mtime(f) > File.mtime(qbe_cmd) }
+                        run!(*Shellwords.split(ENV.fetch('HOST_CXX', 'c++')), '-O2', '-std=c++17', *cg_srcs, '-o', qbe_cmd)
+                      end
+                    end
+                  end
 unless ENV.key?('BC2CPP_MRBBC_LOWER')
   tools = lower_dir
   if !File.exist?(lower) || Dir[File.join(tools, '*.[ch]pp')].any? { |f| File.mtime(f) > File.mtime(lower) }
@@ -245,7 +276,7 @@ closed_flags << '--no-core-natives' unless WASM
 # them all, and nothing else shows it. (The XP world is a module, which has none of them.)
 LOWER_NOTES = /: off \(|direct_static_sends: 0 sends/
 # As one C file of 270 MB the closed world takes the compiler over 20 minutes and 10 GB: it is written and compiled in
-# pieces. (The browser's stays whole: it is lowered for size, and half as large.)
+# pieces. (The browser's stays whole: it is lowered for size, and emcc's per-chunk overhead makes splitting slower.)
 split_world = !WASM
 worlds_to_lower = [[work, closed_srcs, closed_natives, closed_flags]]
 worlds_to_lower << [xp_work, xp_srcs, xp_natives, ['--module=0,0']]
@@ -266,18 +297,9 @@ worlds_to_lower.map do |dir, srcs, natives, mode|
 end.each(&:join)
 
 # 3. Compile and link.
-run!({ 'cp932_table' => File.join(ROOT, 'data/unicode-mappings/bestfit932.txt') }, RbConfig.ruby,
-     File.join(ROOT, 'mruby-lcf/cp932_to_unicode.rb'), chdir: gen)
-run!({ 'jis0208_table' => File.join(ROOT, 'data/unicode-mappings/JIS0208.TXT') }, RbConfig.ruby,
-     File.join(ROOT, 'mruby-rgss/gen_shinonome_data.rb'), chdir: gen)
-# one archive for the runtime and the XP tools' mrbc_rb (nfcxx's native/build.rb reads MRBBC_NARAKU_DIR)
-ENV['MRBBC_NARAKU_DIR'] = File.join(work, 'naraku')
-naraku_env = { 'CC' => Shellwords.join(CC), 'AR' => Shellwords.join(tool('AR', 'ar')) }
-# Naraku longjmps: the browser's C uses the same exception and longjmp scheme as the runtime (below)
-if WASM
-  naraku_env['CFLAGS'] = ENV['RPGMAKER_MRBBC_FIBERS'] == 'asyncify' ? '-fexceptions' : '-fwasm-exceptions -sSUPPORT_LONGJMP=wasm'
-end
-naraku_inc, naraku_lib = run!(naraku_env, 'bash', File.join(RT, 'naraku.sh')).lines.map(&:strip)
+codegen_thread.join
+naraku_inc, naraku_lib = naraku_thread.value
+pathb_cg_thread&.join
 # MRBBC_ENC_MRUBY and MRBBC_ENV_WRITABLE: mruby's strings (no encoding errors, no transcoding) and ENV, as the VM's;
 # MRBBC_SOURCE_POSITIONS: the frame records the worlds' --source-positions lowering fills (every unit agrees on their size)
 # MRBBC_PACK_LONG=4: pack's `l!` is 32-bit Windows' long, as the games' scripts pack structures for their DLLs
@@ -445,12 +467,12 @@ cxx_srcs.uniq.each_with_index do |src, i|
   obj = File.join(work, "#{i}_#{File.basename(src)}.o")
   objects << obj
   std = cxx20.include?(src) ? '-std=gnu++20' : '-std=gnu++17'
-  jobs << [*CXX, std, opt, '-w', *defines, *includes, '-c', src, '-o', obj]
+  jobs << [*CXX_LAUNCHER, *CXX, std, opt, '-w', *defines, *includes, '-c', src, '-o', obj]
 end
 c_srcs.each_with_index do |src, i|
   obj = File.join(work, "c#{i}_#{File.basename(src)}.o")
   objects << obj
-  jobs << [*CC, '-std=gnu11', opt, '-w', *defines, *includes, '-c', src, '-o', obj]
+  jobs << [*CC_LAUNCHER, *CC, '-std=gnu11', opt, '-w', *defines, *includes, '-c', src, '-o', obj]
 end
 # the runtime's host I/O (files, the clock) is libuv's, or plain POSIX calls' with RPGMAKER_MRBBC_HOST_IO=posix (a
 # target without libuv: Android) and in the browser (Emscripten's file system)
@@ -459,7 +481,7 @@ uv_cflags = posix_io ? [] : Shellwords.split(run!('pkg-config', '--cflags', 'lib
 [['mrbrt.c', ["-I#{naraku_inc}", *uv_cflags]], [posix_io ? 'mrbrt_posix.c' : 'mrbrt_uv.c', uv_cflags]].each do |name, extra|
   obj = File.join(work, "#{name}.o")
   objects << obj
-  jobs << [*CC, '-std=gnu99', opt, '-w', *defines, "-I#{RT}", *extra, '-c', File.join(RT, name), '-o', obj]
+  jobs << [*CC_LAUNCHER, *CC, '-std=gnu99', opt, '-w', *defines, "-I#{RT}", *extra, '-c', File.join(RT, name), '-o', obj]
 end
 # The two worlds' entries, renamed apart (closed_* and xp_*); the runtime's calls into the program go to the one that
 # runs (scripts/mrbbc/xp_world.cxx defines the process's). Every other symbol of a world is made local, so the two
@@ -467,23 +489,25 @@ end
 ENTRIES = %w[mrbbc_user_call mrbbc_user_call_kw mrbbc_user_yield mrb_irep_0].freeze
 worlds = { 'closed' => work, 'xp' => xp_work }
 pieces = File.join(work, 'world-c')
+split_cmd = nil
 world_objects = worlds.map do |prefix, dir|
   obj = File.join(dir, 'world.c.o')
   renames = ENTRIES.map { |n| "-D#{n}=#{prefix}_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}" }
-  compile = [*CC, '-std=gnu99', world_opt, '-w', *defines, "-I#{RT}", "-I#{gen}", *renames]
-  jobs << if split_world && dir == work
-            FileUtils.rm_rf(pieces)
-            [RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-split.rb'), "--cc=#{Shellwords.join(compile)}",
-             File.join(dir, 'world.ir'), pieces]
-          else
-            [*compile, '-c', File.join(dir, 'world.c'), '-o', obj]
-          end
+  compile = [*CC_LAUNCHER, *CC, '-std=gnu99', world_opt, '-w', *defines, "-I#{RT}", "-I#{gen}", *renames]
+  if split_world && dir == work
+    FileUtils.rm_rf(pieces)
+    split_cmd = [RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-split.rb'), "--cc=#{Shellwords.join(compile)}",
+                 File.join(dir, 'world.ir'), pieces]
+  else
+    # Queue large single-file worlds first to minimize tail latency.
+    jobs.unshift([*compile, '-c', File.join(dir, 'world.c'), '-o', obj])
+  end
   [prefix, obj]
 end
 # nfcast-rb's World, its runtime entries renamed for xp_world.cxx to call
 world_cpp = File.join(work, 'nfcast_rb_world.cpp.o')
 objects << world_cpp
-jobs << [*CXX, '-std=gnu++17', opt, '-w', *defines, *includes,
+jobs << [*CXX_LAUNCHER, *CXX, '-std=gnu++17', opt, '-w', *defines, *includes,
          '-Dmrbbc_user_call=nfcast_world_user_call', '-Dmrbbc_user_yield=nfcast_world_user_yield', '-c',
          File.join(nfcast, 'nfcast_rb_world.cpp'), '-o', world_cpp]
 # Emscripten fetches and builds SDL's ports at their first use, and parallel first uses race on the download
@@ -492,6 +516,39 @@ if WASM
   File.write(warm, "#include <SDL_mixer.h>\n")
   run!(*CC, *defines, '-c', warm, '-o', "#{warm}.o")
 end
+# Overlap native XP tools (mrbc_rb) with the runtime/gem C++ compiles on non-WASM targets.
+xp_tools_thread = unless WASM
+                    FileUtils.mkdir_p(tools_out)
+                    if qbe_target.empty?
+                      FileUtils.cp(lower, File.join(tools_out, 'mrbbc_lower'))
+                    else
+                      jobs << [*CXX, '-std=c++17', '-O2', "-I#{lower_dir}", *tool('XP_TOOLS_LDFLAGS', ''), '-o',
+                               File.join(tools_out, 'mrbbc_lower'), *srcs_lower]
+                    end
+                    inputs = Dir[File.join(NFCXX, '{bc2cpp/tools/{mrbc_rb,bc2cpp,script_world},tests/mrbbc/runtime}/**/*.{rb,c,h}'),
+                                 File.join(NFCXX, 'scripts/pathb-qbe-emit.rb')] + [lower]
+                    if !File.executable?(compiler) || inputs.any? { |f| File.mtime(f) > File.mtime(compiler) }
+                      Thread.new do
+                        qbe = qbe_cmd
+                        unless qbe_target.empty?
+                          # build.rb runs the generator with no target option
+                          qbe = File.join(work, 'qbe-target')
+                          File.write(qbe, "#!/bin/sh\nexec #{Shellwords.escape(qbe_cmd)} -t #{Shellwords.escape(qbe_target)} \"$@\"\n")
+                          File.chmod(0o755, qbe)
+                        end
+                        env = { 'QBE' => qbe, 'BC2CPP_MRBBC_LOWER' => lower }
+                        env['MRBBC_HOST_BACKEND'] = 'posix' if posix_io
+                        if CC.size > 1
+                          # build.rb runs CC as one word
+                          cc = File.join(work, 'tools-cc')
+                          File.write(cc, "#!/bin/sh\nexec #{Shellwords.join(CC)} \"$@\"\n")
+                          File.chmod(0o755, cc)
+                          env['CC'] = cc
+                        end
+                        run!(env, RbConfig.ruby, File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/native/build.rb'), '-o', compiler)
+                      end
+                    end
+                  end
 failures = []
 queue = Queue.new
 jobs.each { |j| queue << j }
@@ -505,6 +562,8 @@ workers = Array.new([Etc.nprocessors, 8].min) do
 end
 workers.each(&:join)
 abort "compile failures (#{failures.size}):\n#{failures.join("\n")}" unless failures.empty?
+# Run pathb-c-split.rb with the full machine after the C++ jobs so it does not compete for CPU/RAM.
+run!(*split_cmd) if split_cmd
 if split_world
   run!(*CC, '-r', '-nostdlib', '-o', File.join(work, 'world.c.o'), "@#{File.join(pieces, 'objects.txt')}")
   FileUtils.rm_rf(pieces)
@@ -533,49 +592,4 @@ if WASM
   run!({ 'BC2CPP_MRBBC_LOWER' => lower }, RbConfig.ruby, File.join(ROOT, 'scripts/mrbbc/xp_tools.rb'), File.dirname(out))
   exit
 end
-
-# 4. The programs the engine runs on a game's scripts (xp_world.cxx), native so that the host needs no Ruby. Put next
-# to the executable (RPGMAKER_XP_TOOLS): mrbc_rb compiled by mrbbc itself (nfcxx's native/build.rb, with its pathb-cg), and the
-# lowerer.
-# XP_TOOLS_QBE_TARGET (a cross build): they are the target's, built with CC and CXX (XP_TOOLS_LDFLAGS added to the
-# lowerer's link), mrbc_rb's assembly pathb-cg's for that target.
-tools_out = ENV.fetch('RPGMAKER_XP_TOOLS', File.join(out, 'xp-tools'))
-qbe_target = ENV['XP_TOOLS_QBE_TARGET'].to_s
-FileUtils.mkdir_p(tools_out)
-if qbe_target.empty?
-  FileUtils.cp(lower, File.join(tools_out, 'mrbbc_lower'))
-else
-  run!(*CXX, '-std=c++17', '-O2', "-I#{lower_dir}", *tool('XP_TOOLS_LDFLAGS', ''), '-o', File.join(tools_out, 'mrbbc_lower'),
-       *srcs_lower)
-end
-compiler = File.join(tools_out, 'mrbc_rb')
-inputs = Dir[File.join(NFCXX, '{bc2cpp/tools/{mrbc_rb,bc2cpp,script_world},tests/mrbbc/runtime}/**/*.{rb,c,h}'),
-             File.join(NFCXX, 'scripts/pathb-qbe-emit.rb')] + [lower]
-if !File.executable?(compiler) || inputs.any? { |f| File.mtime(f) > File.mtime(compiler) }
-  # nfcxx's own code generator (tools/pathb-cg, which takes QBE's command line), built in the work directory so the
-  # submodule stays clean. A host tool: the host's C++ compiler also in a cross build (HOST_CXX, default c++).
-  qbe_cmd = File.join(work, 'pathb-cg')
-  cg_srcs = Dir[File.join(NFCXX, 'tools/pathb-cg/*.cpp')].sort
-  abort 'nfcxx has no tools/pathb-cg: is 3rd/nfcxx checked out?' if cg_srcs.empty?
-  cg_deps = cg_srcs + Dir[File.join(NFCXX, 'tools/pathb-cg/*.h')]
-  if !File.executable?(qbe_cmd) || cg_deps.any? { |f| File.mtime(f) > File.mtime(qbe_cmd) }
-    run!(*Shellwords.split(ENV.fetch('HOST_CXX', 'c++')), '-O2', '-std=c++17', *cg_srcs, '-o', qbe_cmd)
-  end
-  unless qbe_target.empty?
-    # build.rb runs the generator with no target option
-    host_cmd = qbe_cmd
-    qbe_cmd = File.join(work, 'qbe-target')
-    File.write(qbe_cmd, "#!/bin/sh\nexec #{Shellwords.escape(host_cmd)} -t #{Shellwords.escape(qbe_target)} \"$@\"\n")
-    File.chmod(0o755, qbe_cmd)
-  end
-  env = { 'QBE' => qbe_cmd, 'BC2CPP_MRBBC_LOWER' => lower }
-  env['MRBBC_HOST_BACKEND'] = 'posix' if posix_io
-  if CC.size > 1
-    # build.rb runs CC as one word
-    cc = File.join(work, 'tools-cc')
-    File.write(cc, "#!/bin/sh\nexec #{Shellwords.join(CC)} \"$@\"\n")
-    File.chmod(0o755, cc)
-    env['CC'] = cc
-  end
-  run!(env, RbConfig.ruby, File.join(NFCXX, 'bc2cpp/tools/mrbc_rb/native/build.rb'), '-o', compiler)
-end
+xp_tools_thread&.join

@@ -1,0 +1,1 @@
+- **CI / mrbbc:** Split and compile closed-world `gem_test.rb` worlds in parallel via `pathb-c-split.rb` at `-O0`, reuse `CMAKE_{C,CXX}_COMPILER_LAUNCHER` (`sccache`) for native `-c` compiles in `desktop.rb`/`gem_test.rb`, queue large single-file worlds first, and overlap independent codegen/Naraku/`pathb-cg`/`mrbc_rb` builds with lowering and C++ compilation.
