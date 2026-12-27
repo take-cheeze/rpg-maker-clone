@@ -31,7 +31,7 @@ If Wine stops at once, start it with a clean environment:
 |---|---|---|---|
 | `exec_dll` / `getret` | `NScrPlugInMain` | yes | yes |
 | `setlayer`, `lsp n,"*layer"`, `layermessage` | `Initialize`, `Timer`, `Draw`, `Message` | yes | yes |
-| `NSDDLL` / `NSDCall` of Lua | the one it names; the sample `deffont.dll` needs no host | untested | untested |
+| `NSDDLL` / `NSDCall` of Lua | the one it names; the sample `deffont.dll` needs no host | yes | yes |
 | `effect n,99,ms,"name.dll/args"` | `Effect` | yes | no (needs GDI): cross-fades |
 
 - The DLL is in another process: it gets no game window, and cannot reach NScripter's own.

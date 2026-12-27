@@ -52,6 +52,25 @@ __declspec(dllexport) void Draw(unsigned char* pixels, const RECT* rect) {
     }
 }
 
+// NSDCall of NScripter's Lua: B, G, R, A rows. "tint" swaps blue and red of
+// the left half; without a parameter the picture gets see-through downwards.
+__declspec(dllexport) void Paint(unsigned char* pixels,
+                                 int w,
+                                 int h,
+                                 const char* param) {
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {
+      unsigned char* p = pixels + (y * w + x) * 4;
+      if (!param) {
+        p[3] = (unsigned char)(p[3] * (h - y) / h);
+      } else if (strcmp(param, "tint") == 0 && x * 2 < w) {
+        const unsigned char blue = p[0];
+        p[0] = p[2];
+        p[2] = blue;
+      }
+    }
+}
+
 // An effect: the new picture comes in from the left. "crash" faults.
 __declspec(dllexport) void Effect(HDC screen,
                                   HDC,
