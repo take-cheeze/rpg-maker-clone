@@ -2083,10 +2083,40 @@ assert "Renpy::Action unwraps, asks and runs button actions" do
   assert_equal ["low", true, 3, ["map"], 5], [store["mood"], store["persistent.seen"], store["d"]["z"], store["bag"], locals["tab"]]
 end
 
-assert "FileLoad slots and renpy.input" do
-  assert_equal Renpy::AUTO_SLOT, Renpy.file_slot("auto-1")
-  assert_equal 2, Renpy.file_slot(2)
-  assert_nil Renpy.file_slot(99)
+FakePixel = Struct.new(:red, :green, :blue)
+# A 1x2 picture whose pixels say where they are.
+class FakeShot
+  def width
+    1
+  end
+
+  def height
+    2
+  end
+
+  def get_pixel(x, y)
+    FakePixel.new(x + 1, y + 1, 200)
+  end
+end
+
+assert "slot names, their picture and File pages" do
+  assert_equal Renpy::AUTO_SLOT, Renpy::Saves.key("auto-1")
+  assert_equal "2-3", Renpy::Saves.key("2-3")
+  assert_nil Renpy::Saves.key("../x")
+  bytes = Renpy::Saves.bmp(FakeShot.new).bytes
+  assert_equal [66, 77, 62, 0], bytes[0, 4]
+  assert_equal [200, 2, 1, 0, 200, 1, 1, 0], bytes[54..]
+  store = {}
+  Renpy::PyRef.store = store
+  assert_equal "1", Renpy::Expr.value("FilePageName()", store)
+  assert_equal "8", Renpy::Expr.value("FileSlotName(8, 6)", store)
+  Renpy::Python.run([[0, "n = FilePageNext()"], [0, "n()"], [0, "p = FilePageNext(max=2)"]], store)
+  assert_equal "2", store["persistent._file_page"]
+  assert_equal false, Renpy::Expr.value("p.get_sensitive()", store)
+  assert_equal "14", Renpy::Expr.value("FileSlotName(8, 6)", store)
+end
+
+assert "renpy.input" do
   assert_equal "Bo", Renpy::Expr.value('renpy.input("Name?", default="Bob", length=2)', {})
   assert_equal "", Renpy::Expr.value('renpy.input("Name?")', {})
   assert_equal "ab", Renpy::Expr.value('renpy.input("N", "a{b}c", exclude="c{}")', {})

@@ -463,8 +463,10 @@ class RenpyVN
           due = @say_wait <= 0
         end
         if RGSS::Input.trigger?(RGSS::Input::B)
-          # Cancel at a line opens the save picker over the manual slots;
-          # the autosave is not offered, it is rewritten at the next say.
+          # Cancel at a line opens the game's save screen, else the picker
+          # over the manual slots; the autosave is not offered, it is
+          # rewritten at the next say.
+          return open_preferences("save") if Renpy.menu_screen?("save")
           @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save",
                                    { prefs: "Preferences" })
         elsif RGSS::Input.trigger?(RGSS::Input::C) || Pointer.click?
@@ -1014,22 +1016,24 @@ class RenpyVN
 
     # Saves at the line or menu on screen, so loading shows it again: step
     # has already moved @pc past it, and the last rollback record holds it.
-    def save_shown(slot)
+    def save_shown(slot, extra = nil)
       pc = @pc
       @pc = @rollback.last["pc"] unless @rollback.empty?
-      save_state(slot)
+      save_state(slot, extra)
     ensure
       @pc = pc
     end
 
-    def save_state(slot = Renpy::AUTO_SLOT)
+    def save_state(slot = Renpy::AUTO_SLOT, extra = nil)
       Dir.mkdir("#{@project.dir}/#{SAVE_DIR}") unless File.directory?("#{@project.dir}/#{SAVE_DIR}")
       # `define`d names are rebuilt from the script at load, as Ren'Py does.
       vars = []
       @store.each { |name, v| vars.push([name, v]) unless @constants[name] || !Renpy.slot_var?(name, v) }
       # One ref table over the slot, so names sharing a value load sharing it.
+      head = slot_lines(slot, extra)
       refs = Renpy::Expr.shared_refs(vars.map { |nv| nv[1] } + @call_scopes.map { |fr| fr.values.map { |saved| saved[1] } })
       File.open(Renpy.slot_path(@project.dir, slot), "w") do |f|
+        head.each { |l| f.puts l }
         f.puts "pc=#{@pc}"
         @call_stack.each { |v| f.puts "call=#{v}" }
         scope_entries(refs).each { |i, name, repr| f.puts "scope=#{i}:#{name}#{repr.nil? ? '' : ':' + repr}" }
@@ -1112,30 +1116,9 @@ class RenpyVN
     # reads the define itself.
     # Names the `define`s and init blocks (Project#inits) set are constants.
     def init_store
-      # config lists the template's init python appends to.
-      @store = {
-        "config.overlay_screens" => [],
-        "config.statement_callbacks" => [],
-        "config.searchpath" => [],
-        "config.savedir" => "saves",
-        "config.keymap" => {},
-        "config.lint_ignore_redefine" => [],
-        "config.lint_stats_callbacks" => [],
-        "config.renpy_base" => @project.dir,
-        "renpy.session" => Renpy::PyLib.session,
-        "__renpy_statements" => {}
-      }
-      @constants = {
-        "config.overlay_screens" => true,
-        "config.statement_callbacks" => true,
-        "config.searchpath" => true,
-        "config.savedir" => true,
-        "config.keymap" => true,
-        "config.lint_ignore_redefine" => true,
-        "config.lint_stats_callbacks" => true,
-        "config.renpy_base" => true,
-        "renpy.session" => true
-      }
+      @store = { "config.overlay_screens" => [], "__renpy_statements" => {} }.merge(Renpy.config_defaults(@project))
+      @constants = {}
+      @store.each_key { |k| @constants[k] = true unless k.start_with?("__") }
       Renpy.scan_audio(@project).each do |name, file|
         @store["audio.#{name}"] = file
         @constants["audio.#{name}"] = true
@@ -2664,6 +2647,8 @@ class RenpyVN
       @atl.delete(tag)
       drop_kids(spr)
       own = own_steps(@shown_rel[tag])
+      # What the image before it turned the sprite by.
+      spr.angle = 0 if (@turned || {})[tag].nil?
       # A built-in position leaves the rest as the transform before it set it.
       if !own.nil? || !Renpy::TRANSFORMS.key?(t) || (@shown_kept[tag] || []).any? { |k| !Renpy::ATL.only_place?(k) }
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"

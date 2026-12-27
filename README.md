@@ -1076,9 +1076,11 @@
   `ctc_position` nestled/nestled-close/fixed) or the game's `ctc` screen
   shows once a line waits for a click. The mouse
   hovers and clicks screen buttons, menu rows and save slots, and a click
-  advances dialogue.
+  advances dialogue. A game's own `save`/`load` screens (`FileAction`,
+  `FilePage`, `FileTime`, `FileScreenshot`, ...) open from `ShowMenu` and on
+  cancel at a line, with one quick and one automatic slot.
   The game's own `main_menu` (`Start()`/`Start("label")`, `ShowMenu("load")`,
-  `Continue()`/`FileLoad(slot)`, `Quit()`) and
+  `Continue()`/`FileLoad(name)`, `Quit()`) and
   `choice` screens replace the built-in title and menu window when every
   statement in them is supported; a `say` screen whose `what` text is placed
   draws the window background, namebox and name, and the dialogue at its

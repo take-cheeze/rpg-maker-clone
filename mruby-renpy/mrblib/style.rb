@@ -47,7 +47,7 @@ module Renpy
   def self.menu_screen?(name)
     return true if name == "preferences"
     project = PyLib.project
-    return false if project.nil? || %w[save load history].include?(name) || !project.screens.key?(name)
+    return false if project.nil? || name == "history" || !project.screens.key?(name)
     screen_problems(project.screens[name], project.screens).empty?
   end
 
@@ -1181,7 +1181,7 @@ class RenpyVN
       when "QuickSave"
         save_shown(Renpy::QUICK_SLOT)
       when "QuickLoad"
-        quick_load
+        load_over(Renpy::QUICK_SLOT)
       when "MainMenu"
         main_menu_action(args, scope)
       when "ShowMenu"
@@ -1199,15 +1199,19 @@ class RenpyVN
       true
     end
 
-    # Loads the quick slot over the running scene, the way rollback
-    # restores a snapshot.
-    def quick_load
-      st = Renpy.parse_save(@project.dir, Renpy::QUICK_SLOT)
+    # Loads a slot over the running scene, the way rollback restores a
+    # snapshot.
+    def load_over(slot)
+      st = Renpy.parse_save(@project.dir, slot)
       if st.nil?
-        $stderr.puts "[RENPY-LOAD] no save in slot #{Renpy::QUICK_SLOT}"
+        $stderr.puts "[RENPY-LOAD] no save in slot #{slot}"
         return
       end
-      $stderr.puts "[RENPY-LOAD] slot=#{Renpy::QUICK_SLOT} pc=#{st['pc']}"
+      $stderr.puts "[RENPY-LOAD] slot=#{slot} pc=#{st['pc']}"
+      unless @prefs.nil?
+        @prefs.dispose
+        @prefs = nil
+      end
       drop_python("load")
       drop_line
       clear_shown

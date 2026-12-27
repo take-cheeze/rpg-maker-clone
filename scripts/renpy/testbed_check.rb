@@ -33,6 +33,7 @@ load File.join(mrblib, 'style.rb')
 load File.join(mrblib, 'statement.rb')
 load File.join(mrblib, 'pylib.rb')
 load File.join(mrblib, 'stdlib.rb')
+load File.join(mrblib, 'saves.rb')
 load File.join(mrblib, 'model.rb')
 load File.join(mrblib, 'displayable.rb')
 
@@ -727,6 +728,7 @@ Dir.mktmpdir do |tmp|
     "config.keymap" => {},
     "config.lint_ignore_redefine" => [],
     "config.lint_stats_callbacks" => [],
+    "config.save_json_callbacks" => [],
     "config.renpy_base" => tmp,
     "renpy.session" => {},
     "max" => 3, "cap" => 7, "n" => 3, "tag" => "c", "log" => [7], "bonus" => 10
@@ -4185,10 +4187,10 @@ Dir.mktmpdir do |tmp|
     # A line read writes the autosave Continue resumes.
     RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
     press.call(title.call, [RGSS::Input::C])
-    press.call(title.call, [RGSS::Input::DOWN, RGSS::Input::C, RGSS::Input::DOWN, RGSS::Input::C])
+    press.call(title.call, [RGSS::Input::DOWN, RGSS::Input::C])
   end
   element_errors.push "title loads #{loaded.inspect} starts #{started.inspect}" unless loaded == [1] && started == ["ch2"]
-  ["[RENPY-SCREEN] Continue: slot 1 is empty", "[RENPY-SCREEN] FileLoad: slot 2 is empty",
+  ["[RENPY-SCREEN] Continue: slot 1 is empty", "action FileLoad(2): get_sensitive() is false",
    '[RENPY-SCREEN] action SetVariable("seen", True)', '[RENPY-SCREEN] action Start("ch2")'].each do |want_line|
     element_errors.push "title log lacks #{want_line}" unless log.include?(want_line)
   end
@@ -6241,6 +6243,112 @@ Dir.mktmpdir do |tmp|
     puts "  ok: dialogue blocks by identifier, strings, names, Language() and renpy.change_language()"
   else
     tl_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# A game's own save and load screens: pages, times, names, pictures, the
+# overwrite and load prompts, and a load from the title.
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~'RPY')
+    default save_name = "Chapter 1"
+    default n = 1
+    init python:
+        def extra(d):
+            d["n"] = n
+        config.save_json_callbacks.append(extra)
+    screen slots():
+        default page_name = FilePageNameInputValue(pattern="Page {}")
+        vbox:
+            for i in range(1, 3):
+                button:
+                    action FileAction(i)
+                    has vbox
+                    add FileScreenshot(i)
+                    text FileTime(i, format="%Y", empty="empty")
+                    text FileSaveName(i)
+            textbutton "Delete" action FileDelete(1)
+            textbutton "Next" action FilePageNext()
+            textbutton "Prev" action FilePagePrevious()
+            textbutton "Rename" action page_name.Toggle()
+            input value page_name
+            textbutton "Return" action Return()
+    screen save():
+        tag menu
+        use slots
+    screen load():
+        tag menu
+        use slots
+    screen main_menu():
+        vbox:
+            textbutton "Start" action Start()
+            textbutton "Load" action ShowMenu("load")
+    label start:
+        "one"
+        $ n = 5
+        "two"
+        $ renpy.save("7-1", "By script")
+        $ found = [renpy.list_slots(), renpy.can_load("7-1"), renpy.can_load("7-2"), FileJson(1, "n"), FileLoadable(1), renpy.slot_json("7-1")["_save_name"]]
+        "three"
+        return
+  RPY
+  errors = []
+  want = ->(what, got, expected) { errors.push "#{what}: #{got.inspect}" unless got == expected }
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  key = lambda do |s, k|
+    RGSS::Input.key = k
+    s.update
+    RGSS::Input.key = nil
+  end
+  press = lambda do |s, k, row = nil|
+    unless row.nil?
+      view = s.instance_variable_get(:@prefs).instance_variable_get(:@view)
+      act = view.active
+      view.instance_variable_set(:@index, act.index(act.find { |i| view.items[i].action.to_s.include?(row) }))
+    end
+    key.call(s, k)
+  end
+  c = RGSS::Input::C
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    press.call(scene, RGSS::Input::B)
+    press.call(scene, c, "FileAction")
+    press.call(scene, c, "FileAction")
+  end
+  want.call("the save screen", log.include?("[RENPY-SCREEN] menu screen save"), true)
+  want.call("saved", log.include?("[RENPY-SAVE] slot=1-1"), true)
+  want.call("overwrite asks", log.include?("overwrite your save"), true)
+  saved = Renpy::Saves.info(tmp, "1-1")
+  want.call("json", saved[2].values_at("_save_name", "n"), ["Chapter 1", 1])
+  want.call("picture", File.exist?("#{tmp}/save/#{saved[3]}"), true)
+  log = quietly do
+    press.call(scene, RGSS::Input::B)
+    press.call(scene, c, "FilePageNext")
+  end
+  want.call("page", Renpy::PyRef.store["persistent._file_page"], "2")
+  log = quietly do
+    press.call(scene, c, "FilePagePrevious")
+    press.call(scene, RGSS::Input::B)
+    2.times { press.call(scene, c) }
+  end
+  want.call("the calls", Renpy::PyRef.store["found"], [%w[1-1 7-1 auto-1], true, false, 1, true, "By script"])
+  loaded = []
+  log = quietly do
+    title = RenpyVN.game_main_menu(proj, ->(_l) {}, ->(s) { loaded.push(s) })
+    key.call(title, RGSS::Input::DOWN)
+    key.call(title, c)
+    press.call(title, c, "FileAction")
+  end
+  want.call("a load from the title", loaded, ["1-1"])
+  log = quietly { scene.send(:load_over, "1-1") }
+  want.call("loaded over the game", log.include?("[RENPY-DIALOGUE] one") && Renpy::PyRef.store["n"] == 1, true)
+  if errors.empty?
+    puts "== a game's save and load screens"
+    puts "  ok: File* actions and functions, pages, pictures, JSON, prompts, renpy.save/list_slots/can_load, loads from game and title"
+  else
+    errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

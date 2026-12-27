@@ -1537,14 +1537,6 @@ module Renpy
     v > 255 ? 255 : v
   end
 
-  # The save slot FileLoad(name) loads: a slot number as the pickers list
-  # them (1 is the autosave), "auto-1" / "quick-1" the autosave; nil if
-  # there is no such slot.
-  def self.file_slot(v)
-    return AUTO_SLOT if v.is_a?(String) && v.match?(/\A(auto|quick)-1\z/)
-    v = v.to_i if v.is_a?(String) && v.match?(/\A\d+\z/)
-    v.is_a?(Integer) && v >= 1 && v <= SAVE_SLOTS ? v : nil
-  end
   # ---- end of screen elements
 
   # The items a choice screen gets: one object per row with its caption
@@ -1558,11 +1550,18 @@ module Renpy
     out
   end
 
+  # config values a game's init code reads or appends to.
+  def self.config_defaults(project)
+    { "config.statement_callbacks" => [], "config.searchpath" => [], "config.savedir" => "saves", "config.keymap" => {},
+      "config.lint_ignore_redefine" => [], "config.lint_stats_callbacks" => [], "config.save_json_callbacks" => [],
+      "config.renpy_base" => project.dir, "renpy.session" => PyLib.session }
+  end
+
   # The store the title screen reads before any game runs: persistent
   # fields, the init code and `default`s.
   def self.title_store(project)
     PyLib.bind_scene(project, nil)
-    store = { "main_menu" => true, "_in_replay" => nil, "config.overlay_screens" => [] }
+    store = { "main_menu" => true, "_in_replay" => nil, "config.overlay_screens" => [] }.merge(config_defaults(project))
     load_persistent(project.dir, store)
     scan_audio(project).each { |name, file| store["audio.#{name}"] = file }
     project.inits.each do |kind, s|
@@ -2474,7 +2473,7 @@ class RenpyVN
   # The game's `screen main_menu()` as the title: Start() runs the game,
   # ShowMenu("load") opens the Load slot picker, Quit() ends the run.
   class ScreenMenuScene
-    ACTIONS = (%w[Start ShowMenu Quit NullAction Continue FileLoad Preference Language] + Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
+    ACTIONS = (%w[Start ShowMenu Quit NullAction Continue Preference Language] + Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
 
     # on_start takes the Start("label") argument (nil: start).
     def initialize(project, screen, store, on_start, on_load)
@@ -2532,7 +2531,9 @@ class RenpyVN
         return
       end
       unless @prefs.nil?
-        @prefs = nil unless @prefs.update.nil?
+        open = @prefs
+        done = open.update
+        @prefs = nil if !done.nil? && @prefs.equal?(open)
         return
       end
       it = @view.update
@@ -2556,13 +2557,14 @@ class RenpyVN
           @view.dispose
           @on_start.call(label)
           return
-        when "Continue", "FileLoad"
-          return if load_named(name, args, it.scope)
+        when "Continue"
+          return if load_slot(Renpy::AUTO_SLOT)
         when "ShowMenu"
           to = Renpy.literal_of(args[0].to_s)
-          if to != "load"
+          if Renpy.menu_screen?(to)
             @prefs = PrefsMenu.new(@project, @store, lambda { |src| ScreenMenuScene.checked?(@store, src) },
                                    lambda { |n, v| Renpy.title_change(@project, @store, n, v) }, nil, to)
+            @prefs.on_load = lambda { |slot| load_slot(slot) }
           else
             @picker = SlotPicker.new(@project, (1..Renpy::SAVE_SLOTS).to_a, "Load")
           end
@@ -2581,7 +2583,9 @@ class RenpyVN
         when "NullAction"
           nil
         else
-          next unless Renpy::PyLib.run_action(name, args, it.scope).nil?
+          r = Renpy::PyLib.run_action(name, args, it.scope)
+          return load_slot(r[1]) if !r.nil? && r[0] == :load
+          next unless r.nil?
           $stderr.puts "[RENPY-SCREEN] action #{name}: not supported at the title; ignored"
         end
       end
@@ -2603,20 +2607,10 @@ class RenpyVN
       end
     end
 
-    # Continue() resumes the autosave, FileLoad(name) the slot it names.
-    # Returns whether the title was left; an empty slot keeps it.
-    def load_named(name, args, scope)
-      slot = Renpy::AUTO_SLOT
-      if name == "FileLoad"
-        v = args.empty? ? nil : Renpy::Expr.value(args[0], scope)
-        slot = Renpy.file_slot(v)
-        if slot.nil?
-          $stderr.puts "[RENPY-SCREEN] FileLoad: no slot #{Renpy::Expr.repr(v)}"
-          return false
-        end
-      end
+    # Leaves the title for a slot; false when it is empty.
+    def load_slot(slot)
       unless Renpy.parse_save(@project.dir, slot)
-        $stderr.puts "[RENPY-SCREEN] #{name}: slot #{slot} is empty"
+        $stderr.puts "[RENPY-SCREEN] Continue: slot #{slot} is empty"
         return false
       end
       @view.dispose
@@ -2875,7 +2869,7 @@ class RenpyVN
         screen_action(name, args, scope)
         nil
       when "ShowMenu"
-        if Renpy.show_menu_screen(args) == "save" && @picker.nil?
+        if Renpy.show_menu_screen(args) == "save" && @picker.nil? && !Renpy.menu_screen?("save")
           @picker = SlotPicker.new(@project, (Renpy::AUTO_SLOT + 1..Renpy::SAVE_SLOTS).to_a, "Save")
         elsif !run_control_action(name, args)
           $stderr.puts "[RENPY-SCREEN] action #{shown}: not supported; ignored"

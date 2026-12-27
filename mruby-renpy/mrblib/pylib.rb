@@ -76,7 +76,7 @@ module Renpy
                datetime.datetime.today os.path.join os.path.basename os.path.dirname os.path.split
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
                renpy.error renpy.python.py_eval renpy.seen_label
-               time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.list_saved_games renpy.redraw renpy.timeout
+               time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.redraw renpy.timeout
                renpy.restart_interaction renpy.register_statement renpy.register_shader renpy.curry renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null achievement.has achievement.sync].freeze
 
     # Version tuple games gate features on; the headless SDK bed is the 8.3 series.
@@ -103,6 +103,11 @@ module Renpy
 
     def self.scene
       @audio
+    end
+
+    # The menu screen open, as renpy.current_screen() has it there.
+    class << self
+      attr_accessor :menu_name
     end
 
     def self.project
@@ -199,6 +204,8 @@ module Renpy
       return [true, StdLib.value(mixin)] if StdLib.key?(mixin) && (mixin == name || name.start_with?("renpy."))
       return [true, function_value(name)] if name.start_with?("renpy.") && call?(name)
       return [true, ignore_event] if name == "renpy.IgnoreEvent"
+      return [true, scene.nil?] if name == "main_menu"
+      return [true, nil] if name == "_in_replay"
       # What `menu` may be set to.
       return [true, function_value(name)] if name == "nvl_menu" || name == "renpy.display_menu"
       return [true, RENPY_VERSION.join(".")] if name == "renpy.version_only"
@@ -231,6 +238,7 @@ module Renpy
         unless key.nil?
           return [true, game_dir] if key == "gamedir" && !@project.nil?
           return [true, @project.dir] if key == "basedir" && !@project.nil?
+          return [true, Saves::CONFIG[key]] if Saves::CONFIG.key?(key) && !(PyRef.store || {}).key?("config.#{key}")
           return [true, Expr.lookup("config.#{key}", store)] if mod == "renpy"
         end
       end
@@ -841,11 +849,15 @@ module Renpy
         make_delta(days, whole, us)
       else
         Expr.want_args("datetime.#{fn}", args, 0, 0)
-        t = Time.now
-        days = days_of(t.year, t.month, t.day)
-        return PyNative.new(:date, { days: days }) if fn == "date.today"
-        make_datetime(days, t.hour * 3600 + t.min * 60 + t.sec, t.usec)
+        t = local_time(Time.now)
+        fn == "date.today" ? PyNative.new(:date, { days: t.data[:days] }) : t
       end
+    end
+
+    # The datetime of a Time or of seconds since the epoch.
+    def self.local_time(t)
+      t = Time.at(t) if t.is_a?(Numeric)
+      make_datetime(days_of(t.year, t.month, t.day), t.hour * 3600 + t.min * 60 + t.sec, t.usec)
     end
 
     def self.date_args(args, kw, names)
@@ -1148,10 +1160,6 @@ module Renpy
       when "renpy.list_files"
         Expr.want_args(name, args, 0, 1)
         list_game_files
-      when "renpy.list_saved_games"
-        # Headless bed has no save slots; the load/save screen shows empty.
-        Expr.want_args(name, args, 0, 2)
-        []
       when "achievement.has"
         Expr.want_args(name, args, 1, 1)
         false
@@ -1238,7 +1246,7 @@ module Renpy
       found, f = Expr.resolve(name, scope)
       found, f = [true, StdLib.value(name)] if !found && StdLib.key?(name) && !StdLib::NATIVE.include?(name)
       return nil unless found
-      if !args.nil? && f.is_a?(PyFunc)
+      if !args.nil? && (f.is_a?(PyFunc) || f.is_a?(PyMethod))
         # A function that makes the action (CycleVariable, a game's own).
         ok, obj = in_screen(scope, name) { Expr.value("#{name}(#{args.join(', ')})", scope) }
         return ok ? held_action(obj, scope) : nil
@@ -1309,6 +1317,7 @@ module Renpy
       name = s[/\A[A-Za-z_][\w.]*/]
       return nil if name.nil?
       found, f = Expr.resolve(name, scope)
+      found, f = [true, StdLib.value(name)] if !found && StdLib.key?(name)
       return nil unless found || DISP_CALLS.include?(name) || IMAGE_CALLS.include?(name) || name == "GLTFModel"
       return nil if found && !(f.is_a?(PyClass) || f.is_a?(PyInstance) || f.is_a?(PyFunc) || (f.is_a?(PyNative) && displayable?(f)))
       v = Expr.value(s, scope)

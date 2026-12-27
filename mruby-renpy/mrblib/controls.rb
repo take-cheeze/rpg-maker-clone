@@ -1419,7 +1419,15 @@ class RenpyVN
       open(name)
     end
 
+    # What a load from the title does with its slot.
+    attr_writer :on_load
+
+    def refresh
+      @view.refresh(@store)
+    end
+
     def open(name)
+      Renpy::PyLib.menu_name = name
       if name != "preferences"
         @view = make_view(@project.screens[name], @checked)
         $stderr.puts "[RENPY-SCREEN] menu screen #{name}"
@@ -1472,6 +1480,11 @@ class RenpyVN
         else
           r = Renpy::PyLib.run_action(name, args, it.scope)
           done = true if !r.nil? && r[0] == :return
+          if !r.nil? && r[0] == :load
+            close
+            @on_load.call(r[1])
+            return :close
+          end
         end
       end
       return close if done
@@ -1487,6 +1500,7 @@ class RenpyVN
 
     def close
       @view.dispose
+      Renpy::PyLib.menu_name = nil
       $stderr.puts "[RENPY-PREFS] closed"
       :close
     end
@@ -1594,9 +1608,11 @@ class RenpyVN
 
     def open_preferences(name = "preferences")
       return unless @prefs.nil?
+      take_screenshot
       @prefs = PrefsMenu.new(@project, @store, lambda { |src| action_checked?(src) },
                              lambda { |pref, v| change_preference(pref, v) },
                              lambda { |act, args, scope| menu_screen_action(act, args, scope) }, name)
+      @prefs.on_load = lambda { |slot| load_over(slot) }
     end
 
     def menu_screen_action(act, args, scope)
@@ -1610,6 +1626,8 @@ class RenpyVN
     def update_prefs
       return if @prefs.update.nil?
       @prefs = nil
+      @shot.dispose unless @shot.nil?
+      @shot = nil
       @overlays.each { |v| v.refresh(@store) }
     end
 

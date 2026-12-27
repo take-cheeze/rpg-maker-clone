@@ -356,6 +356,230 @@ class GenericValue(BarValue, FieldEquality):
     def get_style(self):
         return self.style, 'v' + self.style
 
+def _slotname(name, page=None, slot=False):
+    if slot:
+        return name
+    page = renpy._file_page() if page is None else page
+    callback = renpy._config('file_slotname_callback')
+    size = renpy._config('linear_saves_page_size')
+    if size is not None and str(page).isdigit() and str(name).isdigit():
+        return str((int(page) - 1) * size + int(name))
+    if callback is not None:
+        return callback(str(page), str(name))
+    return str(page) + '-' + str(name)
+
+def FileCurrentPage():
+    return renpy._file_page()
+
+def FileUsedSlots(page=None, highest_first=True):
+    names = renpy.list_slots(_slotname('[0-9]+', page))
+    return sorted([int(n.partition('-')[2]) for n in names], reverse=highest_first)
+
+def FileLoadable(name, page=None, slot=False):
+    return renpy.can_load(_slotname(name, page, slot))
+
+def FileScreenshot(name, empty=None, page=None, slot=False):
+    shot = renpy.slot_screenshot(_slotname(name, page, slot))
+    if shot is not None:
+        return shot
+    if empty is not None:
+        return empty
+    return Null(renpy._config('thumbnail_width'), renpy._config('thumbnail_height'))
+
+def FileTime(name, format='%b %d, %H:%M', empty='', page=None, slot=False):
+    mtime = renpy.slot_mtime(_slotname(name, page, slot))
+    return empty if mtime is None else renpy._file_time(format, mtime)
+
+def FileJson(name, key=None, empty=None, missing=None, page=None, slot=False):
+    json = renpy.slot_json(_slotname(name, page, slot))
+    if json is None:
+        return empty
+    return json if key is None else json.get(key, missing)
+
+def FileSaveName(name, empty='', page=None, slot=False):
+    return FileJson(name, '_save_name', empty=empty, missing=empty, page=page, slot=slot)
+
+def FileNewest(name, page=None, slot=False):
+    return renpy.newest_slot('[0-9]+') == _slotname(name, page, slot)
+
+def _unused_slot(page):
+    n = int(time.time())
+    while renpy.can_load(_slotname(n, page)):
+        n += 1
+    return n
+
+class FileSave(Action, DictEquality):
+    def __init__(self, name, confirm=True, newest=True, page=None, cycle=False, slot=False, action=None):
+        self.name = _unused_slot(page) if name is None else name
+        self.confirm = confirm
+        self.page = page
+        self.slot = slot
+        self.action = action
+    def __call__(self):
+        if not self.get_sensitive():
+            return
+        fn = _slotname(self.name, self.page, self.slot)
+        if self.confirm and renpy.can_load(fn):
+            renpy._ask(renpy._layout('OVERWRITE_SAVE'), FileSave(self.name, confirm=False, page=self.page, slot=self.slot, action=self.action), None)
+            return
+        renpy.save(fn, renpy._save_name())
+        renpy.restart_interaction()
+        return renpy.run(self.action)
+    def get_sensitive(self):
+        page = renpy._file_page() if self.page is None else self.page
+        return renpy._can_save() and (self.slot or page != 'auto')
+    def get_selected(self):
+        return bool(self.confirm) and FileNewest(self.name, self.page, self.slot)
+
+class FileLoad(Action, DictEquality):
+    def __init__(self, name, confirm=True, page=None, newest=True, cycle=False, slot=False):
+        self.name = _unused_slot(page) if name is None else name
+        self.confirm = confirm
+        self.page = page
+        self.newest = newest
+        self.slot = slot
+    def __call__(self):
+        if not self.get_sensitive():
+            return
+        if self.confirm and renpy._can_save():
+            renpy._ask(renpy._layout('LOADING'), FileLoad(self.name, confirm=False, page=self.page, slot=self.slot), None)
+            return
+        renpy.load(_slotname(self.name, self.page, self.slot))
+    def get_sensitive(self):
+        return FileLoadable(self.name, self.page, self.slot)
+    def get_selected(self):
+        return bool(self.confirm and self.newest) and FileNewest(self.name, self.page, self.slot)
+
+class FileDelete(Action, DictEquality):
+    def __init__(self, name, confirm=True, page=None, slot=False):
+        self.name = name
+        self.confirm = confirm
+        self.page = page
+        self.slot = slot
+    def __call__(self):
+        if not self.get_sensitive():
+            return
+        if self.confirm:
+            renpy._ask(renpy._layout('DELETE_SAVE'), FileDelete(self.name, False, self.page, self.slot), None)
+            return
+        renpy.unlink_save(_slotname(self.name, self.page, self.slot))
+        renpy.restart_interaction()
+    def get_sensitive(self):
+        return FileLoadable(self.name, self.page, self.slot)
+
+def FileAction(name, page=None, **kwargs):
+    if renpy._menu_name() == 'load':
+        return FileLoad(name, page=page, **kwargs)
+    return FileSave(name, page=page, **kwargs)
+
+class FilePage(Action, DictEquality):
+    def __init__(self, page):
+        self.page = str(page)
+    def __call__(self):
+        renpy._file_page(self.page)
+        renpy.restart_interaction()
+    def get_selected(self):
+        return self.page == renpy._file_page()
+
+def FilePageName(auto='a', quick='q'):
+    page = renpy._file_page()
+    return quick if page == 'quick' else auto if page == 'auto' else page
+
+def FileSlotName(slot, slots_per_page, auto='a', quick='q', format='%s%d'):
+    page = renpy._file_page()
+    if page == 'quick' or page == 'auto':
+        return format % (quick if page == 'quick' else auto, slot)
+    return format % ('', (int(page) - 1) * slots_per_page + slot)
+
+class FilePageNext(Action, DictEquality):
+    def __init__(self, max=None, wrap=False, auto=True, quick=True):
+        auto = auto and renpy._config('has_autosave')
+        quick = quick and renpy._config('has_quicksave')
+        page = renpy._file_page()
+        if page == 'auto':
+            page = 'quick' if quick else '1'
+        elif page == 'quick':
+            page = '1'
+        elif max is not None and int(page) + 1 > max:
+            page = None if not wrap else 'auto' if auto else 'quick' if quick else '1'
+        else:
+            page = str(int(page) + 1)
+        self.page = page
+    def __call__(self):
+        if self.page is not None:
+            renpy._file_page(self.page)
+            renpy.restart_interaction()
+    def get_sensitive(self):
+        return self.page is not None
+
+class FilePagePrevious(Action, DictEquality):
+    def __init__(self, max=None, wrap=False, auto=True, quick=True):
+        auto = auto and renpy._config('has_autosave')
+        quick = quick and renpy._config('has_quicksave')
+        last = str(max) if wrap and max is not None else None
+        page = renpy._file_page()
+        if page == 'auto':
+            page = last
+        elif page == 'quick':
+            page = 'auto' if auto else last
+        elif page == '1':
+            page = 'quick' if quick else 'auto' if auto else last
+        else:
+            page = str(int(page) - 1)
+        self.page = page
+    def __call__(self):
+        if self.page is not None:
+            renpy._file_page(self.page)
+            renpy.restart_interaction()
+    def get_sensitive(self):
+        return self.page is not None
+
+class _InputToggle(Action, DictEquality):
+    def __init__(self, value, on):
+        self.value = value
+        self.on = on
+    def __call__(self):
+        self.value.default = not self.value.default if self.on is None else self.on
+        renpy.restart_interaction()
+    def get_sensitive(self):
+        return self.value.editable
+
+class FilePageNameInputValue(InputValue, DictEquality):
+    def __init__(self, pattern='Page {}', auto='Automatic saves', quick='Quick saves', page=None, default=False):
+        self.pattern = pattern
+        self.auto = auto
+        self.quick = quick
+        self._page = page
+        self.default = default
+    def get_page(self):
+        return renpy._file_page() if self._page is None else str(self._page)
+    @property
+    def editable(self):
+        return self.get_page().isdigit()
+    def get_text(self):
+        page = self.get_page()
+        if page == 'auto':
+            return __(self.auto)
+        if page == 'quick':
+            return __(self.quick)
+        name = renpy._file_page_name(page)
+        return __(self.pattern).format(page) if name is None or (not self.default and not name.strip()) else name
+    def set_text(self, s):
+        if self.editable:
+            renpy._file_page_name(self.get_page(), None if s == __(self.pattern).format(self.get_page()) else s)
+    def enter(self):
+        self.default = False
+    def Toggle(self):
+        return _InputToggle(self, None)
+    def Enable(self):
+        return _InputToggle(self, True)
+    def Disable(self):
+        return _InputToggle(self, False)
+
+class FileTakeScreenshot(Action, DictEquality):
+    def __call__(self):
+        renpy.take_screenshot()
+
 class DictValue(GenericValue):
     def __init__(self, dict, key, *args, **kwargs):
         self.setup(dict, key, *args, **kwargs)
@@ -445,11 +669,14 @@ screen notify(message):
                     clear_keymap_cache set_autoreload].map { |n| "renpy.#{n}" }.freeze
     # Calls that need no running game.
     PROJECT_CALLS = %w[file open_file notl_file has_label has_screen has_image get_all_labels list_images loadable exists open_url log substitute run
-                       is_selected is_sensitive _not_action can_load].map { |n| "renpy.#{n}" }.freeze
+                       is_selected is_sensitive _not_action can_load load unlink_save copy_save rename_save
+                       list_slots list_saved_games newest_slot slot_mtime slot_json slot_screenshot _file_page _file_page_name
+                       _file_time
+                       _config _layout _menu_name _save_name _can_save].map { |n| "renpy.#{n}" }.freeze
     # Calls the running scene answers (PlayScene#engine_call).
     SCENE_CALLS = %w[notify get_screen current_screen get_screen_variable set_screen_variable showing get_attributes
                      get_showing_tags get_skipping is_skipping in_rollback can_rollback block_rollback get_physical_size quit
-                     vibrate save_persistent dynamic invoke_in_new_context end_interaction _run_native _native_selected
+                     vibrate save take_screenshot save_persistent dynamic invoke_in_new_context end_interaction _run_native _native_selected
                      _native_sensitive _ask _get_volume _set_volume _get_mute _set_mute _get_name
                      _set_name].map { |n| "renpy.#{n}" }.freeze
     # Calls that are statements of the running block (PlayScene#python_hook);
@@ -468,6 +695,7 @@ screen notify(message):
       when "renpy.end_interaction" then raise ScreenLeave.new(:return, args[0])
       when "renpy.invoke_in_new_context" then Python.call_value(args[0], args[1..], kw.to_a, store)
       when "renpy.quit" then exit
+      when "renpy._ask" then $stderr.puts("[RENPY-CONFIRM] #{args[0].inspect}: no prompt at the title; not done")
       when "renpy.get_physical_size" then [RGSS::Graphics.width, RGSS::Graphics.height]
       when "renpy._get_volume" then Renpy.pref_volume(store, mixer(args[0]))
       when "renpy._get_mute" then Renpy.pref_muted?(store, mixer(args[0]))
@@ -483,6 +711,7 @@ screen notify(message):
 
     def self.project_call(name, args, kw, store)
       project = PyLib.project
+      return Saves.call(name[6..], args, kw, project) if Saves::CALLS.include?(name)
       case name
       when "renpy.run"
         run(args[0], store)
@@ -496,9 +725,6 @@ screen notify(message):
       when "renpy.has_label" then !project.nil? && project.labels.key?(args[0])
       when "renpy.get_all_labels" then project.nil? ? [] : project.labels.keys
       when "renpy.has_screen" then !project.nil? && project.screens.key?(args[0])
-      when "renpy.can_load"
-        slot = Renpy.file_slot(args[0])
-        !project.nil? && !slot.nil? && !Renpy.parse_save(project.dir, slot).nil?
       when "renpy.loadable", "renpy.exists"
         return false if project.nil?
         dir = args[1] || kw["directory"]
@@ -648,6 +874,14 @@ class RenpyVN
       when "quit" then exit
       when "vibrate"
         $stderr.puts "[RENPY] vibrate(#{Renpy::Expr.repr(args[0])}): nothing here vibrates"
+      when "save"
+        key = Renpy::Saves.key(args[0])
+        raise Renpy::ExprError, "renpy.save(#{Renpy::Expr.repr(args[0])}): not a slot name" if key.nil?
+        save_shown(key, args[1] || kw["extra_info"])
+        nil
+      when "take_screenshot"
+        take_screenshot
+        nil
       when "save_persistent"
         Renpy.save_persistent(@project.dir, @store)
         nil
@@ -727,6 +961,7 @@ class RenpyVN
       run = lambda do |act|
         r = act.nil? ? nil : with_action_view(view) { Renpy::PyLib.run_objects(act, store) }
         end_with(action_ending(r)) unless r.nil?
+        @prefs.refresh unless @prefs.nil?
       end
       ask_message(Renpy.interpolate(prompt.to_s, @store), lambda { run.call(yes) }, lambda { run.call(no) })
       nil
@@ -749,6 +984,9 @@ class RenpyVN
         @constants.delete("_return")
         :return
       when :ending then r[1]
+      when :load
+        load_over(r[1])
+        nil
       when :jump, :call then label_ending(r[0], r[1])
       end
     end
