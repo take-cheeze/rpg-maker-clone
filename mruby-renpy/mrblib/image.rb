@@ -599,10 +599,10 @@ class RenpyVN
     # The name a show displays: with its tag showing, remembered from a say
     # (or layered), the asked attributes replace those
     # (Renpy.resolve_attributes). nil skips an ambiguous show.
-    def show_name(name, tag)
+    def show_name(name, tag, key = tag)
       # `show expression "x.png"` names a file, not attributes.
       return name if @show_exact || name.start_with?("expression ") || name.include?('"') || name.include?("'")
-      shown = shown_name(tag)
+      shown = shown_name(key)
       mem = shown.nil? ? (@say_attrs || {})[tag] : nil
       cur = mem.nil? ? shown : ([tag] + mem).join(" ")
       words = name.split[1..]
@@ -1117,7 +1117,7 @@ class RenpyVN
       kids = []
       bodies.each_with_index do |body, i|
         first = Renpy::ATL.first_child(body)
-        k = @atl_pick.nil? ? RGSS::Sprite.new(@viewport) : RGSS::Sprite.new
+        k = @atl_pick.nil? ? layer_sprite(@shown.keys.find { |t| @shown[t].equal?(spr) } || "") : RGSS::Sprite.new
         k.z = spr.z
         kid_child(k, first.nil? ? nil : first[1], @atl_pick)
         if k.bitmap.nil?
@@ -1534,8 +1534,8 @@ class RenpyVN
       kind = kind.to_s
       what = kind == "camera" ? "camera" : "show layer"
       layer = text.split[0] || "master"
-      unless LAYERS_DRAWN.include?(layer)
-        $stderr.puts "[RENPY] #{what} #{layer}: only the master and screens layers are drawn here; not applied"
+      unless Renpy.all_layers(@store).include?(layer)
+        $stderr.puts "[RENPY] #{what} #{layer}: no such layer; not applied"
         return
       end
       players = []
@@ -1612,10 +1612,10 @@ class RenpyVN
 
     # scene drops the master layer's `show layer` transform
     # (config.scene_clears_layer_at_list); the camera stays.
-    def scene_clears_layer
-      tf = (@layer_tf || {})["master"]
+    def scene_clears_layer(layer = "master")
+      tf = (@layer_tf || {})[layer]
       return if tf.nil? || tf.delete("show_layer").nil?
-      $stderr.puts "[RENPY-LAYER] master: scene clears the show layer transform"
+      $stderr.puts "[RENPY-LAYER] #{layer}: scene clears the show layer transform"
     end
 
     # The layer's map [a, b, tx, ty, alpha]: a layer point (x, y) lands at
@@ -1654,17 +1654,16 @@ class RenpyVN
       [a, b, cx - (a * w / 2.0 - b * h / 2.0), cy - (b * w / 2.0 + a * h / 2.0), alpha]
     end
 
-    # The sprites a layer draws: master's background and image tags, the
+    # The sprites a layer draws: its image tags, master's background, the
     # screens layer's drawn screens (called, shown, choice and overlays).
     def layer_sprites(layer)
-      if layer == "master"
-        sprites = [@bg] + @shown.values
-        @hiding.each_value { |entry| sprites.push(entry[0]) } unless @hiding.nil?
-        # A `contains` child drawn for a transition has its pictures ([3]).
-        (@atl_kids || []).each { |rec| rec[2].each { |k, _| sprites.push(k) } if rec[3].nil? }
-        return sprites
-      end
-      out = []
+      out = keys_on(layer).map { |k| @shown[k] }
+      out.unshift(@bg) if layer == "master"
+      @hiding.each_value { |entry| out.push(entry[0]) if key_layer(entry[2]) == layer } unless @hiding.nil?
+      # A `contains` child drawn for a transition has its pictures ([3]).
+      kids = (@atl_kids || []).select { |rec| rec[3].nil? && out.any? { |s| s.equal?(rec[0]) } }
+      kids.each { |rec| rec[2].each { |k, _| out.push(k) } }
+      return out unless layer == "screens"
       ([@screen_call, @choice_view] + @screens_shown.values + (@overlays || []) + (@screens_leaving || [])).uniq.each do |v|
         out.concat(v.sprites) if v.is_a?(ScreenView)
       end
@@ -1688,7 +1687,7 @@ class RenpyVN
       staged = []
       lit = []
       blurred = []
-      LAYERS_DRAWN.each do |layer|
+      layers_drawn.each do |layer|
         sp = layer_space(layer)
         next if sp.nil? && ((@layer_tf || {})[layer] || {}).empty?
         @layer_saved ||= []
@@ -1796,7 +1795,7 @@ class RenpyVN
       saved = @layer_saved
       return if saved.nil?
       @layer_saved = nil
-      live = layer_sprites("master") + layer_sprites("screens")
+      live = layers_drawn.flat_map { |l| layer_sprites(l) }
       (@blurred || {}).each_value do |r|
         spr = r[:spr]
         spr.visible = false

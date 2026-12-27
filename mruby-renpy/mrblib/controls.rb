@@ -167,6 +167,7 @@ class RenpyVN
         vars.push([name, Renpy::Python.snapshot(v, memo)]) unless @constants[name] || Renpy.unrolled?(name)
       end
       @rollback.push({ "pc" => @pc, "call" => @call_stack.dup, "bg" => @bg_rel, "shown" => @shown_rel.to_a,
+                       "z" => @shown.transform_values(&:z),
                        "at" => @shown_at.to_a, "from" => @shown_from.to_a, "kept" => @shown_kept.to_a, "vars" => vars, "live" => true, "nvl" => @nvl_lines.dup, "nvl_on" => @nvl_on,
                        "last_say" => @last_say, "history" => @history_count, "scope" => scope_entries,
                        "music" => music_state, "chans" => channel_state, "voice" => @voice_next, "screens" => screen_state,

@@ -1628,7 +1628,8 @@ module Renpy
   # config values a game's init code reads or appends to.
   def self.config_defaults(project)
     { "config.statement_callbacks" => [], "config.searchpath" => [], "config.savedir" => "saves", "config.keymap" => {},
-      "config.lint_ignore_redefine" => [], "config.lint_stats_callbacks" => [], "config.save_json_callbacks" => [],
+      "config.lint_ignore_redefine" => [], "config.layers" => LAYERS[1..4], "config.tag_layer" => {},
+      "config.lint_stats_callbacks" => [], "config.save_json_callbacks" => [],
       "config.renpy_base" => project.dir, "renpy.session" => PyLib.session }
   end
 

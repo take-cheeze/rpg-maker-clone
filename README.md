@@ -1115,6 +1115,7 @@
   menus are logged as not supported. Bars follow a mouse drag. `SetVoiceMute`,
   `ToggleVoiceMute`, `VoiceReplay` and `PlayCharacterVoice` work, and the
   built-in title has a Preferences row.
+- Images go on any layer (`onlayer`, `config.tag_layer`, `renpy.add_layer`).
 - Labels take parameters (`label greet(name, polite=True):`, bound for the
   call and restored at its return, also after a rollback or a load); `call`/`jump expression`, `call ... from`,
   menu captions, `menu name:` and local labels (`label .x:`, `jump .x`) work.

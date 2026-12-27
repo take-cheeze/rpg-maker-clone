@@ -1718,6 +1718,9 @@ module Renpy
         when "at"
           tag, name = v.split(":", 2)
           state["at"].push([tag, name])
+        when "z"
+          tag, z = v.split(":", 2)
+          (state["z"] ||= {})[tag] = z.to_i
         when "from"
           # The built-in position a tag's ATL transform started from.
           tag, name = v.split(":", 2)

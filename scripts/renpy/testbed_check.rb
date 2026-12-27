@@ -729,6 +729,8 @@ Dir.mktmpdir do |tmp|
     "config.savedir" => "saves",
     "config.keymap" => {},
     "config.lint_ignore_redefine" => [],
+    "config.layers" => %w[master transient screens overlay],
+    "config.tag_layer" => {},
     "config.lint_stats_callbacks" => [],
     "config.save_json_callbacks" => [],
     "config.renpy_base" => tmp,
@@ -3595,7 +3597,7 @@ LAYER_STATE_SRC = <<~RPY
       camera:
           zoom 2.0
       show layer screens at drift
-      show layer overlay at drift
+      show layer nowhere at drift
       "One."
       "Two."
       scene
@@ -3619,7 +3621,7 @@ Dir.mktmpdir do |tmp|
   end
   map = ->(sc) { sc.send(:layer_map, "master").map { |v| v.round(3) } }
   log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
-  ls_errors.push "overlay layer applied" unless log.include?("[RENPY] show layer overlay: only the master and screens layers are drawn here; not applied")
+  ls_errors.push "unknown layer applied" unless log.include?("[RENPY] show layer nowhere: no such layer; not applied")
   quietly { 20.times { scene.update } }
   press.call(RGSS::Input::C)
   # Saved at "Two." after 20 frames: the drift is a third of the way, under the 2x camera.
@@ -6350,6 +6352,70 @@ Dir.mktmpdir do |tmp|
   if errors.empty?
     puts "== a game's save and load screens"
     puts "  ok: File* actions and functions, pages, pictures, JSON, prompts, renpy.save/list_slots/can_load, loads from game and title"
+  else
+    errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# Images on other layers than master.
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game/images")
+  %w[red green blue].each { |n| File.binwrite("#{tmp}/game/images/#{n}.png", "x") }
+  File.write("#{tmp}/game/script.rpy", <<~'RPY')
+    init python:
+        renpy.add_layer("near", above="master")
+        config.tag_layer["blue"] = "near"
+    transform half:
+        zoom .5
+    label start:
+        show red
+        show red onlayer top
+        show green onlayer near zorder 2
+        show blue
+        $ seen = [renpy.get_showing_tags("near"), renpy.showing("red", layer="top"), renpy.showing("green"), renpy.showing("blue")]
+        "one"
+        show layer near at half
+        scene
+        "two"
+        hide red onlayer top
+        $ renpy.show("red", layer="overlay")
+        scene onlayer near
+        "three"
+        "four"
+        return
+  RPY
+  errors = []
+  want = ->(what, got, expected) { errors.push "#{what}: #{got.inspect}, not #{expected.inspect}" unless got == expected }
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  shown = -> { scene.instance_variable_get(:@shown).transform_values(&:z) }
+  on = []
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    3.times do
+      on.push(shown.call)
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+  end
+  step = RenpyVN::PlayScene::LAYER_STEP
+  want.call("one", on[0], { "red" => 10, "red onlayer top" => 5 * step + 11, "green onlayer near" => step + 213, "blue onlayer near" => step + 13 })
+  want.call("scene", on[1].keys, ["red onlayer top", "green onlayer near", "blue onlayer near"])
+  want.call("scene onlayer", on[2].keys, ["red onlayer overlay"])
+  want.call("what is asked", Renpy::PyRef.store["seen"], [%w[green blue], true, false, true])
+  want.call("show layer", log.include?("[RENPY-LAYER] near show layer: origin"), true)
+  log = quietly do
+    scene.send(:roll_back)
+    scene.send(:save_state, "1-1")
+    scene.send(:load_over, "1-1")
+  end
+  want.call("back and loaded", shown.call.keys, on[2].keys)
+  want.call("no trouble", log.scan(/failed|unknown|skipped/), [])
+  if errors.empty?
+    puts "== image layers"
+    puts "  ok: onlayer, config.tag_layer, renpy.add_layer, scene/show/hide per layer, show layer on one, rollback and saves"
   else
     errors.each { |m| warn "  FAIL #{m}" }
     exit 1

@@ -679,7 +679,7 @@ screen notify(message):
                        is_selected is_sensitive _not_action can_load load unlink_save copy_save rename_save
                        list_slots list_saved_games newest_slot slot_mtime slot_json slot_screenshot _file_page _file_page_name
                        _file_time seen_image seen_audio mark_image_seen mark_image_unseen mark_audio_seen mark_audio_unseen
-                       _show_gallery _button _tooltip capture_focus clear_capture_focus get_focus_rect get_widget _scroll call_replay end_replay _config _layout _menu_name _save_name _can_save].map { |n| "renpy.#{n}" }.freeze
+                       _show_gallery _button _tooltip capture_focus clear_capture_focus get_focus_rect get_widget _scroll add_layer call_replay end_replay _config _layout _menu_name _save_name _can_save].map { |n| "renpy.#{n}" }.freeze
     # Calls the running scene answers (PlayScene#engine_call).
     SCENE_CALLS = %w[notify get_screen current_screen get_screen_variable set_screen_variable showing get_attributes
                      get_showing_tags get_skipping is_skipping in_rollback can_rollback block_rollback get_physical_size quit
@@ -744,6 +744,7 @@ screen notify(message):
       when "renpy.capture_focus" then PyLib.capture_focus(args[0] || kw["name"] || "default")
       when "renpy.clear_capture_focus" then PyLib.clear_focus(args.empty? ? kw.fetch("name", "default") : args[0])
       when "renpy.get_focus_rect" then PyLib.focus_rects[args[0] || kw["name"] || "default"]
+      when "renpy.add_layer" then Renpy.add_layer(store, args[0] || kw["layer"], args[1] || kw["above"], args[2] || kw["below"])
       when "renpy.get_widget" then PyLib.widget(args[0] || kw["screen"], args[1] || kw["id"])
       when "renpy._scroll" then PyLib.scroll(*args)
       when "renpy.call_replay"
@@ -891,12 +892,12 @@ class RenpyVN
         nil
       when "showing"
         want = args[0].is_a?(Array) ? args[0] : args[0].to_s.split
-        have = shown_name(want[0]).to_s.split
+        have = shown_name(asked_key(want[0], args[1] || kw["layer"])).to_s.split
         !want.empty? && have[0, want.size] == want
       when "get_attributes"
-        have = shown_name(args[0].to_s)
+        have = shown_name(asked_key(args[0].to_s, args[1] || kw["layer"]))
         have.nil? ? args[2] || kw["if_hidden"] : have.split[1..]
-      when "get_showing_tags" then @shown.keys
+      when "get_showing_tags" then keys_on(args[0] || kw["layer"] || "master").map { |k| key_tag(k) }
       when "get_skipping" then skipping_now? ? "slow" : nil
       when "is_skipping" then skipping_now?
       when "in_rollback" then false
@@ -950,6 +951,10 @@ class RenpyVN
     end
 
     private
+
+    def asked_key(tag, layer)
+      layer_key(tag, layer.nil? ? "" : "onlayer #{layer}")
+    end
 
     def screen_object(view)
       return nil if view.nil?

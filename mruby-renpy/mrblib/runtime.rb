@@ -527,6 +527,7 @@ class RenpyVN
     end
 
     def advance
+      clear_brief_layers
       drop_transient
       step until @waiting || @pausing || @choices_win || @trans || @text_input || @confirm || done?
       widgets_interact
@@ -1064,6 +1065,7 @@ class RenpyVN
         f.puts "bg=#{@bg_rel}" unless @bg_rel.nil?
         @shown_rel.each { |tag, rel| f.puts "shown=#{tag}:#{rel}" }
         @shown_at.each { |tag, t| f.puts "at=#{tag}:#{t}" }
+        @shown.each { |tag, spr| f.puts "z=#{tag}:#{spr.z}" }
         @shown_from.each { |tag, t| f.puts "from=#{tag}:#{t}" }
         kept_rows.each { |tag, k| f.puts "kept=#{tag}:#{Renpy::Expr.dump(k)}" }
         layer_rows.each { |row| f.puts "layer=#{row.join('|')}" }
@@ -1080,6 +1082,7 @@ class RenpyVN
     end
 
     def restore_state(state)
+      @interacted = false
       @pc = state["pc"].to_i
       @call_stack = state["call"]
       loaded = {}
@@ -1108,8 +1111,8 @@ class RenpyVN
       (state["kept"] || []).each { |tag, k| @shown_kept[tag] = k.is_a?(String) ? Renpy::Expr.value(k, @store) : k }
       state["shown"].each do |tag, rel|
         begin
-          spr = RGSS::Sprite.new(@viewport)
-          spr.z = 10 + @shown.size
+          spr = layer_sprite(tag)
+          spr.z = (state["z"] || {})[tag] || layer_base(key_layer(tag)) + 10 + @shown.size
           spr.bitmap, spec = restored_image(tag, rel)
           @shown[tag] = spr
           @shown_rel[tag] = rel
@@ -1362,15 +1365,17 @@ class RenpyVN
     end
 
     # renpy.show(name, at_list=[], what=None, zorder=None, tag=None,
-    # behind=[], atl=None), renpy.hide(name) and renpy.scene(): the show,
-    # hide and scene statements they stand for. layer= is not read.
+    # behind=[], atl=None), renpy.hide(name) and renpy.scene(), each with a
+    # layer=: the show, hide and scene statements they stand for.
     def python_image(fn, src, scope)
       pos, kw = Renpy.transition_args(src)
       snap_old if @trans_old.nil? && !@pc.nil? && @pc > 0 && transition_ahead?(@pc - 1)
+      layer = kw["layer"] || (fn == "scene" ? pos[0] : (fn == "hide" ? pos[1] : pos[2]))
+      layer = layer.nil? ? nil : Renpy::Expr.value(layer, scope)
       if fn == "scene"
-        clear_shown
-        scene_clears_layer
-        return set_background("")
+        clear_layer(layer || "master")
+        scene_clears_layer(layer || "master")
+        return layer.nil? || layer == "master" ? set_background("") : nil
       end
       name = Renpy::Expr.value(kw["name"] || pos[0] || "None", scope)
       name = name.join(" ") if name.is_a?(Array)
@@ -1378,7 +1383,8 @@ class RenpyVN
         $stderr.puts "[RENPY-PY] skipped: renpy.#{fn}(#{src}) (needs an image name)"
         return
       end
-      return hide_sprite(name) if fn == "hide"
+      on = layer.nil? ? "" : " onlayer #{layer}"
+      return hide_sprite(name + on) if fn == "hide"
       tag = kw.key?("tag") ? Renpy::Expr.value(kw["tag"], scope) : nil
       what = kw["what"]
       desc = what.nil? || what == "None" ? name : "expression #{what} as #{tag || name.split.first}"
@@ -1389,7 +1395,7 @@ class RenpyVN
       desc += " zorder #{zorder}" if zorder.is_a?(Integer)
       behind = kw.key?("behind") ? Renpy::Expr.value(kw["behind"], scope) : nil
       desc += " behind #{behind.join(', ')}" if behind.is_a?(Array) && !behind.empty?
-      show_sprite(desc, key)
+      show_sprite(desc + on, key)
     end
 
     # An at_list's transforms: [names for an `at` clause, the key of a
@@ -1906,14 +1912,15 @@ class RenpyVN
         when :scene, :show, :hide
           snap_old if transition_ahead?(@pc)
           if s.kind == :scene
-            clear_shown
-            scene_clears_layer
-            if s.who.nil? && Renpy.show_at(s.text.to_s).empty?
+            layer = layer_named(s.text.to_s) || "master"
+            clear_layer(layer)
+            scene_clears_layer(layer)
+            if s.who.nil? && layer == "master" && Renpy.show_at(s.text.to_s).empty?
               set_background(s.text)
             else
               # Placed by a transform: the first image of the emptied layer.
-              blank_background
-              show_sprite(s.text, s.who)
+              blank_background if layer == "master"
+              show_sprite(s.text, s.who) unless Renpy.show_parts(s.text.to_s)[0].empty?
             end
           elsif s.kind == :show
             show_sprite(s.text, s.who)
@@ -2546,7 +2553,9 @@ class RenpyVN
         $stderr.puts "[RENPY] show: empty image name"
         return
       end
-      name = show_name(name, tag)
+      key = layer_key(tag, desc.to_s)
+      name = show_name(name, tag, key)
+      tag = key
       return if name.nil?
       art, rel, spec = image_bitmap(name, "show")
       return if art.nil?
@@ -2561,12 +2570,12 @@ class RenpyVN
         keep = @atl.key?(tag) && atl_key.nil? && Renpy.show_at(desc.to_s).empty? &&
                own_steps(rel).nil? && own_steps(@shown_rel[tag]).nil?
         if !shown || (!keep && hold_outgoing(tag, spr, @atl[tag], "replaced"))
-          z = shown ? spr.z : 10 + @shown.size
-          spr = RGSS::Sprite.new(@viewport)
+          z = shown ? spr.z : layer_base(key_layer(tag)) + 10 + @shown.size
+          spr = layer_sprite(tag)
           spr.z = z
           @shown[tag] = spr
         end
-        layer_order(desc.to_s, spr)
+        layer_order(desc.to_s, spr, key_layer(tag))
         spr.bitmap = art
         note_shown(tag, name, rel, spec, spr)
         old_rel = @shown_rel[tag]
@@ -2593,21 +2602,21 @@ class RenpyVN
 
     # `zorder N` stacks the image by N (later shows above earlier ones of the
     # same N); `behind a, b` puts it just under the lowest of those tags.
-    def layer_order(desc, spr)
+    def layer_order(desc, spr, layer)
       words = desc.split
       cut = words.index { |w| Renpy::SHOW_PROPS.include?(w) }
       return if cut.nil?
       zi = words[cut..].index("zorder")
       zo = zi.nil? ? nil : words[cut + zi + 1].to_s
       if !zo.nil? && zo.match?(/\A-?\d+\z/)
-        spr.z = [10 + zo.to_i * 100 + @shown.size, 1].max
+        spr.z = layer_base(layer) + [10 + zo.to_i * 100 + @shown.size, 1].max
         $stderr.puts "[RENPY-SHOW] zorder #{zo}"
       end
       bi = words[cut..].index("behind")
       return if bi.nil?
       rest = words[(cut + bi + 1)..]
       stop = rest.index { |w| Renpy::SHOW_PROPS.include?(w) } || rest.size
-      under = rest[0...stop].join(" ").split(",").map { |t| @shown[t.strip] }.compact.map { |o| o.z }.min
+      under = rest[0...stop].join(" ").split(",").map { |t| @shown[layer == "master" ? t.strip : "#{t.strip} onlayer #{layer}"] }.compact.map { |o| o.z }.min
       return if under.nil?
       spr.z = under - 1
       $stderr.puts "[RENPY-SHOW] behind #{rest[0...stop].join(' ')}"
@@ -2732,6 +2741,7 @@ class RenpyVN
 
     def hide_sprite(desc)
       _, tag = Renpy.show_parts(desc.to_s)
+      tag = layer_key(tag, desc.to_s)
       spr = @shown.delete(tag)
       @shown_rel.delete(tag)
       @shown_at.delete(tag)
@@ -2747,6 +2757,14 @@ class RenpyVN
         spr.dispose
         $stderr.puts "[RENPY-HIDE] #{tag}"
       end
+    end
+
+    def drop_shown(key)
+      spr = @shown.delete(key)
+      drop_kids(spr)
+      [@shown_rel, @shown_at, @shown_from, @shown_kept, @atl].each { |h| h.delete(key) }
+      forget_tag(key)
+      spr.dispose
     end
 
     def clear_shown
