@@ -25,6 +25,9 @@ class NScripter
       RGSS::Font.default_path ||= RGSS.default_font_path
     end
     @archives = archives = NScr::Archive.open_all(@dir, @script.key_table)
+    sub = @script.archive_dir
+    sub = NScr.find_file(@dir, sub) unless sub.nil?
+    archives.concat(NScr::Archive.open_all(sub, @script.key_table)) unless sub.nil?
     archives.each do |a|
       $stderr.puts "[NSCR-ARCHIVE] #{File.basename(a.path)}: #{a.entries.size} entries"
     end

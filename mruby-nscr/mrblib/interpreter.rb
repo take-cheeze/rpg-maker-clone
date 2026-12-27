@@ -42,15 +42,15 @@ module NScr
     # Settings and features that change nothing this interpreter models; their
     # arguments are skipped.
     NOOPS = %w[
-      abssetcursor arc autoclick automode autosaveoff autosaveon bdown
-      btndown clickvoice defaultfont
-      defbgmvol defmp3vol defsevol defvoicevol deletemenu effectcut
-      erasetextbtn erasetextwindow filelog globalon insertmenu intlimit
-      kidokumode kidokuskip killmenu labellog language linepage linkcolor lookbackbutton
+      abssetcursor allspresume arc autoclick automode autosaveoff autosaveon
+      bdown btndown btnnowindowerase clickvoice defaultfont defbgmvol defmp3vol
+      defsevol defvoicevol deletemenu dsound effectblank effectcut erasetextbtn
+      erasetextwindow filelog getskipoff globalon insertmenu intlimit kidokumode
+      kidokuskip killmenu labellog language linepage linkcolor lookbackbutton
       lookbackcolor lookbackflush lookbackvoice maxkaisoupage menu_full
       menu_window menuselectcolor menuselectvoice menusetwindow mode_ext
-      mode_saya mode_wave_demo mousecursor nsa nsadir ofscpy play
-      playonce r_trap resetmenu roff rubyoff rubyon savedir saveoff saveon
+      mode_saya mode_wave_demo mousecursor nsa nsadir ofscpy play playonce
+      r_trap repaint resetmenu roff rubyoff rubyon savedir saveoff saveon
       savepoint selectcolor selectvoice setcursor shadedistance spfont
       textspeeddefault versionstr windowback windoweffect
     ].freeze
@@ -123,6 +123,7 @@ module NScr
       @fresh_page = false
       @select = nil
       @spbtns = {}
+      @exbtn_default = nil
       @btn_image = nil
       @btns = {}
       @button_target = nil
@@ -875,12 +876,17 @@ module NScr
       result
     end
 
+    # a loose file; one packed in an archive is not seen
+    def file?(name)
+      !@dir.nil? && !NScr.find_file(@dir, name).nil?
+    end
+
     def cond_term
       skip_ws
       if word_at?("fchk")
         @pos += 4
         name = str_expr
-        return !@dir.nil? && !NScr.find_file(@dir, name).nil?
+        return file?(name)
       end
       if word_at?("lchk")
         @pos += 4
@@ -1416,6 +1422,14 @@ module NScr
         no = num_expr
         comma!
         @spbtns[no] = num_expr
+      when "exbtn"
+        no = num_expr
+        comma!
+        @spbtns[no] = num_expr
+        comma!
+        str_expr
+      when "exbtn_d"
+        @exbtn_default = str_expr
       when "btndef"
         cmd_btndef
       when "btn"
@@ -1552,6 +1566,18 @@ module NScr
         target = var_target
         comma!
         assign(target, slot?(num_expr) ? 1 : 0)
+      when "fileexist"
+        target = var_target
+        comma!
+        assign(target, file?(str_expr) ? 1 : 0)
+      when "spstr"
+        apply_exbtn(str_expr)
+      when "setwindow2"
+        back = str_expr
+        unless @scene_window.nil?
+          @scene_window[4] = back
+          @ops << @scene_window
+        end
       when "systemcall"
         return cmd_systemcall
       else
@@ -1913,6 +1939,7 @@ module NScr
       @strs.delete_if { |no, _| no < border }
       @stack.clear
       @spbtns.clear
+      @exbtn_default = nil
       @btns = {}
       @btn_image = nil
       @trap = nil
@@ -1943,6 +1970,9 @@ module NScr
       back = str_expr
       rect = []
       while comma?
+        skip_ws
+        # games leave a comma at the end of the line
+        break if peek.nil? || peek == SEMI || peek == COLON
         rect << num_expr
       end
       @win_x = v[0]
@@ -2094,7 +2124,11 @@ module NScr
     def wrap_word
       edge = @cols * 2
       if @src.getbyte(@pos) == SPACE
-        @pos += 1 if @tx >= edge
+        if @tx >= edge
+          # not drawn, but still between the two words in the log
+          @text_log << " "
+          @pos += 1
+        end
         return
       end
       return if @tx == 0 || (@pos > 0 && @src.getbyte(@pos - 1) != SPACE)
@@ -2273,10 +2307,9 @@ module NScr
       no = num_expr
       comma!
       spec = str_expr
-      comma!
-      x = num_expr
-      comma!
-      y = num_expr
+      # the position may be left out
+      x = comma? ? num_expr : 0
+      y = comma? ? num_expr : 0
       alpha = comma? ? num_expr : 255
       spec = text_spec(spec) if spec.start_with?(":s")
       # spec, x, y, alpha, shown, cell
@@ -2709,7 +2742,7 @@ module NScr
         title: title, note: @save_note, time: [now.year, now.month, now.day, now.hour, now.min], line: lua ? @lua_from[0] : @line, pos: lua ? @lua_from[1] : @pos, stack: @stack, arrays: @arrays,
         nums: @nums.select { |no, _| no < border }, strs: @strs.select { |no, _| no < border },
         window: [@win_x, @win_y, @cols, @rows, @fw, @fh, @sx, @sy], color: @color, tx: @tx, ty: @ty,
-        clickstr: @clickstr.keys, clickstr_lines: @clickstr_lines, spbtns: @spbtns, trap: @trap, trap2: @trap2,
+        clickstr: @clickstr.keys, clickstr_lines: @clickstr_lines, spbtns: @spbtns, exbtn_default: @exbtn_default, trap: @trap, trap2: @trap2,
         btn_image: @btn_image, btns: @btns, bsp: @bsp, bdef: @bdef, bexec_target: @bexec_target,
         bcursor: @bcursor, btrans: @btrans, bexec_ms: @bexec_ms,
         text_wait: @text_wait, csel: @csel,
@@ -2746,6 +2779,7 @@ module NScr
       d[:clickstr].each { |ch| @clickstr[ch] = true }
       @clickstr_lines = d[:clickstr_lines]
       @spbtns = d[:spbtns]
+      @exbtn_default = d[:exbtn_default]
       @btn_image = d[:btn_image]
       @btns = d[:btns] || {}
       @bsp = d[:bsp] || {}
@@ -2818,6 +2852,7 @@ module NScr
     def cmd_btndef
       @button_ms = nil
       @spbtns.clear
+      @exbtn_default = nil
       @btns = {}
       skip_ws
       if word_at?("clear")
@@ -2846,8 +2881,25 @@ module NScr
       @button_since = @clock_ms
       skip_statement
       @jumped = true
+      apply_exbtn(@exbtn_default) unless @exbtn_default.nil?
       areas = @btns.map { |no, a| [no, a[0], a[1], a[2], a[3], a[4], a[5]] }
       [:button, @spbtns.to_a, @btn_image, areas]
+    end
+
+    # exbtn's control string: `P5` shows sprite 5 (`P5,1` its second cell),
+    # `C5` hides it. Sounds and moves in it are not done.
+    def apply_exbtn(control)
+      i = 0
+      n = control.bytesize
+      while i < n
+        b = control.getbyte(i)
+        i += 1
+        next unless b == 0x50 || b == 0x43 # P, C
+        from = i
+        i += 1 while i < n && digit?(control.getbyte(i))
+        next if i == from
+        show_sprite(control.byteslice(from, i - from).to_i, b == 0x50)
+      end
     end
 
     def trap_target
@@ -2962,7 +3014,8 @@ module NScr
       choices = []
       loop do
         skip_ws
-        next_line if peek.nil? || peek == SEMI
+        # blank and comment lines may stand between `select` and its choices
+        next_line while @line < @lines.size && (peek.nil? || peek == SEMI)
         text = str_expr
         label = nil
         if kind != "selnum"

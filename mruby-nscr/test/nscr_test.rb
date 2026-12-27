@@ -409,6 +409,33 @@ assert "a backquoted line breaks between words, and a quoted backquote is not sh
   assert_equal "Read.", texts[1]
 end
 
+assert "a UTF-8 script is told from a Japanese one, and CR line ends are read" do
+  assert_equal "`caf\u00e9\n", NScr.script_to_utf8("\xEF\xBB\xBF`caf\xC3\xA9\r")
+  assert_equal false, NScr.utf8_script?("\x82\xa0\x81\x42")
+  assert_equal false, NScr.utf8_script?("plain")
+end
+
+assert "select skips blank lines, and lsp and setwindow allow parts left out" do
+  _, texts, ops = nscr_play("*define\ngame\n*start\n" \
+                            "setwindow 0,0,6,4,20,20,0,0,0,0,0,#000000,0,0,639,479,\n" \
+                            "lsp 1,\"a.png\"\nselect\n\n; pick\n\"Go\",*out\n*out\nend\n", [])
+  assert_equal "Go", texts[0]
+  assert_equal [:lsp, 1, "a.png", 0, 0, 255, true], ops.find { |op| op[0] == :lsp }
+end
+
+assert "exbtn makes a sprite a button and shows what exbtn_d names" do
+  _, texts, ops = nscr_play("*define\ngame\n*start\nlsph 1,\"a.png\",0,0\nlsp 2,\"b.png\",0,0\n" \
+                            "exbtn 1,7,\"P1\"\nexbtn_d \"P1C2\"\nbtnwait %0\nend\n", [7])
+  assert_equal ["buttons 7"], texts
+  assert_equal [[1, true], [2, false]], ops.select { |op| op[0] == :vsp }.map { |op| [op[1], op[2]] }
+end
+
+assert "fileexist is 0 for a missing file, and spstr shows and hides sprites" do
+  interp, _, ops = nscr_play("*define\ngame\n*start\nfileexist %0,\"no.png\"\nspstr \"C3\"\nend\n", [])
+  assert_equal 0, interp.num(0)
+  assert_equal [[3, false]], ops.select { |op| op[0] == :vsp }.map { |op| [op[1], op[2]] }
+end
+
 assert "trap2 catches clicks only while skipping" do
   interp = NScr::Interpreter.new(NScr::Script.new(NSCR_GAME + "language english\nlr_trap2 *out\ndelay 100\n*out\nend\n"))
   assert_equal :delay, interp.run[0]

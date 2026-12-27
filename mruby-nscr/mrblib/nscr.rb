@@ -8,6 +8,36 @@ module NScr
     LCF.cp932_to_utf8(s)
   end
 
+  # A translation may be saved as UTF-8. Japanese text in cp932 does not read
+  # as UTF-8, so bytes that do, beyond ASCII, are taken to be it.
+  def self.utf8_script?(s)
+    i = 0
+    n = s.bytesize
+    wide = false
+    while i < n
+      b = s.getbyte(i)
+      i += 1
+      next if b < 0x80
+      more = b >= 0xc2 && b <= 0xdf ? 1 : b >= 0xe0 && b <= 0xef ? 2 : b >= 0xf0 && b <= 0xf4 ? 3 : 0
+      return false if more == 0 || i + more > n
+      more.times do
+        c = s.getbyte(i)
+        return false if c < 0x80 || c > 0xbf
+        i += 1
+      end
+      wide = true
+    end
+    wide
+  end
+
+  def self.script_to_utf8(bytes)
+    bom = bytes.getbyte(0) == 0xef && bytes.getbyte(1) == 0xbb && bytes.getbyte(2) == 0xbf
+    bytes = bytes.byteslice(3, bytes.bytesize - 3) if bom
+    text = utf8_script?(bytes) ? bytes : sjis_to_utf8(bytes)
+    # some scripts end their lines with a lone CR
+    text.include?("\n") ? text : text.tr("\r", "\n")
+  end
+
   def self.map_bytes(bytes, table)
     out = bytes.dup
     i = 0
@@ -116,6 +146,19 @@ module NScr
     # The byte table of a game keyed by its EXE (nscript.___, arc.___), or nil.
     attr_accessor :key_table
 
+    # The folder `nsadir` names for the archives, or nil. They are opened
+    # before the script runs, so its line is looked for here.
+    def archive_dir
+      @lines.each do |line|
+        s = line.strip
+        next unless s.start_with?("nsadir")
+        from = s.index("\"")
+        to = from.nil? ? nil : s.index("\"", from + 1)
+        return s.byteslice(from + 1, to - from - 1) unless to.nil?
+      end
+      nil
+    end
+
     # True when `dir` holds a script this loader reads.
     def self.project?(dir)
       !source_paths(dir).empty?
@@ -126,6 +169,8 @@ module NScr
     def self.source_paths(dir)
       paths = numbered_paths(dir)
       return paths unless paths.empty?
+      utf = NScr.find_file(dir, "0.utf")
+      return [utf] unless utf.nil?
       dat = NScr.find_file(dir, "nscr_sec.dat") || NScr.find_file(dir, "nscript.___") ||
             NScr.find_file(dir, "nscript.dat")
       dat.nil? ? [] : [dat]
@@ -150,7 +195,7 @@ module NScr
 
     def self.load(dir)
       paths = source_paths(dir)
-      raise Error, "#{dir}: no 0.txt .. 9999.txt, nscr_sec.dat, nscript.___ or nscript.dat" if paths.empty?
+      raise Error, "#{dir}: no 0.txt .. 9999.txt, 0.utf, nscr_sec.dat, nscript.___ or nscript.dat" if paths.empty?
       key = nil
       text = ""
       paths.each do |path|
@@ -164,7 +209,7 @@ module NScr
         elsif lower.end_with?(".dat")
           bytes = decode_dat(bytes)
         end
-        text << NScr.sjis_to_utf8(bytes)
+        text << NScr.script_to_utf8(bytes)
         text << "\n"
       end
       script = new(text, paths)

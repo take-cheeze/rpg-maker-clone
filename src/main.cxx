@@ -1040,7 +1040,8 @@ bool is_nscr_game(const fs::path& game_dir) {
       return static_cast<char>(std::tolower(c));
     });
     if ((name == "nscript.dat" || name == "nscr_sec.dat" ||
-         name == "nscript.___" || name == "0.txt" || name == "00.txt") &&
+         name == "nscript.___" || name == "0.txt" || name == "00.txt" ||
+         name == "0.utf") &&
         it->is_regular_file(ec))
       return true;
   }
