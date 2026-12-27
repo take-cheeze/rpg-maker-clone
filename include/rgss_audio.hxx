@@ -158,23 +158,26 @@ struct RgssAudioBackend {
   // on the audio thread. May be null.
   void (*stream)(RgssAudioFill fill, void* user);
 
-  // Samples on numbered voices (0..RGSS_AUDIO_VOICES-1), apart from BGS and
-  // SE: a new one on a voice replaces the one it plays. voice_stop(-1) stops
-  // them all. May be null.
-  void (*voice_play)(int voice, const char* path, int volume, int loop);
-  void (*voice_play_mem)(int voice,
-                         const char* name,
-                         const void* data,
-                         int size,
-                         int volume,
-                         int loop);
-  void (*voice_stop)(int voice);
-  void (*voice_volume)(int voice, int volume);
-  int (*voice_playing)(int voice);
+  // Numbered sound channels, slot 0..200, each playing one sound of its own:
+  // starting one replaces what the slot plays. from_ms..to_ms is the part
+  // played (to_ms <= 0: to the end), over and over with `loop`. The encoded
+  // bytes come from `data`, or from the file `name` when it is null. All four
+  // may be null.
+  void (*chan_play)(int slot,
+                    const char* name,
+                    const void* data,
+                    int size,
+                    int volume,
+                    int loop,
+                    int from_ms,
+                    int to_ms);
+  void (*chan_stop)(int slot);
+  void (*chan_volume)(int slot, int volume);
+  // Milliseconds into the part being played, -1 when the slot is idle.
+  int (*chan_pos)(int slot);
+  // Holds or resumes a slot; slot -1 is the BGM. May be null.
+  void (*chan_pause)(int slot, int on);
 };
-
-// NScripter's 200 `dwave` channels and its `wave`.
-#define RGSS_AUDIO_VOICES 201
 
 // Only Standard MIDI files make a sound; any other BGM/ME file plays silence.
 #define RGSS_AUDIO_MIDI_ONLY 1u

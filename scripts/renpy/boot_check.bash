@@ -201,9 +201,9 @@ elif [ "$MODE" = "choice" ]; then
   # A two-track playlist, then a fading stop.
   echo "$OUT" | grep -qF '[RENPY-AUDIO] play music -> audio/beep.wav, audio/beep.wav (playlist of 2, looped)' || { echo "boot_check: playlist not played; full output:"; echo "$OUT"; exit 1; }
   # A queued track after the playlist, then a voice named through
-  # config.voice_filename_format on its own BGS channel, and sustained.
+  # config.voice_filename_format, and sustained.
   echo "$OUT" | grep -qF '[RENPY-AUDIO] queue music -> audio/beep.wav (after the current track)' || { echo "boot_check: music not queued; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -qF '[RENPY-AUDIO] play voice -> audio/beep.wav (BGS channel, 6 frames)' || { echo "boot_check: voice not played; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY-AUDIO] play voice -> audio/beep.wav' || { echo "boot_check: voice not played; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AUDIO] voice sustain' || { echo "boot_check: voice sustain not logged; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-AUDIO] stop music fadeout 1000 ms' || { echo "boot_check: music not faded out; full output:"; echo "$OUT"; exit 1; }
   # voice_prefs' one button: voice mute, VoiceReplay and mixer mute; then
@@ -334,10 +334,10 @@ elif [ "$MODE" = "choice" ]; then
   echo "$OUT" | grep -qF '[RENPY-AT] tilted left 8,684' || { echo "boot_check: rotated image not placed by its box; full output:"; echo "$OUT"; exit 1; }
   # An ATL rotate adds to the image's own (45+30), in a tight box about the
   # turned foot (rotate_pad False, transform_anchor True); the screens
-  # layer takes a transform, the overlay layer only logs.
+  # layer takes a transform, an unknown layer only logs.
   echo "$OUT" | grep -qF '[RENPY-AT] tilted spin 638,687' || { echo "boot_check: nested rotation not composed; full output:"; echo "$OUT"; exit 1; }
   echo "$OUT" | grep -qF '[RENPY-LAYER] screens show layer: origin -64,-36 zoom 1.1 rotate 0 alpha 1' || { echo "boot_check: screens layer not transformed; full output:"; echo "$OUT"; exit 1; }
-  echo "$OUT" | grep -qF '[RENPY] show layer overlay: only the master and screens layers are drawn here; not applied' || { echo "boot_check: overlay layer not reported; full output:"; echo "$OUT"; exit 1; }
+  echo "$OUT" | grep -qF '[RENPY] show layer nowhere: no such layer; not applied' || { echo "boot_check: unknown layer not reported; full output:"; echo "$OUT"; exit 1; }
   # A creator-defined statement's parse and execute callbacks run before its
   # script block runs in line; an ATL block's repeat loops it, then the
   # transform ends.

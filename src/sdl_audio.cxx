@@ -12,7 +12,6 @@
 //   * ME   -> the Mix_Music stream too; it interrupts the BGM, plays once, and
 //             then the BGM is reloaded and resumed (see maybe_resume_bgm()).
 //   * BGS  -> a reserved mixer channel (0) playing a looping sample.
-//   * voices -> reserved mixer channels, one each (NScripter's `dwave`).
 //   * SE   -> one-shot samples on the remaining channels; several overlap.
 //
 // Volume is the RPG 0..100 scale mapped onto SDL's 0..MIX_MAX_VOLUME. Pitch is
@@ -42,10 +41,10 @@
 namespace {
 
 // Channel 0 is reserved for the looping BGS and the next ones for the numbered
-// voices; SE plays on the rest.
+// slots (chan_play); SE plays on the rest.
 constexpr int kBgsChannel = 0;
-constexpr int kVoiceChannel = 1;
-constexpr int kReservedChannels = kVoiceChannel + RGSS_AUDIO_VOICES;
+constexpr int kSlots = 201;  // NScripter's 200 `dwave` channels and its `wave`
+constexpr int kReservedChannels = 1 + kSlots;
 constexpr int kTotalChannels = kReservedChannels + 31;
 
 bool g_opened = false;
@@ -85,6 +84,7 @@ std::string g_music_bytes;
 // stream) reports position 0 throughout, exactly as a backend that cannot
 // report a position does.
 Uint64 g_music_start_ms = 0;
+Uint64 g_music_paused_ms = 0;  // when the music was paused; 0: it is not
 int g_music_duration_ms = 0;
 
 // Loaded SE / BGS samples, keyed by path -- or, for archived audio, by the
@@ -304,6 +304,7 @@ bool start_music(const std::string& what,
   // Start the clock this stream's position is read off (see g_music_start_ms).
   // The duration is asked for once per track here, not once per frame.
   g_music_start_ms = SDL_GetTicks64();
+  g_music_paused_ms = 0;
   g_music_duration_ms = 0;
 #if defined(SDL_MIXER_VERSION_ATLEAST) && SDL_MIXER_VERSION_ATLEAST(2, 6, 0)
   const double seconds = Mix_MusicDuration(g_music);
@@ -507,8 +508,8 @@ int bgm_pos(void) {
   if (!g_music || g_me_active || !g_bgm_valid || g_music_duration_ms <= 0 ||
       !Mix_PlayingMusic())
     return 0;
-  const Uint64 elapsed = SDL_GetTicks64() - g_music_start_ms;
-  return (int)(elapsed % (Uint64)g_music_duration_ms);
+  const Uint64 now = g_music_paused_ms ? g_music_paused_ms : SDL_GetTicks64();
+  return (int)((now - g_music_start_ms) % (Uint64)g_music_duration_ms);
 }
 
 // -- BGS --------------------------------------------------------------------
@@ -652,51 +653,138 @@ void se_stop(void) {
     Mix_HaltChannel(ch);
 }
 
-// -- numbered voices --------------------------------------------------------
+// -- numbered slots ---------------------------------------------------------
 
-bool voice_ok(int voice) {
-  return voice >= 0 && voice < RGSS_AUDIO_VOICES;
-}
+struct Slot {
+  std::string name;
+  Mix_Chunk* chunk = nullptr;  // the whole decoded sound, owned
+  Mix_Chunk* part = nullptr;   // the part of it being played, no samples owned
+  Uint64 start_ms = 0;
+  Uint64 paused_ms = 0;
+  int length_ms = 0;
+  bool loop = false;
+};
+Slot g_slots[kSlots];
 
-void start_voice(int voice, Mix_Chunk* chunk, int volume, int loop) {
-  Mix_HaltChannel(kVoiceChannel + voice);
-  if (!chunk)
+void free_slot(int slot, bool keep_chunk) {
+  Slot& s = g_slots[slot];
+  Mix_HaltChannel(1 + slot);
+  if (s.part)
+    Mix_FreeChunk(s.part);
+  s.part = nullptr;
+  if (keep_chunk || !s.chunk)
     return;
-  Mix_Volume(kVoiceChannel + voice, to_mix_volume(volume));
-  if (Mix_PlayChannel(kVoiceChannel + voice, chunk, loop ? -1 : 0) < 0)
-    LOG(WARNING) << "Audio: voice " << voice
-                 << " failed to play: " << Mix_GetError();
+  Mix_FreeChunk(s.chunk);
+  s.chunk = nullptr;
+  s.name.clear();
 }
 
-void voice_play(int voice, const char* path, int volume, int loop) {
-  if (voice_ok(voice))
-    start_voice(voice, load_chunk(path), volume, loop);
+// Not g_chunks: a visual novel plays thousands of voice files once each, and
+// that cache never lets go of one.
+Mix_Chunk* load_slot(int slot, const char* name, const void* data, int size) {
+  Slot& s = g_slots[slot];
+  if (s.chunk && s.name == name)
+    return s.chunk;
+  free_slot(slot, false);
+  ProfilerScope _scope("audio.sample_load");
+  SDL_RWops* rw =
+      data ? SDL_RWFromConstMem(data, size) : SDL_RWFromFile(name, "rb");
+  s.chunk = rw ? Mix_LoadWAV_RW(rw, 1) : nullptr;
+  if (!s.chunk) {
+    LOG(WARNING) << "Audio: failed to load sound '" << name
+                 << "': " << (rw ? Mix_GetError() : SDL_GetError());
+    return nullptr;
+  }
+  s.name = name;
+  return s.chunk;
 }
 
-void voice_play_mem(int voice,
-                    const char* name,
-                    const void* data,
-                    int size,
-                    int volume,
-                    int loop) {
-  if (voice_ok(voice))
-    start_voice(voice, load_chunk_mem(name, data, size), volume, loop);
+bool slot_ok(int slot) {
+  return slot >= 0 && slot < kSlots;
 }
 
-void voice_stop(int voice) {
-  for (int v = 0; v < RGSS_AUDIO_VOICES; ++v) {
-    if (voice < 0 || v == voice)
-      Mix_HaltChannel(kVoiceChannel + v);
+void chan_play(int slot,
+               const char* name,
+               const void* data,
+               int size,
+               int volume,
+               int loop,
+               int from_ms,
+               int to_ms) {
+  if (!slot_ok(slot))
+    return;
+  free_slot(slot, true);
+  Mix_Chunk* chunk = load_slot(slot, name, data, size);
+  int rate, channels;
+  Uint16 format;
+  if (!chunk || !Mix_QuerySpec(&rate, &format, &channels))
+    return;
+  const Uint64 frame = (Uint64)channels * SDL_AUDIO_BITSIZE(format) / 8;
+  const Uint64 frames = chunk->alen / frame;
+  Uint64 from = from_ms > 0 ? (Uint64)from_ms * rate / 1000 : 0;
+  Uint64 to = to_ms > 0 ? (Uint64)to_ms * rate / 1000 : frames;
+  if (to > frames)
+    to = frames;
+  if (from >= to)
+    return;
+  Slot& s = g_slots[slot];
+  s.part = Mix_QuickLoad_RAW(chunk->abuf + from * frame,
+                             (Uint32)((to - from) * frame));
+  if (!s.part) {
+    LOG(WARNING) << "Audio: cannot play part of '" << name
+                 << "': " << Mix_GetError();
+    return;
+  }
+  s.length_ms = (int)((to - from) * 1000 / rate);
+  s.loop = loop != 0;
+  s.start_ms = SDL_GetTicks64();
+  s.paused_ms = 0;
+  Mix_Volume(1 + slot, to_mix_volume(volume));
+  if (Mix_PlayChannel(1 + slot, s.part, loop ? -1 : 0) < 0)
+    LOG(WARNING) << "Audio: failed to play '" << name
+                 << "': " << Mix_GetError();
+}
+
+void chan_stop(int slot) {
+  if (slot_ok(slot))
+    free_slot(slot, false);
+}
+
+void chan_volume(int slot, int volume) {
+  if (slot_ok(slot))
+    Mix_Volume(1 + slot, to_mix_volume(volume));
+}
+
+int chan_pos(int slot) {
+  if (!slot_ok(slot) || !Mix_Playing(1 + slot))
+    return -1;
+  const Slot& s = g_slots[slot];
+  const Uint64 now = s.paused_ms ? s.paused_ms : SDL_GetTicks64();
+  const int elapsed = (int)(now - s.start_ms);
+  if (s.length_ms <= 0)
+    return 0;
+  return s.loop ? elapsed % s.length_ms : SDL_min(elapsed, s.length_ms);
+}
+
+// The clock a position is read off stands still while its sound is held.
+void hold_clock(bool on, Uint64* start_ms, Uint64* paused_ms) {
+  const Uint64 now = SDL_GetTicks64();
+  if (on && *paused_ms == 0) {
+    *paused_ms = now;
+  } else if (!on && *paused_ms != 0) {
+    *start_ms += now - *paused_ms;
+    *paused_ms = 0;
   }
 }
 
-void voice_volume(int voice, int volume) {
-  if (voice_ok(voice))
-    Mix_Volume(kVoiceChannel + voice, to_mix_volume(volume));
-}
-
-int voice_playing(int voice) {
-  return voice_ok(voice) && Mix_Playing(kVoiceChannel + voice) ? 1 : 0;
+void chan_pause(int slot, int on) {
+  if (slot == -1) {
+    on ? Mix_PauseMusic() : Mix_ResumeMusic();
+    hold_clock(on != 0, &g_music_start_ms, &g_music_paused_ms);
+  } else if (slot_ok(slot)) {
+    on ? Mix_Pause(1 + slot) : Mix_Resume(1 + slot);
+    hold_clock(on != 0, &g_slots[slot].start_ms, &g_slots[slot].paused_ms);
+  }
 }
 
 // -- per-frame --------------------------------------------------------------
@@ -726,20 +814,16 @@ void stream(RgssAudioFill fill, void* user) {
 }
 
 const RgssAudioBackend kBackend = {
-    bgm_play,       bgm_volume,
-    bgm_pan,        bgm_stop,
-    bgm_fade,       bgm_pos,
-    bgs_play,       bgs_stop,
-    bgs_fade,       bgs_pos,
-    me_play,        me_stop,
-    me_fade,        se_play,
-    se_stop,        update,
-    bgm_play_mem,   bgs_play_mem,
-    me_play_mem,    se_play_mem,
-    midi_available, 0,
-    stream,         voice_play,
-    voice_play_mem, voice_stop,
-    voice_volume,   voice_playing,
+    bgm_play,    bgm_volume,   bgm_pan,
+    bgm_stop,    bgm_fade,     bgm_pos,
+    bgs_play,    bgs_stop,     bgs_fade,
+    bgs_pos,     me_play,      me_stop,
+    me_fade,     se_play,      se_stop,
+    update,      bgm_play_mem, bgs_play_mem,
+    me_play_mem, se_play_mem,  midi_available,
+    0,           stream,       chan_play,
+    chan_stop,   chan_volume,  chan_pos,
+    chan_pause,
 };
 
 }  // namespace
@@ -814,6 +898,8 @@ extern "C" void rgss_audio_shutdown(void) {
   rgss_audio_install_backend(nullptr);
   Mix_HookMusic(nullptr, nullptr);
   Mix_HaltChannel(-1);
+  for (int slot = 0; slot < kSlots; ++slot)
+    free_slot(slot, false);
   // Frees the stream and, with it, the buffer an archived BGM streams from --
   // which must not be released before Mix_FreeMusic has run.
   free_music();

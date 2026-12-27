@@ -17,7 +17,9 @@ module Renpy
   # attrs: a say's [attributes, temporary attributes, with] (image.rb), else nil.
   # tl: on the first statement of a translatable group (a say, with the
   # voice lines before it), [translation identifier, statements in it].
-  Stmt = Struct.new(:kind, :indent, :text, :who, :line_no, :attrs, :block, :tl)
+  # prio: the init priority of a :define, :default, :init_begin or init
+  # python opener.
+  Stmt = Struct.new(:kind, :indent, :text, :who, :line_no, :attrs, :block, :tl, :prio)
 
   # Statement kinds M1 executes or skips deliberately:
   #   :label :say :menu :choice :scene :show :hide :with :jump :call :return
@@ -25,7 +27,9 @@ module Renpy
   #   :call who = its argument list, or nil; :jump_expr / :call_expr (text =
   #   the target expression, who = call_expr's `pass` arguments)
   #   :define :default (text = name, who = expression) :image
-  #   :init_begin (non-python init block, recorded not executed)
+  #   :define_op (text = the target, a define of an item included, who = the
+  #   operator and the value)
+  #   :init_begin (non-python init block; Project#inits runs it)
   #   :assign (`$ name = expr`; `+=`/`-=` are folded into the expression)
   #   :if :elif :while (text = condition) :else -- blocks by indentation
   #   :choice (who = its `if` condition, or nil)
@@ -55,6 +59,12 @@ module Renpy
       new(text, name, cds)
     end
 
+    # A Python file as the [indent, line] rows Python.run takes.
+    def self.python_lines(text)
+      rows = new("").joined(text).map { |_, line| line }
+      new("init python:\n" + rows.map { |r| "    #{r}\n" }.join, "<module>").stmts[1..].map { |s| [s.indent - 4, s.text] }
+    end
+
     def initialize(text, name = "<script>", cds = {})
       @cds = cds
       @stmts = []
@@ -74,6 +84,8 @@ module Renpy
       @tl_styles = {}
       # The global label `label .x` / `jump .x` resolve against.
       @global_label = nil
+      # What `init offset = N` adds to the init priorities after it.
+      @init_offset = 0
       # A UTF-8 byte order mark (the SDK's own games start with one) is not
       # part of the first statement.
       text = text.byteslice(3, text.bytesize - 3) if text.getbyte(0) == 0xEF && text.getbyte(1) == 0xBB && text.getbyte(2) == 0xBF
@@ -205,6 +217,7 @@ module Renpy
         push_label(around[1], indent, ln) if !around.nil? && around[0] == :before
         if stmt
           stmt.line_no = ln
+          stmt.prio += @init_offset unless stmt.prio.nil?
           @stmts.push(stmt)
           case stmt.kind
           when :label
@@ -277,7 +290,8 @@ module Renpy
         base = lines.empty? ? 0 : lines[0][1][/\A */].size
         (@tl_python[lang] ||= []).push(lines.map { |_, raw| [raw[/\A */].size - base, raw.strip] })
       else
-        sub = Script.new(lines.map { |_, raw| raw }.join("\n"), name, @cds)
+        # `nointeract`: a menu's caption, which its menu shows.
+        sub = Script.new(lines.map { |_, raw| raw.sub(NOINTERACT, "\\1\\2") }.join("\n"), name, @cds)
         first = lines.empty? ? 0 : lines[0][0] - 1
         sub.stmts.each { |st| st.line_no = st.line_no.to_i + first }
         sub.unknowns.each { |u| @unknowns.push([name, u[1].to_i + first, u[2]]) }
@@ -367,6 +381,10 @@ module Renpy
     end
 
     SCREEN_STMTS = { "call" => :call_screen, "show" => :show_screen, "hide" => :hide_screen }.freeze
+
+    def joined(text)
+      join_lines(text)
+    end
 
     private
 
@@ -478,6 +496,8 @@ module Renpy
     # Splits a say line into [who, text]: `"text"`, `who "text"` or
     # `"Name" "text"`. A string speaker keeps its quotes, so Renpy.speaker
     # can tell a literal name from a variable.
+    NOINTERACT = /(["'])\s+nointeract\b(\s*(?:\(.*\))?(?:\s+with\s.*)?\s*)\z/m.freeze
+
     def split_say(line)
       # `id name` fixes the line's translation id (assign_tl_ids).
       idm = line.match(/\A(.*["'])\s+id\s+([A-Za-z_]\w*)\s*\z/m)
@@ -517,7 +537,7 @@ module Renpy
       @global_label.nil? ? name[1..] : @global_label + name
     end
 
-    def classify(raw, _ln)
+    def classify(raw, ln)
       indent = raw[/\A */].size
       line = strip_comment(raw.strip)
       return nil if line.empty?
@@ -548,6 +568,12 @@ module Renpy
         return mk.call(:voice, m[1])
       end
       @say_id = nil
+      if line.match?(NOINTERACT) && (say = split_say(line.sub(NOINTERACT, "\\1\\2")))
+        say[1] += "{nw}"
+        st = mk.call(:say, say[1], say[0])
+        st.attrs = say[2]
+        return st
+      end
       if (say = split_say(line))
         st = mk.call(:say, say[1], say[0])
         st.attrs = say[2]
@@ -620,8 +646,11 @@ module Renpy
         channel = rest.split.first
         return mk.call(m[1].to_sym, rest, channel)
       end
-      if (m = line.match(/\A(define|default)\s+([A-Za-z_][\w.]*)\s*=\s*(.+?)\s*\z/m))
-        return mk.call(m[1].to_sym, m[2], m[3])
+      if (m = line.match(/\A(define|default)\s+(?:([-+]?\d+)\s+)?([A-Za-z_][\w.]*)\s*=\s*(.+?)\s*\z/m))
+        return init_stmt(mk.call(m[1].to_sym, m[3], m[4]), m[2])
+      end
+      if (m = line.match(/\Adefine\s+(?:([-+]?\d+)\s+)?([A-Za-z_][\w.]*(?:\[.+?\])?)\s*(\+=|\|=|=)\s*(.+?)\s*\z/m))
+        return init_stmt(mk.call(:define_op, m[2], "#{m[3]} #{m[4]}"), m[1])
       end
       if (m = line.match(/\Aimage\s+([^=]+?)\s*=\s*(.+?)\s*\z/m))
         return mk.call(:image, m[1].strip, m[2].strip)
@@ -629,16 +658,23 @@ module Renpy
       if (m = line.match(/\Aimage\s+([^=]+?)\s*:\z/))
         return mk.call(:image, m[1])
       end
-      if line.match(/\Ainit\s+(?:-?\d+\s+)?python\b.*:\s*\z/)
-        return mk.call(:python_line, line)
+      if (m = line.match(/\Ainit\s+(?:([-+]?\d+)\s+)?python\b.*:\s*\z/))
+        return init_stmt(mk.call(:python_line, line), m[1])
       end
-      # A parse-time priority shift; init priorities are not applied (see
-      # RenpyVN::PlayScene#init_store), and the .rpyc keeps no node for it.
-      return nil if line.match(/\Ainit\s+offset\s*=\s*-?\d+\s*\z/)
+      if (m = line.match(/\Ainit\s+offset\s*=\s*([-+]?\d+)\s*\z/))
+        @init_offset = m[1].to_i
+        return nil
+      end
       # The empty statement; the .rpyc keeps a Pass node, read as nothing.
       return nil if line == "pass"
-      if line.match(/\Ainit\b.*:\s*\z/) || line == "init:"
-        return mk.call(:init_begin, line)
+      # One statement on the `init N` line itself.
+      if (m = line.match(/\Ainit\s+(?:([-+]?\d+)\s+)?((?:define|default|image)\s.+)\z/m))
+        stmt = classify(m[2], ln)
+        stmt.prio = m[1].to_i unless stmt.nil? || stmt.prio.nil?
+        return stmt
+      end
+      if (m = line.match(/\Ainit\b\s*([-+]?\d+)?.*:\s*\z/))
+        return init_stmt(mk.call(:init_begin, line), m[1])
       end
       if line.start_with?("$")
         py = line[1..].strip
@@ -654,6 +690,11 @@ module Renpy
         return mk.call(:python_line, line)
       end
       mk.call(:unknown, line)
+    end
+
+    def init_stmt(stmt, prio)
+      stmt.prio = prio.to_i
+      stmt
     end
   end
 
@@ -942,6 +983,37 @@ module Renpy
 
   # Splits call arguments at top-level commas, keeping strings and nested
   # brackets whole.
+  # s cut at spaces outside brackets and quotes.
+  def self.split_words(s)
+    out = []
+    until s.empty?
+      w, s = lead_expr(s)
+      out.push(w) unless w.empty?
+    end
+    out
+  end
+
+  # Call arguments read in scope: [positional values, {name => value}].
+  def self.call_values(src, scope)
+    pos = []
+    kw = {}
+    split_args(src).each do |a|
+      m = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
+      if !m.nil?
+        kw[m[1]] = Expr.value(m[2], scope)
+      elsif a.start_with?("**")
+        more = Expr.value(a[2..], scope)
+        more.is_a?(Hash) ? kw.merge!(more) : $stderr.puts("[RENPY] #{a}: not a dict; dropped")
+      elsif a.start_with?("*")
+        more = Expr.value(a[1..], scope)
+        more.nil? ? $stderr.puts("[RENPY] #{a}: nothing to unpack; dropped") : pos.concat(Expr.iter_values(more))
+      else
+        pos.push(Expr.value(a, scope))
+      end
+    end
+    [pos, kw]
+  end
+
   def self.split_args(s)
     out = []
     buf = ""
@@ -1374,7 +1446,7 @@ module Renpy
   end
 
   # What an image name displays, as data PlayScene#build_image draws:
-  #   [:file, rel] [:solid, "#rgb"] [:composite, w, h, [[x, y, spec], ...]]
+  #   [:file, rel] [:solid, "#rgb"(, w, h)] [:composite, w, h, [[x, y, spec], ...]]
   #   [:transform, spec, {prop => Float, crop Array, rotate_pad bool}, [ignored prop names]]
   #   [:scale, spec, w, h] [:flip, spec, horizontal, vertical]
   #   [:python, displayable] [:pattern, "blinds" or "squares"] (displayable.rb)
@@ -1405,6 +1477,17 @@ module Renpy
   # Images Ren'Py's own common code defines, used when the game has none
   # of that name.
   BUILTIN_IMAGES = { "black" => "#000" }.freeze
+
+  # The size a Solid is given, a Float being a fraction of the room.
+  def self.solid_size(kw, scope = {})
+    pair = Expr.value(kw["xysize"] || "None", scope) || [Expr.value(kw["xsize"] || "None", scope), Expr.value(kw["ysize"] || "None", scope)]
+    pair.compact.empty? ? [] : pair
+  end
+
+  # What a [:solid, colour(, w, h)] fills of a w x h room.
+  def self.solid_box(spec, w, h)
+    [[spec[2], w], [spec[3], h]].map { |own, room| own.is_a?(Float) ? (own * room).round : own || room }
+  end
 
   # Displayable classes drawn here; LayeredImage, Movie and the rest are
   # reported as unsupported.
@@ -1471,7 +1554,7 @@ module Renpy
     case fn
     when "Solid"
       color = literal_of(pos[0] || kw["color"])
-      color.nil? ? [:unsupported, "Solid(#{args.join(', ')})"] : [:solid, color]
+      color.nil? ? [:unsupported, "Solid(#{args.join(', ')})"] : [:solid, color] + solid_size(kw)
     when "Image"
       file = literal_of(pos[0] || kw["filename"])
       file.nil? ? [:unsupported, "Image(#{args.join(', ')})"] : [:file, File.join("game", file)]
@@ -1638,7 +1721,7 @@ module Renpy
         case k
         when "pc" then state["pc"] = v
         when "call" then state["call"].push(v.to_i)
-        when "bg" then state["bg"] = v
+        when "bg", "chans", "screens" then state[k] = v
         when "music", "mfile", "mqueue" then (state[k] ||= []).push(v)
         when "shown"
           tag, rel = v.split(":", 2)
@@ -1646,6 +1729,9 @@ module Renpy
         when "at"
           tag, name = v.split(":", 2)
           state["at"].push([tag, name])
+        when "z"
+          tag, z = v.split(":", 2)
+          (state["z"] ||= {})[tag] = z.to_i
         when "from"
           # The built-in position a tag's ATL transform started from.
           tag, name = v.split(":", 2)
@@ -1718,7 +1804,7 @@ module Renpy
     # cds: the creator-defined statements, name => block argument.
     attr_reader :dir, :stmts, :labels, :defines, :defaults, :images, :unknowns, :transforms, :screens,
                 :cds, :styles, :layered, :rpyc_only, :rpa_files, :archives, :compiled, :compiled_failed,
-                :translations, :tl_strings, :tl_python, :tl_index, :tl_styles, :tl_regions
+                :translations, :tl_strings, :tl_python, :tl_index, :tl_styles, :tl_regions, :inits
 
     def self.each_script(game, prefix = "", &block)
       Dir.foreach("#{game}/#{prefix}") do |e|
@@ -1766,6 +1852,7 @@ module Renpy
       @compiled = []
       @compiled_failed = []
       load_scripts
+      StdLib.add_screens(self)
     end
 
     # A loose file shadows the archives, as in Ren'Py; a name that only an
@@ -1782,6 +1869,39 @@ module Renpy
         return a.read(rel) if a.exist?(rel)
       end
       raise Error, "#{rel}: not found on disk or in any archive"
+    end
+
+    # A sound's path as RGSS::Audio finds it, from the project's folder; the
+    # name is as the game gives it, from game/ or game/audio/.
+    def audio_path(file, channel = nil)
+      info = channel.nil? ? nil : Renpy.channel_info(channel.split(" ")[0])
+      file = "#{info[2]}#{file}#{info[3]}" unless info.nil?
+      ["game/", "game/audio/"].each do |dir|
+        rel = dir + file
+        return rel if File.exist?("#{@dir}/#{rel}") || @archives.values.any? { |a| a.exist?(rel) }
+      end
+      file
+    end
+
+    # nil when there is no such file.
+    def audio_bytes(file)
+      read(audio_path(file))
+    rescue Error => e
+      $stderr.puts "[RENPY-AUDIO] #{e.message}"
+      nil
+    end
+
+    # {text of a line => its translation}, of the lines that have one.
+    def dialogue_map(language)
+      blocks = @translations[language] || {}
+      out = {}
+      @stmts.each_with_index do |s, i|
+        next if s.tl.nil?
+        line = @stmts[i, s.tl[1]].find { |t| t.kind == :say }
+        said = (blocks[s.tl[0]] || []).find { |t| t.kind == :say }
+        out[line.text] = said.text unless line.nil? || said.nil?
+      end
+      out
     end
 
     # The languages with a translate block, besides the game's own.
@@ -1818,6 +1938,12 @@ module Renpy
 
     # config.screen_width/height out of gui.init(w, h), a define or
     # options.rpy; Ren'Py default 1280x720.
+    # The file statement i stands in, as Ren'Py names it.
+    def file_of(i)
+      f = @files.reverse.find { |from, _| from <= i }
+      f.nil? ? nil : f[1]
+    end
+
     def screen_size
       w, h = Renpy.gui_screen_size(@stmts, 1280, 720)
       begin
@@ -1836,6 +1962,8 @@ module Renpy
 
     def load_scripts
       game = "#{@dir}/game"
+      # [first statement, file] of each script in #stmts.
+      @files = []
       rpy = []
       rpyc = []
       Project.each_script(game) do |e|
@@ -1881,9 +2009,104 @@ module Renpy
       units.keys.sort.each do |base|
         e, file, a = units[base]
         sc = e.end_with?(".rpy") ? Script.parse(texts[base], e, cds) : load_compiled(e, file, a, cds)
-        merge(sc) unless sc.nil?
+        next if sc.nil?
+        @files.push([@stmts.size, "game/#{base}.rpy"])
+        merge(sc)
       end
+      order_inits
       index_translations
+    end
+
+    # `python early` runs while Ren'Py still reads the scripts.
+    EARLY = -1_000_000
+
+    # What runs before the game starts, by priority and then in script order:
+    # [:define, stmt] or [:python, [[indent, line], ...]]. The definitions a
+    # name keeps in #defines and #defaults are the last to run.
+    def order_inits
+      found = {}
+      put = ->(prio, entry) { (found[prio] ||= []).push(entry) }
+      i = 0
+      while i < @stmts.size
+        i = add_init(i, nil, put)
+      end
+      @inits = []
+      last = { define: {}, default: {} }
+      found.keys.sort.each do |prio|
+        found[prio].each do |e|
+          @inits.push(e) unless e[0] == :default
+          last[e[0]][e[1].text] = e[1].who if last.key?(e[0])
+        end
+      end
+      @defines.merge!(last[:define])
+      # Replaced whole: a `default` may read one of a lower priority.
+      @defaults.replace(last[:default])
+    end
+
+    # Reads statement i for order_inits; inside an `init:` block prio is the
+    # block's. Returns the index to go on from.
+    def add_init(i, prio, put)
+      s = @stmts[i]
+      case s.kind
+      when :define, :default then put.call(prio || s.prio || 0, [s.kind, s])
+      when :define_op then put.call(prio || s.prio || 0, [:python, [[0, "#{s.text} #{s.who}"]]])
+      when :python_line
+        early = s.text.match?(/\Apython\s+early\b/)
+        return i + 1 unless s.text.end_with?(":") && (early || s.text.start_with?("init"))
+        j = block_after(i)
+        put.call(early ? EARLY : s.prio || 0, [:python, @stmts[(i + 1)...j].map { |b| [b.indent, b.text] }])
+        return j
+      when :init_begin then return add_init_block(i, put)
+      end
+      i + 1
+    end
+
+    # An `init:` block's own Python (`$` lines, `python:`, `if`, `while`), and
+    # the other statements that run then.
+    def add_init_block(i, put)
+      prio = @stmts[i].prio || 0
+      stop = block_after(i)
+      lines = []
+      i += 1
+      while i < stop
+        s = @stmts[i]
+        head = init_line(s)
+        if head.nil?
+          put.call(prio, [:python, lines]) unless lines.empty? || s.indent > lines[0][0]
+          lines = [] unless lines.empty? || s.indent > lines[0][0]
+          i = add_init(i, prio, put)
+          next
+        end
+        lines.push([s.indent, head])
+        # An opener's block may hold only statements that are not Python.
+        lines.push([@stmts[i + 1].indent, "pass"]) if head.end_with?(":") && i + 1 < stop && @stmts[i + 1].indent > s.indent
+        i += 1
+        next unless s.kind == :python_line && s.text.end_with?(":")
+        while i < stop && @stmts[i].indent > s.indent
+          lines.push([@stmts[i].indent, @stmts[i].text])
+          i += 1
+        end
+      end
+      put.call(prio, [:python, lines]) unless lines.empty?
+      stop
+    end
+
+    # Statement s as a line of Python, nil when it is none.
+    def init_line(s)
+      case s.kind
+      when :assign then "#{s.text} = #{s.who}"
+      when :if, :elif, :while then "#{s.kind} #{s.text}:"
+      when :else then "else:"
+      when :python_line
+        return s.text unless s.text.end_with?(":")
+        s.text.match?(/\A(init|python\s+early)\b/) ? nil : "if True:"
+      end
+    end
+
+    def block_after(i)
+      j = i + 1
+      j += 1 while j < @stmts.size && @stmts[j].indent > @stmts[i].indent
+      j
     end
 
     # tl_index[language][identifier]: the say that replaces a line, or, for

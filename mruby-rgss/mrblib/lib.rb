@@ -1574,26 +1574,37 @@ module RGSS
         _se_stop
       end
 
-      # Not RGSS: samples on numbered voices (0..200), each with its own volume.
-      # A new one replaces what its voice plays; voice_stop(-1) stops them all.
-      def voice_play(voice, filename, volume, looped)
+      # Numbered sound channels (slot 0..200), not part of RGSS: each plays one
+      # sound at a time, from +from+ to +to+ ms of it (to 0: its end). False
+      # when there is no such file.
+      def chan_play(slot, filename, volume = 100, loop = false, from = 0, to = 0)
         path = resolve(filename, SOUND_DIRS)
-        return _voice_play(voice, path, volume, looped) if path
-        name, bytes = packed_sound(:se, filename)
-        _voice_play_mem(voice, name, bytes, volume, looped) if bytes
-        nil
+        bytes = nil
+        path, bytes = find_packed(RGSS.asset_archive, :se, filename) if path.nil? && !RGSS.asset_archive.nil?
+        if path.nil?
+          RGSS.warn_once("Audio: no sound found for #{filename.inspect}")
+          return false
+        end
+        _chan_play(slot, path, bytes, volume, loop, from, to)
+        true
       end
 
-      def voice_stop(voice)
-        _voice_stop(voice)
+      def chan_stop(slot)
+        _chan_stop(slot)
       end
 
-      def voice_volume(voice, volume)
-        _voice_volume(voice, volume)
+      def chan_volume(slot, volume)
+        _chan_volume(slot, volume)
       end
 
-      def voice_playing?(voice)
-        _voice_playing?(voice)
+      # Milliseconds into the part playing, -1 when the slot is idle.
+      def chan_pos(slot)
+        _chan_pos(slot)
+      end
+
+      # Slot -1 is the BGM.
+      def chan_pause(slot, on)
+        _chan_pause(slot, on)
       end
 
       # True when a MIDI patch set was resolved, i.e. when a .mid BGM/ME will be
@@ -1638,19 +1649,6 @@ module RGSS
       # packed-path split as `pos`/`fadein` for the identical reason -- every
       # other kind ignores it.
       def play_packed(kind, filename, volume, pitch, pos = 0, fadein = 0, pan = 50)
-        name, bytes = packed_sound(kind, filename)
-        return nil if bytes.nil?
-        case kind
-        when :bgm then _bgm_play_mem(name, bytes, volume, pitch, pos, fadein)
-        when :bgs then _bgs_play_mem(name, bytes, volume, pitch)
-        when :me then _me_play_mem(name, bytes, volume, pitch, fadein)
-        else _se_play_mem(name, bytes, volume, pitch, pan)
-        end
-        nil
-      end
-
-      # [name, bytes] of a sound that is no plain file, or nil after a warning.
-      def packed_sound(kind, filename)
         return nil if filename.nil? || filename.empty?
         archive = RGSS.asset_archive
         name, bytes = archive ? find_packed(archive, kind, filename) : nil
@@ -1678,7 +1676,13 @@ module RGSS
           RGSS.warn_stub("Audio: playing from a packed archive or encrypted asset")
           return nil
         end
-        [name, bytes]
+        case kind
+        when :bgm then _bgm_play_mem(name, bytes, volume, pitch, pos, fadein)
+        when :bgs then _bgs_play_mem(name, bytes, volume, pitch)
+        when :me then _me_play_mem(name, bytes, volume, pitch, fadein)
+        else _se_play_mem(name, bytes, volume, pitch, pan)
+        end
+        nil
       end
 
       # An MV/MZ loose *encrypted* asset matching +filename+ for +kind+, as

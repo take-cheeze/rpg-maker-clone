@@ -46,9 +46,9 @@ module Renpy
   end
 
   class Expr
-    TWO_CHAR_OPS = %w[== != <= >= // **].freeze
+    TWO_CHAR_OPS = %w[== != <= >= // ** << >>].freeze
     # `=` only for keyword arguments; anywhere else the parser rejects it.
-    ONE_CHAR_OPS = %w[+ - * / % ( ) [ ] { } : , < > =].freeze
+    ONE_CHAR_OPS = %w[+ - * / % ( ) [ ] { } : , < > = | & ^ ~].freeze
     # range() builds a list; past this it is refused rather than allocated.
     MAX_RANGE = 1_000_000
     CMP_OPS = %w[== != < <= > >=].freeze
@@ -59,6 +59,7 @@ module Renpy
                "MAIN_MENU" => "Are you sure you want to return to the main menu?\nThis will lose unsaved progress.",
                "LOADING" => "Loading will lose unsaved progress.\nAre you sure you want to do this?",
                "OVERWRITE_SAVE" => "Are you sure you want to overwrite your save?",
+               "END_REPLAY" => "Are you sure you want to end the replay?",
                "DELETE_SAVE" => "Are you sure you want to delete this save?" }.freeze
     # Words the grammar owns; a bare one where a value belongs is an error.
     RESERVED = %w[and or not in is if else for lambda yield].freeze
@@ -86,7 +87,8 @@ module Renpy
                    "print" => %w[sep end] }.freeze
     # Operator to its dunder method; the reflected one is "__r" + name[2..].
     BIN_DUNDERS = { "+" => "__add__", "-" => "__sub__", "*" => "__mul__", "/" => "__truediv__",
-                    "//" => "__floordiv__", "%" => "__mod__", "**" => "__pow__" }.freeze
+                    "//" => "__floordiv__", "%" => "__mod__", "**" => "__pow__", "|" => "__or__", "&" => "__and__",
+                    "^" => "__xor__", "<<" => "__lshift__", ">>" => "__rshift__" }.freeze
     # Rich comparisons and the reflection tried when the left side has none.
     CMP_DUNDERS = { "<" => "__lt__", "<=" => "__le__", ">" => "__gt__", ">=" => "__ge__" }.freeze
     CMP_REFLECT = { "<" => ">", "<=" => ">=", ">" => "<", ">=" => "<=" }.freeze
@@ -98,6 +100,16 @@ module Renpy
     # [[fill]align][sign][#][0][width][,][.precision][type] of str.format.
     FORMAT_SPEC = /\A(?:(.)?([<>=^]))?([-+ ])?(#)?(0)?(\d+)?([,_])?(?:\.(\d+))?([bcdeEfFgGnosxX%])?\z/
 
+    # Entries a memo of parsed source keeps before it starts over.
+    MEMO_MAX = 4000
+
+    # src parsed, once: a loop's body is read anew each pass. Evaluating a
+    # tree leaves it as it is.
+    def self.tree(src)
+      @trees = {} if @trees.nil? || @trees.size >= MEMO_MAX
+      @trees[src] ||= new(src).parse
+    end
+
     # The value of `src` against `store`, or nil (None) after logging when
     # the source is outside the subset or fails the way Python would raise.
     # Inside a Python `try` an evaluation failure propagates to its handler;
@@ -105,7 +117,7 @@ module Renpy
     def self.value(src, store)
       node = nil
       begin
-        node = new(src).parse
+        node = tree(src)
       rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
         $stderr.puts "[RENPY] expr: #{e.message}: #{src.to_s.strip}"
         return nil
@@ -512,10 +524,10 @@ module Renpy
       return store[name] if store.key?(name)
       # The root store module as a value: setattr(store, dynamic_name, v).
       # `store.x` reads are special-cased below straight through the scope.
-      return PyModule.new("store") if name == "store"
+      return PyModule.new("store") if name == "store" || name == "renpy.store"
       if name.include?(".")
-        # `store.x` is the store's own x (Ren'Py's store module).
-        return lookup(name[6..], store) if name.start_with?("store.") && name.size > 6
+        own = in_store(name)
+        return lookup(own, store_root(store)) unless own.nil?
         return LAYOUT[name[7..]] if name.start_with?("layout.") && LAYOUT.key?(name[7..])
         found, v = resolve(name, store)
         return v if found
@@ -537,11 +549,24 @@ module Renpy
       @builtin_values[name]
     end
 
+    # x of `store.x` (Ren'Py's store module: past the names of the calling
+    # function), nil for any other name.
+    def self.in_store(name)
+      return name[6..] if name.start_with?("store.") && name.size > 6
+      name.start_with?("renpy.store.") && name.size > 12 ? name[12..] : nil
+    end
+
+    def self.store_root(store)
+      store.is_a?(Scope) ? store.root : store
+    end
+
     # [found, value] for a name, a dotted one walking attributes from the
     # longest prefix the store holds; dotted store keys (persistent.x,
     # config.name) win over attributes.
     def self.resolve(name, store)
       return [true, store[name]] if store.key?(name)
+      own = in_store(name)
+      return resolve(own, store_root(store)) unless own.nil?
       parts = name.split(".")
       k = parts.size - 1
       while k > 0
@@ -706,7 +731,9 @@ module Renpy
           num(a) + num(b)
         end
       when "-"
+        return pick(a, b, false) if a.is_a?(PySet) && b.is_a?(PySet)
         num(a) - num(b)
+      when "|", "&", "^", "<<", ">>" then bit_op(op, a, b)
       when "**"
         x = num(a)
         y = num(b)
@@ -739,6 +766,41 @@ module Renpy
       else
         raise ExprError, "operator #{op} not supported"
       end
+    end
+
+    def self.set_of(items)
+      PySet.new.concat(items)
+    end
+
+    # The items of set a that are in b (wanted: true) or are not.
+    def self.pick(a, b, wanted)
+      set_of(a.select { |x| contains?(b, x) == wanted })
+    end
+
+    def self.bit_op(op, a, b)
+      if a.is_a?(PySet) && b.is_a?(PySet)
+        case op
+        when "|" then return set_of(a + pick(b, a, false))
+        when "&" then return pick(a, b, true)
+        when "^" then return set_of(pick(a, b, false) + pick(b, a, false))
+        end
+      end
+      return a.merge(b) if op == "|" && a.is_a?(Hash) && b.is_a?(Hash)
+      x = num(a)
+      y = num(b)
+      unless x.is_a?(Integer) && y.is_a?(Integer)
+        raise ExprError, "unsupported operand type(s) for #{op}: '#{type_name(a)}' and '#{type_name(b)}'"
+      end
+      raise ExprError, "ValueError: negative shift count" if y < 0 && (op == "<<" || op == ">>")
+      r = case op
+          when "|" then x | y
+          when "&" then x & y
+          when "^" then x ^ y
+          when "<<" then x * 2**y
+          else x / 2**y
+          end
+      # Two truth values stay one.
+      (a == true || a == false) && (b == true || b == false) && !op.include?("<") && !op.include?(">") ? r == 1 : r
     end
 
     # a.__op__(b), else b.__rop__(a).
@@ -1140,6 +1202,8 @@ module Renpy
     def self.call(name, args, store, kwargs = [])
       found, f = resolve(name, store)
       return Python.call_value(f, args, kwargs, store) if found && Python.callable?(f)
+      own = in_store(name)
+      return call(own, args, store_root(store), kwargs) unless own.nil?
       return builtin(name, args, store, kwargs) if CALL_BUILTINS.include?(name)
       return Renpy.gui_call(name, args, store) if GUI_CALLS.include?(name)
       return Python.instantiate(Python.exc_class(name), args, kwargs, store) if Python::EXC_PARENT.key?(name)
@@ -1151,13 +1215,13 @@ module Renpy
       end
       return PyRef.transition_call(name, args, kwargs) if PyRef::TRANSITION_CALLS.include?(name)
       return PyRef.character_call(name, args, kwargs) if PyRef::CHARACTER_CALLS.include?(name)
-      return nil if NO_EFFECT_CALLS.include?(name) || name.start_with?("build.")
+      # build.* configures distribution packaging.
+      return nil if name.start_with?("build.")
+      return StdLib.open_builtin(args, kwargs.to_h, store) if name == "open"
+      lib, f = PyLib.lookup(name, store)
+      return Python.call_value(f, args, kwargs, store) if lib && Python.callable?(f)
       raise UnsupportedCall, "call to #{name}() not supported"
     end
-
-    # Calls with nothing to do in this player, answered None: build.*
-    # configures distribution packaging; a menu ends skipping on its own.
-    NO_EFFECT_CALLS = %w[renpy.choice_for_skipping].freeze
 
     def self.builtin(name, args, store, kwargs)
       return PyLib.call(name, args, kwargs, store) if PyLib.call?(name)
@@ -1306,7 +1370,7 @@ module Renpy
         want_args(name, args, 3, 3)
         raise ExprError, "attribute name must be string" unless args[1].is_a?(String)
         if args[0].is_a?(PyModule) && args[0].name == "store"
-          store[args[1]] = args[2]
+          store_root(store)[args[1]] = args[2]
         else
           Python.setattr(args[0], args[1], args[2])
         end
@@ -1316,7 +1380,7 @@ module Renpy
         want_args(name, args, 0, 2)
         return Python.super_of(store) if args.empty?
         raise ExprError, "TypeError: super() needs a class and an object" unless args.size == 2 && args[0].is_a?(PyClass)
-        PySuper.new(args[0].base, args[1])
+        PySuper.new(args[0], args[1])
       when "object.__init__"
         # super().__init__(...) past the user classes: an exception class
         # keeps its arguments, as BaseException does.
@@ -1662,6 +1726,17 @@ module Renpy
           return [true, recv.pop]
         end
         recv.clear
+      when "union", "intersection", "difference", "symmetric_difference"
+        op = { "union" => "|", "intersection" => "&", "difference" => "-", "symmetric_difference" => "^" }[meth]
+        return [true, args.inject(set_of(recv)) { |s, x| binop(op, s, uniq(iter_values(x))) }]
+      when "intersection_update", "difference_update"
+        args.each { |x| recv.replace(binop(meth == "difference_update" ? "-" : "&", recv, uniq(iter_values(x)))) }
+      when "issubset", "issuperset", "isdisjoint"
+        want_args(name, args, 1, 1)
+        other = uniq(iter_values(args[0]))
+        return [true, recv.none? { |x| contains?(other, x) }] if meth == "isdisjoint"
+        small, big = meth == "issubset" ? [recv, other] : [other, recv]
+        return [true, small.all? { |x| contains?(big, x) }]
       else
         return [false]
       end
@@ -1713,6 +1788,8 @@ module Renpy
 
     def self.str_method(recv, meth, args, name)
       case meth
+      # A file's bytes are read as text already.
+      when "decode", "encode" then return [true, recv]
       when "upper", "lower", "title", "capitalize"
         want_args(name, args, 0, 0)
         return [true, recv.upcase] if meth == "upper"
@@ -1834,22 +1911,23 @@ module Renpy
       right ? [s] + out : out + [s]
     end
 
-    # str.splitlines over \n, \r\n and \r; keepends keeps each break.
+    # str.splitlines over \n, \r\n and \r; keepends keeps each break. By
+    # split, as s[i] is slow in a long text that is not ASCII.
     def self.splitlines(s, keepends)
       out = []
-      start = 0
-      i = 0
-      while i < s.size
-        c = s[i]
-        if c == "\n" || c == "\r"
-          stop = i
-          i += 1 if c == "\r" && s[i + 1] == "\n"
-          out.push(s[start, (keepends ? i + 1 : stop) - start])
-          start = i + 1
+      rows = s.split("\n", -1)
+      rows.each_with_index do |row, k|
+        ended = k < rows.size - 1
+        crlf = ended && row.end_with?("\r")
+        cells = (crlf ? row[0, row.size - 1] : row).split("\r", -1)
+        cells = [""] if cells.empty?
+        cells.each_with_index do |cell, n|
+          last = n == cells.size - 1
+          break if last && !ended && cell.empty?
+          brk = !last ? "\r" : (crlf ? "\r\n" : "\n")
+          out.push(keepends && (ended || !last) ? cell + brk : cell)
         end
-        i += 1
       end
-      out.push(s[start..]) if start < s.size
       out
     end
 
@@ -2474,12 +2552,12 @@ module Renpy
     end
 
     def parse_cmp
-      first = parse_add
+      first = parse_bits
       ops = []
       rands = [first]
       while (op = cmp_op)
         ops.push(op)
-        rands.push(parse_add)
+        rands.push(parse_bits)
       end
       ops.empty? ? first : [:cmp, ops, rands]
     end
@@ -2510,6 +2588,20 @@ module Renpy
       nil
     end
 
+    # BIT_OPS from the loosest: a level's operands are the next one's.
+    BIT_OPS = [%w[|], %w[^], %w[&], %w[<< >>]].freeze
+
+    def parse_bits(level = 0)
+      return parse_add if level == BIT_OPS.size
+      node = parse_bits(level + 1)
+      while peek[0] == :op && BIT_OPS[level].include?(peek[1])
+        op = peek[1]
+        @pos += 1
+        node = [:bin, op, node, parse_bits(level + 1)]
+      end
+      node
+    end
+
     def parse_add
       node = parse_mul
       while op?("+") || op?("-")
@@ -2538,6 +2630,10 @@ module Renpy
       if op?("+")
         @pos += 1
         return [:pos, parse_unary]
+      end
+      if op?("~")
+        @pos += 1
+        return [:bin, "-", [:neg, parse_unary], [:lit, 1]]
       end
       node = parse_primary
       return node unless op?("**")
@@ -2938,6 +3034,10 @@ module Renpy
 
     # prefix: the literal's lower-cased r/f/b/u letters. A raw string keeps
     # its backslashes; an f-string is an :fstr token for parse_atom.
+    ESCAPES = { "n" => "\n", "t" => "\t", "r" => "\r", "\\" => "\\", "'" => "'", '"' => '"', "\n" => "",
+                "a" => "\a", "b" => "\b", "f" => "\f", "v" => "\v" }.freeze
+    NUMBER_ESCAPE = /\A\\(?:x(\h{2})|u(\h{4})|U(\h{8})|([0-7]{1,3}))/
+
     def read_string(s, i, toks, prefix = "")
       q = s[i]
       out = ""
@@ -2954,17 +3054,14 @@ module Renpy
           j += 2
         elsif c == "\\" && j + 1 < s.size
           e = s[j + 1]
-          out += if e == "n"
-                   "\n"
-                 elsif e == "t"
-                   "\t"
-                 elsif e == "r"
-                   "\r"
-                 elsif e == "\\" || e == "'" || e == '"'
-                   e
-                 else
-                   c + e
-                 end
+          code = e.match?(/[xuU0-7]/) ? s[j, 10].match(NUMBER_ESCAPE) : nil
+          unless code.nil?
+            digits = code[1] || code[2] || code[3]
+            out += [digits.nil? ? code[4].to_i(8) : digits.to_i(16)].pack("U")
+            j += code[0].size
+            next
+          end
+          out += ESCAPES[e] || c + e
           j += 2
         else
           out += c
@@ -3077,7 +3174,7 @@ module Renpy
     end
     flags = conv.to_s.split("")
     flags.each do |f|
-      $stderr.puts "[RENPY] interpolate: [#{expr}!#{conv}]: unknown flag #{f}; ignored" unless INTERP_FLAGS.include?(f)
+      $stderr.puts "[RENPY] interpolate: [#{expr}!#{conv}]: unknown flag #{f}; ignored" unless f == "!" || INTERP_FLAGS.include?(f)
     end
     v = Expr.value(code, store)
     if flags.include?("r")
@@ -3129,37 +3226,62 @@ module Renpy
     end
   end
 
-  # A `class`: ns holds its body's names (methods, class attributes); base
-  # is the single PyClass it inherits from, exc_base the builtin exception
-  # it derives from, if any.
+  # A `class`: ns holds its body's names (methods, class attributes); bases
+  # are the PyClasses it inherits from, exc_base the builtin exception it
+  # derives from, if any. mro is the order names are looked up in.
   class PyClass
-    attr_reader :name, :base, :ns, :exc_base
+    attr_reader :name, :bases, :ns, :exc_base, :mro
 
-    def initialize(name, base, ns, exc_base)
+    def initialize(name, bases, ns, exc_base)
       @name = name
-      @base = base
+      @bases = bases
       @ns = ns
       @exc_base = exc_base
+      @mro = linearize
     end
 
-    # [found, value] of a name on this class or the nearest base holding it.
-    def find(attr)
-      c = self
-      until c.nil?
-        return [true, c.ns[attr]] if c.ns.key?(attr)
-        c = c.base
+    # Python's C3 order: a class before its bases, bases as listed.
+    def linearize
+      lists = @bases.map { |b| b.mro.dup }
+      lists.push(@bases.dup)
+      out = [self]
+      until (lists = lists.reject { |l| l.empty? }).empty?
+        from = lists.find { |l| lists.none? { |o| o.any? { |c| c.equal?(l[0]) && !c.equal?(o[0]) } } }
+        if from.nil?
+          raise ExprError, "TypeError: Cannot create a consistent method resolution order (MRO) for bases #{@bases.map { |b| b.name }.join(', ')}"
+        end
+        head = from[0]
+        out.push(head)
+        lists.each { |l| l.shift if l[0].equal?(head) }
       end
-      [false, nil]
+      out
+    end
+
+    # [found, value] of a name on this class or the nearest base holding it;
+    # with `past`, on the classes after that one.
+    def find(attr, past = nil)
+      stand_in = nil
+      @mro.each do |c|
+        unless past.nil?
+          past = nil if c.equal?(past)
+          next
+        end
+        # A builtin exception's own __init__ keeps the arguments.
+        return stand_in || [false, nil] if attr == "__init__" && c.exc_base == c.name
+        next unless c.ns.key?(attr)
+        v = c.ns[attr]
+        # Ren'Py's Action, BarValue and InputValue have no __init__ of their
+        # own: a class listed after them may.
+        return [true, v] unless attr == "__init__" && v.is_a?(PyFunc) && PyLib::NO_INIT.include?(v.builtin)
+        stand_in ||= [true, v]
+      end
+      stand_in || [false, nil]
     end
 
     def subclass_of?(other)
-      c = self
-      until c.nil?
-        return true if c.equal?(other)
-        c = c.base
-      end
+      return true if @mro.any? { |c| c.equal?(other) } || other.equal?(PyLib.object_class)
       # A builtin exception class (Python.exc_class) is matched by name.
-      return false unless other.is_a?(PyClass) && other.base.nil? && other.exc_base == other.name
+      return false unless other.is_a?(PyClass) && other.bases.empty? && other.exc_base == other.name
       names = exc_names
       !names.nil? && names.include?(other.name)
     end
@@ -3167,16 +3289,13 @@ module Renpy
     # The names `except` matches this class by, or nil when it is not an
     # exception class.
     def exc_names
-      names = []
-      c = self
-      until c.nil?
-        names.push(c.name)
-        # uniq: a builtin exception's own class (Python.exc_class) is named
-        # after its exc_base.
-        return (names + Python.exc_chain(c.exc_base)).uniq unless c.exc_base.nil?
-        c = c.base
-      end
-      nil
+      roots = @mro.reject { |c| c.exc_base.nil? }
+      return nil if roots.empty?
+      names = @mro.map { |c| c.name }
+      # uniq: a builtin exception's own class (Python.exc_class) is named
+      # after its exc_base.
+      roots.each { |c| names += Python.exc_chain(c.exc_base) }
+      names.uniq
     end
   end
 
@@ -3772,14 +3891,19 @@ module Renpy
     end
   end
 
-  # super(): attribute lookup from start (the defining class's base) bound
-  # to obj.
+  # super(): attribute lookup past owner (the defining class) in the order of
+  # obj's own class, bound to obj.
   class PySuper
-    attr_reader :start, :obj
+    attr_reader :owner, :obj
 
-    def initialize(start, obj)
-      @start = start
+    def initialize(owner, obj)
+      @owner = owner
       @obj = obj
+    end
+
+    # The class obj is one of; obj itself in a classmethod.
+    def cls
+      @obj.is_a?(PyClass) ? @obj : @obj.cls
     end
   end
 
@@ -3920,6 +4044,9 @@ module Renpy
   module Python
     # A loop stops (logged) past this many passes rather than hang the game.
     MAX_LOOP = 100_000
+    # And past this many failing ones in a row.
+    MAX_FAILED = 100
+    @failures = 0
     # Each Python call nests many Ruby frames; stop well before the VM does.
     MAX_DEPTH = 64
     # A bare `yield` right side; a parenthesized one is an Expr node.
@@ -3984,6 +4111,11 @@ module Renpy
     # handlers; elsewhere it is logged and the statement skipped.
     def self.failure(e, msg)
       raise e if @parsing_statement || (trying? && !e.is_a?(UnsupportedCall)) || e.is_a?(PyThrown)
+      skipped(msg)
+    end
+
+    def self.skipped(msg)
+      @failures += 1
       $stderr.puts msg
     end
 
@@ -4054,6 +4186,7 @@ module Renpy
         memo[id] = out
         v.each { |k, e| out[snapshot(k, memo, store)] = snapshot(e, memo, store) }
         out
+      elsif module?(v) then v
       elsif v.is_a?(PyInstance)
         cls = v.cls
         cls = store[cls.name] if !store.nil? && store[cls.name].is_a?(PyClass) && store[cls.name].name == cls.name
@@ -4061,7 +4194,8 @@ module Renpy
         memo[id] = out
         v.attrs.each { |k, e| out.attrs[k] = snapshot(e, memo, store) }
         out
-      elsif v.is_a?(PyFunc) && !store.nil? && v.closure.is_a?(Hash) && !v.closure.equal?(store)
+      elsif v.is_a?(PyFunc) && !store.nil? && v.closure.is_a?(Hash) && !v.closure.equal?(store) &&
+            !v.closure.key?("__name__")
         memo[id] = rebind(v, store)
       else
         v
@@ -4085,7 +4219,7 @@ module Renpy
     # reads as and the class of its instances.
     def self.exc_class(name)
       @exc_classes = {} if @exc_classes.nil?
-      @exc_classes[name] = PyClass.new(name, nil, {}, name) unless @exc_classes.key?(name)
+      @exc_classes[name] = PyClass.new(name, [], {}, name) unless @exc_classes.key?(name)
       @exc_classes[name]
     end
 
@@ -4101,18 +4235,23 @@ module Renpy
       if v.is_a?(PyInstance)
         return v.attrs[attr] if v.attrs.key?(attr)
         return v.cls if attr == "__class__"
+        return v.attrs if attr == "__dict__"
         found, x = v.cls.find(attr)
         return bind(x, v, v.cls) if found
       elsif v.is_a?(PyClass)
         return v.name if attr == "__name__"
+        return v.mro if attr == "__mro__"
+        return v.bases if attr == "__bases__"
         found, x = v.find(attr)
         return x.is_a?(PyFunc) && x.kind == :classmethod ? PyMethod.new(v, x) : x if found
       elsif v.is_a?(PySuper)
-        found, x = v.start.nil? ? [false, nil] : v.start.find(attr)
-        return bind(x, v.obj, v.obj.cls) if found
+        found, x = v.cls.find(attr, v.owner)
+        return bind(x, v.obj, v.cls) if found
         return PyMethod.new(v.obj, PyFunc.new("__init__", [], {}, [], "object.__init__")) if attr == "__init__"
       elsif v.is_a?(PyModule)
-        return PyModule.new("#{v.name}.#{attr}")
+        return PyModule.new("#{v.name}.#{attr}") unless v.name == "store" && !PyRef.store.nil?
+        return PyRef.store if attr == "__dict__"
+        return PyRef.store[attr] if PyRef.store.key?(attr)
       elsif v.is_a?(PyFunc)
         return v.name if attr == "__name__"
         if v.builtin == "datetime.date" || v.builtin == "datetime.datetime"
@@ -4208,7 +4347,7 @@ module Renpy
       s = store
       s = s.globals while s.is_a?(Scope) && (s.fn.nil? || s.fn.owner.nil?)
       raise ExprError, "RuntimeError: super(): no arguments" unless s.is_a?(Scope) && !s.fn.params.empty?
-      PySuper.new(s.fn.owner.base, s[s.fn.params[0]])
+      PySuper.new(s.fn.owner, s[s.fn.params[0]])
     end
 
     # __str__ / __repr__ of an instance, or nil when its class has none or
@@ -4504,7 +4643,7 @@ module Renpy
           defaults[pname] = Expr.evaluate(Expr.new(dflt).parse, store) unless dflt.nil?
         end
       rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
-        $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
+        skipped("[RENPY-PY] skipped: #{code} (#{e.message})")
         return
       end
       f = PyFunc.new(name, params, defaults, body)
@@ -4991,6 +5130,16 @@ module Renpy
       [run_hooked(text, hook, node[1] == "renpy.pause" ? false : nil)]
     end
 
+    # A hooked call made through a value (Function(renpy.jump, "x")): its
+    # arguments go to the hook as scratch locals.
+    def self.hook_value(name, args, kwargs, store)
+      locals = {}
+      text = StdLib.call_source(name, args, kwargs, locals)
+      hook = @task.nil? ? nil : @task.hook.call(text, Scope.new(locals, store))
+      raise UnsupportedCall, "call to #{name}() not supported here" if hook.nil?
+      run_hooked(text, hook, name == "renpy.pause" ? false : nil)
+    end
+
     def self.hook_arg(a, binds)
       return a[1] if a[0] == :name
       v = a[1]
@@ -5000,31 +5149,32 @@ module Renpy
       n
     end
 
-    # `class Name(Base):` runs its body into the class namespace. Single
-    # inheritance from a user class or a builtin exception; `object` is no
-    # base at all.
-    def self.define_class(name, bases, body, code, store, assigned)
-      base = nil
+    # `class Name(Base, ...):` runs its body into the class namespace.
+    # `object` is no base at all; a single builtin exception is its exc_base.
+    def self.define_class(name, src, body, code, store, assigned)
+      bases = []
       exc_base = nil
-      unless bases.empty? || bases == "object"
-        if EXC_PARENT.key?(bases)
-          exc_base = bases
-        else
-          begin
-            raise ExprError, "more than one base class not supported" if split_top(bases).size > 1
-            base = Expr.evaluate(Expr.new(bases).parse, store)
-            raise ExprError, "base #{bases} is not a class" unless base.is_a?(PyClass)
-          rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
-            $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
-            return
+      if EXC_PARENT.key?(src)
+        exc_base = src
+      elsif !src.empty?
+        begin
+          split_top(src).each do |b|
+            base = Expr.evaluate(Expr.new(b).parse, store)
+            raise ExprError, "base #{b} is not a class" unless base.is_a?(PyClass)
+            bases.push(base) unless base.equal?(PyLib.object_class)
           end
+          # An order the bases cannot have is refused before the body runs.
+          PyClass.new(name, bases, {}, nil)
+        rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
+          failure(e, "[RENPY-PY] skipped: #{code} (#{e.message})")
+          return
         end
       end
       ns = {}
       scope = Scope.new(ns, store)
       scope.class_body = true
       stray(run_block(body, 0, body.size, scope, []))
-      cls = PyClass.new(name, base, ns, exc_base)
+      cls = PyClass.new(name, bases, ns, exc_base)
       ns.each_value do |f|
         next unless f.is_a?(PyFunc) && f.builtin.nil? && f.owner.nil?
         f.owner = cls
@@ -5118,10 +5268,10 @@ module Renpy
       target = nil
       seq = nil
       begin
-        target = Expr.new(tuple_src(target_src)).parse
+        target = tuple_tree(target_src)
         raise ExprError, "cannot assign to #{target_src}" unless assignable?(target)
       rescue ExprError => e
-        $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
+        skipped("[RENPY-PY] skipped: #{code} (#{e.message})")
         return [nil, true]
       end
       # An iterator is pulled one value per pass (an endless generator ends
@@ -5130,7 +5280,7 @@ module Renpy
       it = nil
       v = nil
       begin
-        v = Expr.evaluate(Expr.new(tuple_src(iter_src)).parse, store)
+        v = Expr.evaluate(tuple_tree(iter_src), store)
         it = Expr.lazy_source(v)
         seq = Expr.iter_values(v) if it.nil?
       rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
@@ -5175,13 +5325,21 @@ module Renpy
 
     def self.run_while(cond, lines, i, j, store, assigned)
       n = 0
+      failed = 0
       while condition(cond, store)
         if n >= MAX_LOOP
           $stderr.puts "[RENPY-PY] while #{cond}: stopped after #{MAX_LOOP} passes"
           return [nil, true]
         end
         n += 1
+        before = @failures
         sig = run_block(lines, i + 1, j, store, assigned)
+        # Python would have left the loop at the first failure.
+        failed = @failures == before ? 0 : failed + 1
+        if failed > MAX_FAILED
+          $stderr.puts "[RENPY-PY] while #{cond}: stopped, as every pass fails"
+          return [nil, true]
+        end
         next if sig.nil? || sig[0] == :continue
         return [sig[0] == :break ? nil : sig, true]
       end
@@ -5213,7 +5371,7 @@ module Renpy
           raise ExprError, "SyntaxError: nonlocal declaration not allowed at module level" unless store.is_a?(Scope)
           m[1].split(",").each { |n| store.declare_nonlocal(n.strip) }
         rescue ExprError => e
-          $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
+          skipped("[RENPY-PY] skipped: #{code} (#{e.message})")
         end
         return nil
       end
@@ -5264,13 +5422,13 @@ module Renpy
       targets = nil
       node = nil
       begin
-        targets = lhss.map { |l| Expr.new(tuple_src(l)).parse }
-        node = Expr.new(tuple_src(rhs)).parse
+        targets = lhss.map { |l| tuple_tree(l) }
+        node = tuple_tree(rhs)
         targets.each_with_index do |t, k|
           raise ExprError, "cannot assign to #{lhss[k]}" unless assignable?(t) && (op == "=" || t[0] != :list)
         end
       rescue ExprError => e
-        $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
+        skipped("[RENPY-PY] skipped: #{code} (#{e.message})")
         return nil
       end
       v = nil
@@ -5278,7 +5436,7 @@ module Renpy
         v = Expr.evaluate(node, store)
         v = augment(op, Expr.evaluate(targets[0], store), v) unless op == "="
       rescue UnsupportedCall => e
-        $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
+        skipped("[RENPY-PY] skipped: #{code} (#{e.message})")
         return nil
       rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
         # As Expr.value: a failed right side stores None.
@@ -5295,7 +5453,7 @@ module Renpy
     # Whether src parses as an assignment target (a chained `a = b = 0`'s
     # middle; a lambda's `x=1` default does not).
     def self.target?(src)
-      assignable?(Expr.new(tuple_src(src)).parse)
+      assignable?(tuple_tree(src))
     rescue ExprError
       false
     end
@@ -5445,7 +5603,7 @@ module Renpy
         v = call_value(getattr(cm, "__enter__"), [], [], store)
         assign(Expr.new(tuple_src(target)).parse, v, store, assigned) unless target.nil?
       rescue UnsupportedCall => e
-        $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
+        skipped("[RENPY-PY] skipped: #{code} (#{e.message})")
         return nil
       rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
         failure(e, "[RENPY-PY] skipped: #{code} (#{e.message})")
@@ -5506,9 +5664,9 @@ module Renpy
     def self.run_expr(code, store)
       node = nil
       begin
-        node = Expr.new(code).parse
+        node = Expr.tree(code)
       rescue ExprError => e
-        $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
+        skipped("[RENPY-PY] skipped: #{code} (#{e.message})")
         return nil
       end
       return nil if node[0] == :lit && node[1].is_a?(String)
@@ -5521,7 +5679,7 @@ module Renpy
       begin
         Expr.evaluate(node, store)
       rescue UnsupportedCall => e
-        $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
+        skipped("[RENPY-PY] skipped: #{code} (#{e.message})")
       rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
         failure(e, "[RENPY] expr: #{e.message}: #{code}")
       end
@@ -5534,6 +5692,13 @@ module Renpy
     def self.import(code, mods, names, store, assigned)
       mods = mods.map { |n| split_as(n) }
       names = names.map { |n| split_as(n) } unless names.nil?
+      begin
+        mods = mods.reject { |m| own_module(m, names, store, assigned) }
+      rescue ExprError => e
+        failure(e, "[RENPY-PY] skipped: #{code} (#{e.message})")
+        return
+      end
+      return if mods.empty?
       bad = mods.reject { |m| MODULES.include?(m[0]) }.map { |m| m[0] }
       if !names.nil? && FROM_NAMES.key?(mods[0][0])
         bad = names.reject { |n| FROM_NAMES[mods[0][0]].include?(n[0]) }.map { |n| "#{mods[0][0]}.#{n[0]}" }
@@ -5574,6 +5739,69 @@ module Renpy
       $stderr.puts "[RENPY-PY] #{code}: provided by the subset"
     end
 
+    # Binds what an import of one of the game's own modules, or of the store,
+    # asks for; false when mod is neither.
+    def self.own_module(mod, names, store, assigned)
+      name, as = mod
+      if %w[store renpy.store].include?(name)
+        return false if names.nil? && as.nil?
+        return bind_import(as, PyModule.new("store"), store, assigned) if names.nil?
+        space = PyRef.store
+      else
+        return false if MODULES.include?(name)
+        m = game_module(name)
+        return false if m.nil?
+        if names.nil?
+          return bind_import(as, m, store, assigned) unless as.nil?
+          # `import a.b` binds a.
+          root = name.split(".")[0]
+          return bind_import(root, game_module(root), store, assigned)
+        end
+        space = m.attrs
+      end
+      names = space.keys.reject { |k| k.start_with?("_") }.map { |k| [k] } if names[0][0] == "*"
+      names.each do |n|
+        v = space.key?(n[0]) ? space[n[0]] : game_module("#{name}.#{n[0]}")
+        raise ExprError, "ImportError: cannot import name '#{n[0]}' from '#{name}'" if v.nil? && !space.key?(n[0])
+        bind_import(n[1] || n[0], v, store, assigned)
+      end
+      true
+    end
+
+    def self.bind_import(name, v, store, assigned)
+      store[name] = v
+      assigned.push(name)
+      true
+    end
+
+    def self.reset_modules
+      @modules = {}
+    end
+
+    # A module's names are no part of the game's state.
+    def self.module?(v)
+      v.is_a?(PyInstance) && v.cls.equal?(@module_class)
+    end
+
+    # The module called name from the game's .py files, run once, or nil. A
+    # folder without __init__.py is an empty package.
+    def self.game_module(name)
+      reset_modules if @modules.nil?
+      return @modules[name] if @modules.key?(name)
+      src = StdLib.module_source(name.gsub(".", "/"))
+      return nil if src.nil?
+      @module_class = PyClass.new("module", [], {}, nil) if @module_class.nil?
+      m = @modules[name] = PyInstance.new(@module_class)
+      m.attrs["__name__"] = name
+      dot = name.rindex(".")
+      up = dot.nil? ? nil : game_module(name[0...dot])
+      up.attrs[name[(dot + 1)..]] = m unless up.nil?
+      $stderr.puts "[RENPY-PY] module #{name} from the game's files"
+      text = src.start_with?("\uFEFF") ? src[1..] : src
+      run(Script.python_lines(text), m.attrs)
+      m
+    end
+
     # "m as a" -> ["m", "a"]; "m" -> ["m"].
     def self.split_as(src)
       m = src.match(/\A(.*?)\s+as\s+(\S+)\z/m)
@@ -5593,6 +5821,8 @@ module Renpy
       case node[0]
       when :name
         name = node[1]
+        own = Expr.in_store(name)
+        return assign([:name, own], v, Expr.store_root(store), assigned) unless own.nil?
         dot = name.rindex(".")
         unless dot.nil? || store.key?(name)
           found, obj = Expr.resolve(name[0...dot], store)
@@ -5648,6 +5878,8 @@ module Renpy
     # __iadd__ (and the like) comes before its __add__.
     def self.augment(op, cur, v)
       return cur.concat(v) if op == "+" && cur.is_a?(Array) && v.is_a?(Array)
+      return cur.merge!(v) if op == "|" && cur.is_a?(Hash) && v.is_a?(Hash)
+      return cur.replace(Expr.binop(op, cur, v)) if cur.is_a?(PySet) && v.is_a?(PySet)
       if cur.is_a?(PyInstance) && Expr::BIN_DUNDERS.key?(op)
         found, r = dunder(cur, "__i#{Expr::BIN_DUNDERS[op][2..]}", [v])
         return r if found
@@ -5695,6 +5927,12 @@ module Renpy
       parts
     end
 
+    # Expr.tree of a possibly bare tuple.
+    def self.tuple_tree(s)
+      @tuple_trees = {} if @tuple_trees.nil? || @tuple_trees.size >= Expr::MEMO_MAX
+      @tuple_trees[s] ||= Expr.new(tuple_src(s)).parse
+    end
+
     # A bare tuple (`b, a`) parenthesised so Expr reads it as one value.
     def self.tuple_src(s)
       top_level(s).each { |k| return "(#{s})" if s[k] == "," }
@@ -5704,27 +5942,29 @@ module Renpy
     # [target, op, value] for the first top-level assignment in code (op "="
     # or the augmented operator), or nil when it is not an assignment.
     def self.split_assign(code)
+      @splits = {} if @splits.nil? || @splits.size >= Expr::MEMO_MAX
+      return @splits[code] if @splits.key?(code)
+      @splits[code] = read_assign(code)
+    end
+
+    def self.read_assign(code)
       top_level(code).each do |k|
         next unless code[k] == "="
         prev = k > 0 ? code[k - 1] : ""
         # ==, !=, <=, >= compare; the second = of == is skipped by its prev.
-        next if code[k + 1] == "=" || prev == "=" || prev == "!" || prev == "<" || prev == ">"
+        twice = k > 1 && code[k - 2] == prev
+        next if code[k + 1] == "=" || prev == "=" || prev == "!" || ((prev == "<" || prev == ">") && !twice)
         op = "="
         cut = k
-        if prev == "+" || prev == "-" || prev == "*" || prev == "%" || prev == "/"
-          op = prev
-          cut = k - 1
-          if prev == "/" && k > 1 && code[k - 2] == "/"
-            op = "//"
-            cut = k - 2
-          end
+        if "+-*%/|&^<>".include?(prev) && !prev.empty?
+          op = twice && "/*<>".include?(prev) ? prev * 2 : prev
+          cut = k - op.size
         end
         return [code[0...cut].strip, op, code[(k + 1)..].strip]
       end
       nil
     end
 
-    # The line up to a `#` outside any string literal, stripped.
     # text with its string literals' contents left out.
     def self.code_only(text)
       out = ""
@@ -5746,6 +5986,7 @@ module Renpy
       out
     end
 
+    # The line up to a `#` outside any string literal, stripped.
     def self.strip_comment(text)
       q = nil
       i = 0

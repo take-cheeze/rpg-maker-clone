@@ -2551,11 +2551,11 @@ module RGSS
       def _me_fade(*); nil; end
       def _se_play(*); nil; end
       def _se_stop; nil; end
-      def _voice_play(*) nil; end
-      def _voice_play_mem(*) nil; end
-      def _voice_stop(_voice) nil; end
-      def _voice_volume(_voice, _volume) nil; end
-      def _voice_playing?(_voice) false; end
+      def _chan_play(*); nil; end
+      def _chan_stop(*); nil; end
+      def _chan_volume(*); nil; end
+      def _chan_pos(*); -1; end
+      def _chan_pause(*); nil; end
       def _update; nil; end
       def _bgm_play_mem(*); nil; end
       def _bgs_play_mem(*); nil; end

@@ -1,9 +1,106 @@
 # The colours, shader, blur and blending of a `camera` or `show layer`
 # transform. All but the blur are each picture's own, as Ren'Py hands them down
 # to what it draws; the blur is the layer's, which is first put on one picture.
+module Renpy
+  LAYERS = %w[bottom master transient screens overlay top].freeze
+
+  # Every layer from the back: config.layers between config.bottom_layers and
+  # config.top_layers.
+  def self.all_layers(store)
+    (store["config.bottom_layers"] || LAYERS[0, 1]) + (store["config.layers"] || LAYERS[1..4]) + (store["config.top_layers"] || LAYERS[5..])
+  end
+
+  # renpy.add_layer(layer, above=None, below=None, menu_clear=True).
+  def self.add_layer(store, layer, above, below)
+    layers = store["config.layers"] ||= LAYERS[1..4]
+    return if layers.include?(layer)
+    at = layers.index(above || below)
+    raise ExprError, "renpy.add_layer(#{layer.inspect}): needs above= or below= a layer there is" if at.nil?
+    layers.insert(above.nil? ? at : at + 1, layer)
+  end
+end
+
 class RenpyVN
   class PlayScene
+    # Over the say window and the drawn screens, under a menu's.
+    OVER_Z = 250
+    LAYER_STEP = 100_000
+
     private
+
+    # Images are kept by their tag, those of another layer than master by
+    # "tag onlayer layer". desc: the statement's, for its own onlayer.
+    def layer_key(tag, desc = "")
+      return tag if tag.nil?
+      layer = layer_named(desc) || layer_for(tag)
+      return tag if layer == "master"
+      return "#{tag} onlayer #{layer}" if Renpy.all_layers(@store).include?(layer)
+      $stderr.puts "[RENPY] no layer #{layer.inspect}; #{tag} goes on master"
+      tag
+    end
+
+    def layer_named(desc)
+      words = desc.split
+      cut = words.index("onlayer")
+      cut.nil? ? nil : words[cut + 1]
+    end
+
+    def layer_for(tag)
+      own = @store["config.tag_layer"]
+      (own.is_a?(Hash) ? own[tag] : nil) || @store["config.default_tag_layer"] || "master"
+    end
+
+    def key_layer(key)
+      i = key.index(" onlayer ")
+      i.nil? ? "master" : key[(i + 9)..]
+    end
+
+    def key_tag(key)
+      key.split(" onlayer ")[0]
+    end
+
+    def keys_on(layer)
+      @shown.keys.select { |k| key_layer(k) == layer }
+    end
+
+    # The z a layer's images start from, and the viewport they are in: those
+    # past the screens go over the windows too.
+    def layer_base(layer)
+      all = Renpy.all_layers(@store)
+      ((all.index(layer) || 0) - (all.index("master") || 0)) * LAYER_STEP
+    end
+
+    def layer_sprite(key)
+      all = Renpy.all_layers(@store)
+      layer = key_layer(key)
+      return RGSS::Sprite.new(@viewport) if layer == "master" || (all.index(layer) || 0) <= (all.index("screens") || all.size)
+      if @over_viewport.nil?
+        @over_viewport = RGSS::Viewport.new(0, 0, RGSS::Graphics.width, RGSS::Graphics.height)
+        @over_viewport.z = OVER_Z
+      end
+      RGSS::Sprite.new(@over_viewport)
+    end
+
+    # `scene onlayer` empties one layer.
+    def clear_layer(layer)
+      return clear_shown if layer == "master" && @shown.keys.all? { |k| key_layer(k) == layer }
+      keys_on(layer).each { |k| drop_shown(k) }
+      @hiding.keys.each { |k| drop_hiding(k) if key_layer(@hiding[k][2]) == layer } unless @hiding.nil?
+    end
+
+    # What is on the overlay and transient layers goes as an interaction ends;
+    # a restored state is still at its own.
+    def clear_brief_layers
+      if @interacted && @shown.keys.any? { |k| key_layer(k) != "master" }
+        ((@store["config.overlay_layers"] || ["overlay"]) + (@store["config.transient_layers"] || ["transient"])).each { |l| clear_layer(l) }
+      end
+      @interacted = true
+    end
+
+    # The layers with anything of their own to draw or under a transform.
+    def layers_drawn
+      (LAYERS_DRAWN + (@layer_tf || {}).keys + @shown.keys.map { |k| key_layer(k) }).uniq
+    end
 
     def layer_players(layer)
       tf = (@layer_tf || {})[layer] || {}

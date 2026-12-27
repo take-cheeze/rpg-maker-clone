@@ -599,10 +599,10 @@ class RenpyVN
     # The name a show displays: with its tag showing, remembered from a say
     # (or layered), the asked attributes replace those
     # (Renpy.resolve_attributes). nil skips an ambiguous show.
-    def show_name(name, tag)
+    def show_name(name, tag, key = tag)
       # `show expression "x.png"` names a file, not attributes.
       return name if @show_exact || name.start_with?("expression ") || name.include?('"') || name.include?("'")
-      shown = shown_name(tag)
+      shown = shown_name(key)
       mem = shown.nil? ? (@say_attrs || {})[tag] : nil
       cur = mem.nil? ? shown : ([tag] + mem).join(" ")
       words = name.split[1..]
@@ -627,7 +627,6 @@ class RenpyVN
     def note_shown(tag, name, rel, spec, spr)
       @shown_names ||= {}
       @shown_names[tag] = [name, rel]
-      start_anim(tag, spec, spr)
       note_turned(tag, spec, spr)
       note_widget(tag, spec, spr)
     end
@@ -843,33 +842,12 @@ class RenpyVN
       end
     end
 
-    def start_anim(tag, spec, spr)
-      @anims ||= {}
-      @anims.delete(tag)
-      return unless spec[0] == :atl
-      b = spr.bitmap
-      player = Renpy::ATL.new(spec[2], "#{spec[1]} (image)", RGSS::Graphics.width, RGSS::Graphics.height, b.width, b.height)
-      steps = spec[2].any? { |i| i[0] == :set || i[0] == :interp }
-      n = spec[2].count { |i| i[0] == :child }
-      $stderr.puts "[RENPY-ANIM] #{spec[1]}: #{n} frames#{steps ? '; its property steps are not applied' : ''}"
-      player.advance(0.0)
-      # The first frame is the bitmap show_sprite drew.
-      player.take_child
-      @anims[tag] = [player, spr]
-    end
-
-    def tick_anims
-      return if @anims.nil? || @anims.empty?
-      @anims.keys.each do |tag|
-        player, spr = @anims[tag]
-        unless @shown[tag].equal?(spr)
-          @anims.delete(tag)
-          next
-        end
-        player.advance(Renpy::ATL::FRAME) unless player.done?
-        src = player.take_child
-        swap_child(spr, src, tag, player.children) unless src.nil?
-      end
+    # The transform an `image x:` block is, the innermost its picture is
+    # under; nil for any other image.
+    def own_steps(rel)
+      return nil unless rel.to_s.start_with?("image:")
+      key = "image #{rel[6..]}"
+      @project.transforms.key?(key) ? key : nil
     end
 
     # The player of an image under several transforms (pick_transform's list).
@@ -1139,7 +1117,7 @@ class RenpyVN
       kids = []
       bodies.each_with_index do |body, i|
         first = Renpy::ATL.first_child(body)
-        k = @atl_pick.nil? ? RGSS::Sprite.new(@viewport) : RGSS::Sprite.new
+        k = @atl_pick.nil? ? layer_sprite(@shown.keys.find { |t| @shown[t].equal?(spr) } || "") : RGSS::Sprite.new
         k.z = spr.z
         kid_child(k, first.nil? ? nil : first[1], @atl_pick)
         if k.bitmap.nil?
@@ -1274,23 +1252,23 @@ class RenpyVN
     def rewind_movie(rec)
       return false unless RGSS.video_rewind(rec[:handle])
       RGSS.video_rewind(rec[:mask]) if rec[:mask].is_a?(Integer)
-      RGSS::Audio.se_play(rec[:sound], movie_volume(rec[:channel])) if rec[:sound].is_a?(String)
+      play_movie_sound(rec[:sound], rec[:channel]) if rec[:sound].is_a?(String)
       true
     end
 
     def close_movie(rec)
+      c = rec[:sound].is_a?(String) ? @channels[rec[:channel]] : nil
+      c.stop(0.0) if !c.nil? && c.playing == rec[:sound]
       RGSS.video_close(rec[:handle])
       RGSS.video_close(rec[:mask]) if rec[:mask].is_a?(Integer)
     end
 
-    # A Movie's sound follows its channel's mixer: the one the channel was
-    # registered with, and music for Ren'Py's own "movie" channel.
-    def movie_volume(channel)
-      mixer = (@channel_mixers || {})[channel] || (channel == "movie" ? "music" : Renpy.mixer_of(channel))
-      (Renpy.mixer_gain(@store, mixer) * 100).round
+    def play_movie_sound(wav, channel)
+      c = sound_channel(channel)
+      c.play([wav], false, 1.0, 0.0, 0.0) unless c.nil?
     end
 
-    # A Movie image's sound, on the SE channel at each pass: the WAV's path,
+    # A Movie image's sound, on its channel at each pass: the WAV's path,
     # or nil for a silent video. Decoded once a file.
     def movie_sprite_sound(rec)
       @movie_wavs ||= {}
@@ -1301,7 +1279,7 @@ class RenpyVN
         @movie_wavs[rec[:path]] = RGSS.video_audio(rec[:path], wav) ? wav : nil
       end
       wav = @movie_wavs[rec[:path]]
-      RGSS::Audio.se_play(wav, movie_volume(rec[:channel])) unless wav.nil?
+      play_movie_sound(wav, rec[:channel]) unless wav.nil?
       wav
     # StandardError: this mruby build defines no SystemCallError (CI).
     rescue StandardError => e
@@ -1556,8 +1534,8 @@ class RenpyVN
       kind = kind.to_s
       what = kind == "camera" ? "camera" : "show layer"
       layer = text.split[0] || "master"
-      unless LAYERS_DRAWN.include?(layer)
-        $stderr.puts "[RENPY] #{what} #{layer}: only the master and screens layers are drawn here; not applied"
+      unless Renpy.all_layers(@store).include?(layer)
+        $stderr.puts "[RENPY] #{what} #{layer}: no such layer; not applied"
         return
       end
       players = []
@@ -1634,10 +1612,10 @@ class RenpyVN
 
     # scene drops the master layer's `show layer` transform
     # (config.scene_clears_layer_at_list); the camera stays.
-    def scene_clears_layer
-      tf = (@layer_tf || {})["master"]
+    def scene_clears_layer(layer = "master")
+      tf = (@layer_tf || {})[layer]
       return if tf.nil? || tf.delete("show_layer").nil?
-      $stderr.puts "[RENPY-LAYER] master: scene clears the show layer transform"
+      $stderr.puts "[RENPY-LAYER] #{layer}: scene clears the show layer transform"
     end
 
     # The layer's map [a, b, tx, ty, alpha]: a layer point (x, y) lands at
@@ -1676,17 +1654,16 @@ class RenpyVN
       [a, b, cx - (a * w / 2.0 - b * h / 2.0), cy - (b * w / 2.0 + a * h / 2.0), alpha]
     end
 
-    # The sprites a layer draws: master's background and image tags, the
+    # The sprites a layer draws: its image tags, master's background, the
     # screens layer's drawn screens (called, shown, choice and overlays).
     def layer_sprites(layer)
-      if layer == "master"
-        sprites = [@bg] + @shown.values
-        @hiding.each_value { |entry| sprites.push(entry[0]) } unless @hiding.nil?
-        # A `contains` child drawn for a transition has its pictures ([3]).
-        (@atl_kids || []).each { |rec| rec[2].each { |k, _| sprites.push(k) } if rec[3].nil? }
-        return sprites
-      end
-      out = []
+      out = keys_on(layer).map { |k| @shown[k] }
+      out.unshift(@bg) if layer == "master"
+      @hiding.each_value { |entry| out.push(entry[0]) if key_layer(entry[2]) == layer } unless @hiding.nil?
+      # A `contains` child drawn for a transition has its pictures ([3]).
+      kids = (@atl_kids || []).select { |rec| rec[3].nil? && out.any? { |s| s.equal?(rec[0]) } }
+      kids.each { |rec| rec[2].each { |k, _| out.push(k) } }
+      return out unless layer == "screens"
       ([@screen_call, @choice_view] + @screens_shown.values + (@overlays || []) + (@screens_leaving || [])).uniq.each do |v|
         out.concat(v.sprites) if v.is_a?(ScreenView)
       end
@@ -1710,7 +1687,7 @@ class RenpyVN
       staged = []
       lit = []
       blurred = []
-      LAYERS_DRAWN.each do |layer|
+      layers_drawn.each do |layer|
         sp = layer_space(layer)
         next if sp.nil? && ((@layer_tf || {})[layer] || {}).empty?
         @layer_saved ||= []
@@ -1818,7 +1795,7 @@ class RenpyVN
       saved = @layer_saved
       return if saved.nil?
       @layer_saved = nil
-      live = layer_sprites("master") + layer_sprites("screens")
+      live = layers_drawn.flat_map { |l| layer_sprites(l) }
       (@blurred || {}).each_value do |r|
         spr = r[:spr]
         spr.visible = false

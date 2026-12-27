@@ -200,3 +200,11 @@ void window_title_set(const char* title);
 // Exposed to Ruby as RGSS.window_title so a boot can be asserted without a
 // window to read the title back off.
 const std::string& window_title_get();
+
+// The window's close button. window_close_ask is the display's: whether the
+// game answers for it, or else the program is to end. It also is to end when
+// the game has not looked at the last press yet.
+void window_close_hold(bool held);
+bool window_close_ask();
+// Whether the button was pressed since the last call.
+bool window_close_asked();

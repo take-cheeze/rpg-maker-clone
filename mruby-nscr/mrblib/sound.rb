@@ -4,6 +4,7 @@ class NScripter
   class Sounds
     # Channel 0 speaks: voicevol is its volume, sevol every other's.
     VOICE = 0
+    CHANNELS = (0..NScr::Interpreter::WAVE_CHANNEL).freeze
 
     def initialize
       reset_volumes
@@ -25,22 +26,23 @@ class NScripter
     def play(channel, path, looped, keeps_volume)
       @fades.delete(channel)
       @volumes.delete(channel) unless keeps_volume
-      RGSS::Audio.voice_play(channel, path, volume(channel), looped)
+      RGSS::Audio.chan_play(channel, path, volume(channel), looped)
     end
 
     # channel -1 is all of them.
     def stop(channel)
-      channel < 0 ? @fades.clear : @fades.delete(channel)
-      RGSS::Audio.voice_stop(channel)
+      return CHANNELS.each { |no| stop(no) } if channel < 0
+      @fades.delete(channel)
+      RGSS::Audio.chan_stop(channel)
     end
 
     def playing?(channel)
-      RGSS::Audio.voice_playing?(channel)
+      RGSS::Audio.chan_pos(channel) >= 0
     end
 
     def se_volume=(volume)
       @se = volume
-      (0..NScr::Interpreter::WAVE_CHANNEL).each { |channel| apply_default(channel) if channel != VOICE }
+      CHANNELS.each { |channel| apply_default(channel) if channel != VOICE }
     end
 
     def voice_volume=(volume)
@@ -51,7 +53,7 @@ class NScripter
     def set_volume(channel, volume)
       @fades.delete(channel)
       @volumes[channel] = volume
-      RGSS::Audio.voice_volume(channel, volume)
+      RGSS::Audio.chan_volume(channel, volume)
     end
 
     # from and to in hundredths of a decibel, frames long.
@@ -71,7 +73,7 @@ class NScripter
     def apply_default(channel)
       @fades.delete(channel)
       @volumes.delete(channel)
-      RGSS::Audio.voice_volume(channel, volume(channel))
+      RGSS::Audio.chan_volume(channel, volume(channel))
     end
 
     def step_fade(channel)
@@ -79,11 +81,11 @@ class NScripter
       if done < frames
         @fades[channel][3] = done + 1
         level = from + (to - from) * done / frames
-        return RGSS::Audio.voice_volume(channel, NScr::Interpreter.percent(level))
+        return RGSS::Audio.chan_volume(channel, NScr::Interpreter.percent(level))
       end
       @fades.delete(channel)
       return stop(channel) if stops
-      RGSS::Audio.voice_volume(channel, volume(channel))
+      RGSS::Audio.chan_volume(channel, volume(channel))
     end
   end
 end
