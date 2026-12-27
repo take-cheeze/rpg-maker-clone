@@ -103,6 +103,7 @@ class RenpyVN
   # mruby core; Kernel#method lives in the mruby-method gem this build does
   # not carry, and Kernel#proc is not core either).
   def build_menu_scene
+    Renpy::Saves.adopt(@project.dir)
     # The game's own main_menu screen when screen.rb can draw it.
     @scene = RenpyVN.game_main_menu(@project, lambda { |label| begin_start(label) }, lambda { |slot| load_slot(slot) },
                                     lambda { |what, menu| begin_replay(what, menu) })
@@ -826,7 +827,9 @@ class RenpyVN
       # (once typed out; see reveal_done).
       @waiting = @say_stages.nil? || @say_stages.size > 1 || @say_stages[0][1] != :nowait || revealing?
       @say_stages = nil unless @waiting
-      save_state if @replay.nil?
+      return unless @replay.nil?
+      save_state
+      count_autosave
     end
 
     # Draws the line up to the current stage. A later stage of a say shows
@@ -1817,6 +1820,7 @@ class RenpyVN
           else
             @menu_end = after
             record_interaction(nil, nil)
+            force_autosave("autosave_on_choice") unless @rolling_back
             opts = statement_menu_options(s)
             show_caption(@pc, opts[0])
             show_choices(rows, opts)

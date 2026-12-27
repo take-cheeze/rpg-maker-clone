@@ -4,22 +4,53 @@
 
 module Renpy
   module Saves
-    CALLS = %w[can_load load unlink_save copy_save rename_save list_slots list_saved_games newest_slot slot_mtime slot_json
+    CALLS = %w[can_load load unlink_save copy_save rename_save list_slots list_saved_games newest_slot _cycle_saves slot_mtime slot_json
                slot_screenshot _file_page _file_page_name _file_time _config _layout _menu_name _save_name _can_save].map { |n| "renpy.#{n}" }.freeze
 
     # config's values a game has not set.
-    CONFIG = { "has_autosave" => true, "has_quicksave" => true, "quicksave_slots" => 10, "thumbnail_width" => 256,
+    CONFIG = { "has_autosave" => true, "has_quicksave" => true, "quicksave_slots" => 10, "autosave_slots" => 10,
+               "autosave_frequency" => 200, "autosave_on_choice" => true, "autosave_on_quit" => true, "autosave_prefix_callback" => nil,
+               "thumbnail_width" => 256,
                "thumbnail_height" => 144, "file_slotname_callback" => nil, "linear_saves_page_size" => nil,
                "has_sync" => false, "file_pages_per_folder" => 100 }.freeze
 
-    # The file key of a slot name, nil for what cannot be one. The autosave
-    # and the quick save are the built-in controls' own.
+    # The quick save's file before it had slots of its own.
+    OLD_QUICK = SAVE_SLOTS + 1
+
+    # The file key of a slot name, nil for what cannot be one. The files 1 to
+    # OLD_QUICK are the built-in picker's, so a game's own "1" is "01".
     def self.key(name)
-      return name if name == AUTO_SLOT || name == QUICK_SLOT
+      return name if name.is_a?(Integer)
       name = name.to_s
-      return AUTO_SLOT if name == "auto-1"
-      return QUICK_SLOT if name == "quick-1"
+      return "0#{name}" if name.match?(/\A[1-5]\z/)
       name.match?(/\A[\w-]+\z/) ? name : nil
+    end
+
+    # name1 .. to name2 .., the last of count dropped; name1 is then free.
+    def self.cycle(dir, name, count)
+      return if dir.nil? || !exist?(dir, "#{name}1")
+      delete(dir, "#{name}#{count}")
+      (count - 1).downto(1) do |i|
+        from = "#{name}#{i}"
+        File.rename(Renpy.slot_path(dir, key(from)), Renpy.slot_path(dir, key("#{name}#{i + 1}"))) if exist?(dir, from)
+      end
+    end
+
+    # At the title: the line a game stopped at without quitting becomes the
+    # newest autosave, and an older version's quick save quick-1.
+    def self.adopt(dir)
+      if exist?(dir, OLD_QUICK) && !exist?(dir, QUICK_SLOT)
+        File.rename(Renpy.slot_path(dir, OLD_QUICK), Renpy.slot_path(dir, QUICK_SLOT))
+      end
+      line = info(dir, AUTO_SLOT)
+      return if line.nil? || !Expr.truthy?(config("has_autosave"))
+      last = info(dir, "auto-1")
+      return unless last.nil? || line[1] > last[1]
+      cycle(dir, "auto-", config("autosave_slots"))
+      copy(dir, AUTO_SLOT, "auto-1")
+    # StandardError: see save_state.
+    rescue StandardError => e
+      $stderr.puts "[RENPY] autosave at the title failed: #{e.message}"
     end
 
     def self.exist?(dir, name)
@@ -49,8 +80,7 @@ module Renpy
     def self.names(dir)
       return [] if dir.nil? || !File.directory?("#{dir}/save")
       out = Dir.entries("#{dir}/save").select { |f| f.end_with?(".rpysave") }.map { |f| f[0...-8] }
-      out = out.map { |n| n == AUTO_SLOT.to_s ? "auto-1" : n == QUICK_SLOT.to_s ? "quick-1" : n }
-      out.reject { |n| n.match?(/\A\d+\z/) }.sort
+      out.reject { |n| n.match?(/\A[1-5]\z/) }.map { |n| n.match?(/\A0[1-5]\z/) ? n[1] : n }.sort
     end
 
     def self.matching(dir, regexp)
@@ -117,6 +147,7 @@ module Renpy
       when "load"
         raise ExprError, "renpy.load(#{Expr.repr(args[0])}): no such save" unless exist?(dir, args[0])
         raise ScreenLeave.new(:load, key(args[0]))
+      when "_cycle_saves" then cycle(dir, args[0].to_s, args[1])
       when "unlink_save" then delete(dir, args[0].to_s)
       when "copy_save" then copy(dir, args[0].to_s, args[1].to_s)
       when "rename_save"
@@ -180,6 +211,49 @@ class RenpyVN
       @shot = RGSS::Graphics.snap_to_bitmap
     end
 
+    # quick-1 or auto-1 written, the ones before it moved on. Under a menu the
+    # picture is the one taken as it opened.
+    def save_rotated(prefix, count)
+      take_screenshot if @prefs.nil? || @shot.nil?
+      Renpy::Saves.cycle(@project.dir, prefix, count)
+      save_shown("#{prefix}1")
+    end
+
+    # why: the config switch that asks for it, nil when the game itself does.
+    def force_autosave(why = nil)
+      @since_autosave = 0
+      return unless [why, "has_autosave"].compact.all? { |n| Renpy::Expr.truthy?(Renpy::Saves.config(n)) }
+      return if @probe || !@replay.nil? || @rollback.empty? || !Renpy::Expr.truthy?(@store.fetch("_autosave", true))
+      f = Renpy::Saves.config("autosave_prefix_callback")
+      save_rotated(f.nil? ? "auto-" : Renpy::Python.call_value(f, [], [], @store), Renpy::Saves.config("autosave_slots"))
+    end
+
+    # An autosave every config.autosave_frequency lines.
+    def count_autosave
+      every = Renpy::Saves.config("autosave_frequency")
+      @since_autosave = (@since_autosave || 0) + 1
+      force_autosave if every.is_a?(Integer) && every > 0 && !skipping_now? && @since_autosave >= every
+    end
+
+    # QuickSave(message="Quick save complete.").
+    def quick_save(args, scope)
+      save_rotated("quick-", Renpy::Saves.config("quicksave_slots"))
+      src = args.find { |a| !a.match?(/\Anewest\s*=/) }
+      msg = src.nil? ? Renpy.translate_string("Quick save complete.") : Renpy::Expr.value(src.sub(/\Amessage\s*=(?!=)/, ""), scope)
+      engine_call("notify", [msg], {}, @store) unless msg.nil?
+    end
+
+    # QuickLoad(confirm=True).
+    def quick_load(args, scope)
+      unless Renpy::Saves.exist?(@project.dir, Renpy::QUICK_SLOT)
+        $stderr.puts "[RENPY-LOAD] no save in slot #{Renpy::QUICK_SLOT}"
+        return
+      end
+      return load_over(Renpy::QUICK_SLOT) unless action_confirm?(args, scope)
+      force_autosave("autosave_on_quit")
+      ask_confirm("LOADING", lambda { load_over(Renpy::QUICK_SLOT) })
+    end
+
     # The lines of a named slot (Renpy::Saves.info), its picture written.
     def slot_lines(slot, extra)
       now = Time.now.to_i
@@ -197,6 +271,8 @@ class RenpyVN
       small = RGSS::Bitmap.new(Renpy::Saves.config("thumbnail_width"), Renpy::Saves.config("thumbnail_height"))
       small.stretch_blt(RGSS::Rect.new(0, 0, small.width, small.height), @shot, RGSS::Rect.new(0, 0, @shot.width, @shot.height))
       name = "#{slot}.#{now}.bmp"
+      n = 0
+      name = "#{slot}.#{now}.#{n += 1}.bmp" while File.exist?("#{@project.dir}/#{SAVE_DIR}/#{name}")
       Renpy::Saves.drop_picture(@project.dir, Renpy::Saves.info(@project.dir, slot))
       File.open("#{@project.dir}/#{SAVE_DIR}/#{name}", "wb") { |f| f.write(Renpy::Saves.bmp(small)) }
       small.dispose

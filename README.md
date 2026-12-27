@@ -1052,9 +1052,7 @@
   screen` screen work over the running game. Ren'Py's standard actions run
   (`Return`, `Jump`, `Call`, `Show`, `ShowTransient`, `Function`, `Notify`,
   `Confirm`, `If`, `Set*`/`Toggle*`/`Cycle*`/`Increment*`, `Play`, `SetMixer`
-  ..), singly, in lists or returned by a function; the file, gallery, music
-  room, replay and tooltip ones do not, so `save` and `load` screens are the
-  built-in ones.
+  ..), singly, in lists or returned by a function.
   `drag`/`draggroup`, `mousearea`, `showif`, `nearrect` and `dismiss` work;
   `viewport`/`vpgrid` clip and scroll both ways (arrow keys, the wheel with `mousewheel`,
   dragging non-interactive content with `draggable True`, or hovering near an edge
@@ -1079,7 +1077,7 @@
   hovers and clicks screen buttons, menu rows and save slots, and a click
   advances dialogue. A game's own `save`/`load` screens (`FileAction`,
   `FilePage`, `FileTime`, `FileScreenshot`, ...) open from `ShowMenu` and on
-  cancel at a line, with one quick and one automatic slot.
+  cancel at a line, with rotating quick and automatic slots.
   `Gallery`, `MusicRoom`, `Replay` (from the title's menus) and tooltips
   (`tooltip`/`GetTooltip()`, `Tooltip`, `hovered`) work, unlocked by the
   images, sounds and labels the player has met.

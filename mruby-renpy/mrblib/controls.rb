@@ -279,7 +279,9 @@ class RenpyVN
       restore_screens(st["screens"])
       @screens_shown.each_value { |v| v.refresh(@store) }
       $stderr.puts "[RENPY-ROLLBACK] pc=#{@pc} steps=#{@rollback.size}"
+      @rolling_back = true
       advance
+      @rolling_back = false
     end
 
     # The shown screens as [name, positional, keyword] rows; a notice is
@@ -653,6 +655,7 @@ class RenpyVN
         drop_python("MainMenu()")
         leave_to_menu("MainMenu()")
       end
+      force_autosave("autosave_on_quit")
       if action_confirm?(args, scope)
         ask_confirm("MAIN_MENU", leave)
       else
@@ -685,6 +688,7 @@ class RenpyVN
 
     # Quit(): the run ends, after a Yes when it confirms.
     def quit_action(args, scope)
+      force_autosave("autosave_on_quit")
       if action_confirm?(args, scope)
         ask_confirm("QUIT", lambda { exit })
       else

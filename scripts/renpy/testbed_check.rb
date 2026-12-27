@@ -5092,6 +5092,7 @@ Dir.mktmpdir do |tmp|
     click.call(scene, 600, 700)
     click.call(scene, 380, 700)
     click.call(scene, 810, 700)
+    [RGSS::Input::UP, RGSS::Input::C].each { |k| press.call(scene, k) }
     click.call(scene, 450, 700)
     press.call(scene, RGSS::Input::B)
     click.call(scene, 660, 700)
@@ -5120,9 +5121,9 @@ style_errors.push "template say draws #{said.inspect}" unless said == want_draws
  "[RENPY-SCREEN] overlay quick_menu: 8 buttons run here",
  "[RENPY-SCREEN] quick_menu pick \"Prefs\"", "[RENPY-PREFS] open (built-in screen)", "[RENPY-PREFS] closed",
  "[RENPY-STYLE] font DejaVuSans.ttf: not in game/; default font",
- "[RENPY-SCREEN] quick_menu pick \"Q.Save\"", "[RENPY-SAVE] slot=5 pc=",
+ "[RENPY-SCREEN] quick_menu pick \"Q.Save\"", "[RENPY-SAVE] slot=quick-1 pc=",
  "[RENPY-SKIP] on", "[RENPY-SKIP] off", "[RENPY-AUTO] on", "[RENPY-AUTO] off",
- "[RENPY-ROLLBACK] pc=", "[RENPY-LOAD] slot=5 pc=", "[RENPY-HISTORY]",
+ "[RENPY-ROLLBACK] pc=", "[RENPY-LOAD] slot=quick-1 pc=", "[RENPY-HISTORY]",
  "[RENPY-SCREEN] choice: 2 options through the game's screen",
  "[RENPY-STYLE] choice: styles choice_button, choice_button_text, choice_vbox",
  "[RENPY-DIALOGUE] Eileen: Right it is."].each do |want_line|
@@ -6335,7 +6336,7 @@ Dir.mktmpdir do |tmp|
     press.call(scene, RGSS::Input::B)
     2.times { press.call(scene, c) }
   end
-  want.call("the calls", Renpy::PyRef.store["found"], [%w[1-1 7-1 auto-1], true, false, 1, true, "By script"])
+  want.call("the calls", Renpy::PyRef.store["found"], [%w[1-1 7-1], true, false, 1, true, "By script"])
   loaded = []
   log = quietly do
     title = RenpyVN.game_main_menu(proj, ->(_l) {}, ->(s) { loaded.push(s) })
@@ -6349,6 +6350,81 @@ Dir.mktmpdir do |tmp|
   if errors.empty?
     puts "== a game's save and load screens"
     puts "  ok: File* actions and functions, pages, pictures, JSON, prompts, renpy.save/list_slots/can_load, loads from game and title"
+  else
+    errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# The rotating slots: autosaves at choices, on leaving and by count, quick
+# saves, and what a game stopped without quitting leaves.
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~'RPY')
+    define config.quicksave_slots = 2
+    define config.autosave_slots = 3
+    define config.autosave_frequency = 4
+    default n = 1
+    label start:
+        "one"
+        $ n += 1
+        menu:
+            "pick"
+            "a":
+                "two"
+        "three"
+        "four"
+        "five"
+        "six"
+        return
+  RPY
+  errors = []
+  want = ->(what, got, expected) { errors.push "#{what}: #{got.inspect}, not #{expected.inspect}" unless got == expected }
+  proj = Renpy::Project.new(tmp)
+  slots = -> { Renpy::Saves.names(tmp) }
+  scene = nil
+  key = lambda do |k|
+    RGSS::Input.key = k
+    scene.update
+    RGSS::Input.key = nil
+  end
+  c = RGSS::Input::C
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    key.call(c)
+  end
+  want.call("at a choice", slots.call, %w[auto-1])
+  at_menu = Renpy.parse_save(tmp, "auto-1")
+  want.call("the choice's place", proj.stmts[at_menu["pc"].to_i].kind, :menu)
+  want.call("the choice's n", at_menu["vars"].to_h["n"], "2")
+  log += quietly { 3.times { scene.send(:run_control_action, "QuickSave", []) } }
+  want.call("quick saves", slots.call, %w[auto-1 quick-1 quick-2])
+  pictures = slots.call.map { |n| Renpy::Saves.info(tmp, n)[3] }
+  want.call("a picture each", pictures.uniq.size == 3 && pictures.all? { |f| File.exist?("#{tmp}/save/#{f}") }, true)
+  want.call("no picture left over", Dir.children("#{tmp}/save").count { |f| f.end_with?(".bmp") }, 3)
+  log += quietly { 5.times { key.call(c) } }
+  want.call("by count", slots.call, %w[auto-1 auto-2 quick-1 quick-2])
+  log += quietly { scene.send(:run_control_action, "QuickLoad", ["confirm=False"]) }
+  want.call("what quick save says", log.scan("[RENPY-SAVE] slot=quick-1").size, 3)
+  want.call("quick load", log.include?("[RENPY-LOAD] slot=quick-1"), true)
+  scene.instance_variable_set(:@on_quit, -> {})
+  quietly { scene.send(:main_menu_action, ["confirm=False"], {}) }
+  want.call("on leaving", slots.call, %w[auto-1 auto-2 auto-3 quick-1 quick-2])
+  line = File.read("#{tmp}/save/1.rpysave")
+  before = File.read("#{tmp}/save/auto-1.rpysave")
+  quietly { Renpy::Saves.adopt(tmp) }
+  want.call("nothing newer to adopt", File.read("#{tmp}/save/auto-1.rpysave"), before)
+  newer = line.sub(/^time=\d+/) { |t| "time=#{t[5..].to_i + 60}" }
+  File.write("#{tmp}/save/1.rpysave", newer)
+  File.delete("#{tmp}/save/quick-1.rpysave")
+  File.write("#{tmp}/save/5.rpysave", line)
+  quietly { Renpy::Saves.adopt(tmp) }
+  want.call("a line adopted", File.read("#{tmp}/save/auto-1.rpysave"), newer)
+  want.call("the one before it", File.read("#{tmp}/save/auto-2.rpysave"), before)
+  want.call("an old quick save", File.read("#{tmp}/save/quick-1.rpysave"), line)
+  if errors.empty?
+    puts "== rotating slots"
+    puts "  ok: autosaves at choices, by count, on leaving and from a game stopped; quick saves; pictures follow their slots"
   else
     errors.each { |m| warn "  FAIL #{m}" }
     exit 1

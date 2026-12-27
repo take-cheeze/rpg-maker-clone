@@ -414,14 +414,17 @@ class FileSave(Action, DictEquality):
         self.confirm = confirm
         self.page = page
         self.slot = slot
+        self.cycle = cycle
         self.action = action
     def __call__(self):
         if not self.get_sensitive():
             return
         fn = _slotname(self.name, self.page, self.slot)
         if self.confirm and renpy.can_load(fn):
-            renpy._ask(renpy._layout('OVERWRITE_SAVE'), FileSave(self.name, confirm=False, page=self.page, slot=self.slot, action=self.action), None)
+            renpy._ask(renpy._layout('OVERWRITE_SAVE'), FileSave(self.name, confirm=False, page=self.page, cycle=self.cycle, slot=self.slot, action=self.action), None)
             return
+        if self.cycle:
+            renpy._cycle_saves(_slotname('', self.page, self.slot), renpy._config('quicksave_slots'))
         renpy.save(fn, renpy._save_name())
         renpy.restart_interaction()
         return renpy.run(self.action)
@@ -442,6 +445,8 @@ class FileLoad(Action, DictEquality):
         if not self.get_sensitive():
             return
         if self.confirm and renpy._can_save():
+            if renpy._config('autosave_on_quit') and not _slotname(self.name, self.page, self.slot).startswith('auto-'):
+                renpy.force_autosave()
             renpy._ask(renpy._layout('LOADING'), FileLoad(self.name, confirm=False, page=self.page, slot=self.slot), None)
             return
         renpy.load(_slotname(self.name, self.page, self.slot))
@@ -678,7 +683,7 @@ screen notify(message):
     # Calls the running scene answers (PlayScene#engine_call).
     SCENE_CALLS = %w[notify get_screen current_screen get_screen_variable set_screen_variable showing get_attributes
                      get_showing_tags get_skipping is_skipping in_rollback can_rollback block_rollback get_physical_size quit
-                     vibrate save take_screenshot save_persistent dynamic invoke_in_new_context end_interaction _run_native _native_selected
+                     vibrate save force_autosave take_screenshot save_persistent dynamic invoke_in_new_context end_interaction _run_native _native_selected
                      _native_sensitive _ask _get_volume _set_volume _get_mute _set_mute _get_name
                      _set_name].map { |n| "renpy.#{n}" }.freeze
     # Those the title's menus answer as a game would.
@@ -907,6 +912,9 @@ class RenpyVN
         key = Renpy::Saves.key(args[0])
         raise Renpy::ExprError, "renpy.save(#{Renpy::Expr.repr(args[0])}): not a slot name" if key.nil?
         save_shown(key, args[1] || kw["extra_info"])
+        nil
+      when "force_autosave"
+        force_autosave
         nil
       when "take_screenshot"
         take_screenshot

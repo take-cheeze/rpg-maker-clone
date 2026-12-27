@@ -465,8 +465,8 @@ module Renpy
 
   # ---- Labels, size groups, fonts, outlines and overlay screens.
 
-  # Ren'Py's quick save slot, after the manual ones.
-  QUICK_SLOT = SAVE_SLOTS + 1
+  # The newest quick save (Saves.cycle moves the older ones on).
+  QUICK_SLOT = "quick-1"
   # Text properties a plain `label` (no text_ form) still gives its text.
   LABEL_TEXT_KEYS = %w[size color font outlines text_align].freeze
 
@@ -1193,9 +1193,9 @@ class RenpyVN
         v = args.size > 1 ? Renpy::Expr.value(args[1], @store) : nil
         return change_preference(Renpy.literal_of(args[0].to_s), v)
       when "QuickSave"
-        save_shown(Renpy::QUICK_SLOT)
+        quick_save(args, scope)
       when "QuickLoad"
-        load_over(Renpy::QUICK_SLOT)
+        quick_load(args, scope)
       when "MainMenu"
         main_menu_action(args, scope)
       when "ShowMenu"

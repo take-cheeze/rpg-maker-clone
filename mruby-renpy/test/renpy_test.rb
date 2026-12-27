@@ -2100,7 +2100,7 @@ class FakeShot
 end
 
 assert "slot names, their picture and File pages" do
-  assert_equal Renpy::AUTO_SLOT, Renpy::Saves.key("auto-1")
+  assert_equal ["auto-1", "03", 3, "12"], ["auto-1", "3", 3, "12"].map { |n| Renpy::Saves.key(n) }
   assert_equal "2-3", Renpy::Saves.key("2-3")
   assert_nil Renpy::Saves.key("../x")
   bytes = Renpy::Saves.bmp(FakeShot.new).bytes
@@ -2364,7 +2364,6 @@ assert "Renpy Image backgrounds, outlines, fonts and overlay screens" do
   assert_true RenpyVN::PlayScene.runs?("ShowMenu('history')")
   assert_true RenpyVN::PlayScene.runs?("ShowMenu('preferences')")
   assert_false RenpyVN::PlayScene.runs?("ShowMenu('about')")
-  assert_equal Renpy::SAVE_SLOTS + 1, Renpy::QUICK_SLOT
 end
 
 assert "Renpy preferences: values, Preference actions and bars" do
