@@ -2242,6 +2242,8 @@ assert "Renpy style values: Borders padding, Frame backgrounds, colours" do
   assert_equal [:frame, "gui/idle_bg.png", [1, 2, 3, 4]],
                Renpy.style_background('Frame("gui/[prefix_]bg.png", gui.pad, tile=False)', store, "idle_")
   assert_equal [:solid, "#123"], Renpy.style_background('"#123"', store, "idle_")
+  assert_equal [:solid, "#1238", 6, 7], Renpy.style_background('Solid("#1238", xysize=(6, 7))', store, "idle_")
+  assert_equal [6, 10], Renpy.solid_box([:solid, "#1238", 6, 0.5], 40, 20)
   assert_equal [255, 0, 0, 136], Renpy.style_rgba("#f008")
   assert_equal "x", Renpy::Expr.value('_("x")', {})
 end

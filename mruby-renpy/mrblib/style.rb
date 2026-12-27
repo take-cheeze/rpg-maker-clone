@@ -359,7 +359,7 @@ module Renpy
 
   # What a background source draws: [:frame, file, [l, t, r, b]] (a Frame,
   # 9-sliced), [:file, file] (stretched), [:file, file, [xalign, yalign]]
-  # (an Image(), at its own size), [:solid, colour], [:image, name], or
+  # (an Image(), at its own size), [:solid, colour(, w, h)], [:image, name], or
   # nil. state replaces Ren'Py's [prefix_] in file names.
   def self.style_background(src, scope, state)
     s = src.to_s.strip
@@ -383,7 +383,7 @@ module Renpy
     end
     first = pos[0].nil? ? nil : Expr.value(pos[0], scope)
     return nil unless first.is_a?(String)
-    return [:solid, first] if m[1] == "Solid"
+    return [:solid, first] + solid_size(kw, scope) if m[1] == "Solid"
     file = first.gsub("[prefix_]", state)
     if m[1] == "Image"
       al = %w[xalign yalign].map do |k|
@@ -570,7 +570,18 @@ class RenpyVN
     if spec[0] == :solid
       rgba = Renpy.style_rgba(spec[1])
       return false if rgba.nil?
-      c.fill_rect(x, y, w, h, RGSS::Color.new(rgba[0], rgba[1], rgba[2], rgba[3]))
+      w, h = Renpy.solid_box(spec, w, h)
+      color = RGSS::Color.new(rgba[0], rgba[1], rgba[2], rgba[3])
+      return true if w <= 0 || h <= 0
+      if rgba[3] >= 255
+        c.fill_rect(x, y, w, h, color)
+      else
+        # fill_rect replaces what is there; this goes over it.
+        b = RGSS::Bitmap.new(w, h)
+        b.fill_rect(0, 0, w, h, color)
+        c.blt(x, y, b, RGSS::Rect.new(0, 0, w, h))
+        b.dispose
+      end
       return true
     end
     b = load.call(spec[1])

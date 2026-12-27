@@ -1479,9 +1479,14 @@ module Renpy
   BUILTIN_IMAGES = { "black" => "#000" }.freeze
 
   # The size a Solid is given, a Float being a fraction of the room.
-  def self.solid_size(kw)
-    pair = Expr.value(kw["xysize"] || "None", {}) || [Expr.value(kw["xsize"] || "None", {}), Expr.value(kw["ysize"] || "None", {})]
+  def self.solid_size(kw, scope = {})
+    pair = Expr.value(kw["xysize"] || "None", scope) || [Expr.value(kw["xsize"] || "None", scope), Expr.value(kw["ysize"] || "None", scope)]
     pair.compact.empty? ? [] : pair
+  end
+
+  # What a [:solid, colour(, w, h)] fills of a w x h room.
+  def self.solid_box(spec, w, h)
+    [[spec[2], w], [spec[3], h]].map { |own, room| own.is_a?(Float) ? (own * room).round : own || room }
   end
 
   # Displayable classes drawn here; LayeredImage, Movie and the rest are

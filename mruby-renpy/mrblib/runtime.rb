@@ -2369,7 +2369,7 @@ class RenpyVN
       when :file
         RGSS::Bitmap.new(File.join(@project.dir, spec[1]))
       when :solid
-        w, h = [[spec[2], w], [spec[3], h]].map { |own, room| own.is_a?(Float) ? (own * room).round : own || room }
+        w, h = Renpy.solid_box(spec, w, h)
         b = RGSS::Bitmap.new(w, h)
         b.fill_rect(0, 0, w, h, parse_color(spec[1]))
         b
