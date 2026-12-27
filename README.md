@@ -909,7 +909,7 @@
   python:` blocks (assignments to names, attributes, subscripts, slices and
   tuples, chained `a = b = 0`, calls, `if`, `for`/`while` with `else`,
   `break`/`continue`, `def` with defaults, `*args`/`**kwargs` and `return`,
-  `class` with methods and single inheritance, `try`/`except`/`finally` and
+  `class` with methods, several bases and `super()`, `try`/`except`/`finally` and
   `raise`, `import random [as r]`), `if`/`elif`/`else`, `while`,
   conditional menu choices and `[expr]` in dialogue, captions, screen text
   and names (nested brackets, `!r!s!t!i!q!u!l!c`, `:format`, `[[`); a say's
@@ -917,7 +917,8 @@
   `persistent.*` fields
   are kept in `save/persistent`. Expressions take lists, dicts, subscripts
   and slices, `x if c else y`, `lambda`, list/dict/set comprehensions and
-  generator expressions, the builtins `len str int float abs min max round
+  generator expressions, bit and set operators, `|` on dicts, `store.x`, the
+  builtins `len str int float abs min max round
   bool range list tuple set dict enumerate sum any all sorted reversed zip
   map filter isinstance issubclass type iter next hash getattr divmod chr ord
   hex repr pow callable print` (`round` rounds halves to even, as Ren'Py 8's Python 3),
@@ -963,8 +964,7 @@
   `canvas()` (rectangles, polygons, circles, ellipses, lines), and Python can
   make `Text`, `Transform`, `Composite`, `Fixed`, `HBox`/`VBox`, `Crop`,
   `Tile`, `Frame`, `Model` and `DynamicDisplayable`; pygame surfaces are not
-  supported. Sets support `add`, `discard`,
-  `remove`, `update`, `clear`, `copy` and `pop`. Class instances are saved by class name and
+  supported. Class instances are saved by class name and
   attributes, shared references and cycles kept (a class gone at load gives
   None, logged). `with` runs only over a class with
   `__enter__`/`__exit__`; other Python (other modules and calls) is skipped
@@ -972,6 +972,8 @@
   archives) run when there is no `.rpy` of the same name, their `transform`,
   `show ...:` ATL and `screen` blocks included (checked against files built by
   Ren'Py 7.4 and 8.5); a tree where no script loads is refused.
+  `init N`, `init offset` and `define N x` order the definitions as Ren'Py
+  does.
   `ruby scripts/renpy/testbed_check.rb path/to/Project` parses every
   script and reports what the subset skips;
   `ruby scripts/renpy/sdk_games_check.rb path/to/renpy-sdk` plays the SDK's
@@ -1018,20 +1020,18 @@
   for `centered`; confirm shows the rest at once, and a typing menu caption
   finishes before a choice can be picked. `menu (nvl=True):` and `define menu
   = nvl_menu` put the choices on the NVL page.
-- Audio: `play`/`queue`/`stop` for `music` (the BGM channel; playlists loop,
-  `queue` follows the current track, `noloop`, `fadein`, `stop ... fadeout`,
-  `volume`), `sound`/`audio` (SE; `loop` uses BGS) and `voice`, the `voice`
-  statement, `renpy.music.play/queue/stop/set_volume`, `renpy.sound.play` and
-  `config.main_menu_music`. Overlapping sounds, fades between tracks and
-  other channels are logged, not played. Rollback and saves keep the
-  playlist, its current track, the loop flag and the queue; the track
-  resumes near where it was (where the backend reports a position).
-- Voice plays on the BGS channel, stopped at the next line unless `voice
-  sustain`, named through `config.voice_filename_format` and muted for a
-  `Character(voice_tag=)` listed in `persistent._voice_mute`. BGS is the
-  only spare channel: a looping sound and a voice cut each other off, and a
-  voice whose length the file does not give (not WAV, Ogg Vorbis or Opus)
-  plays on SE instead, where stopping it stops sounds too.
+- Audio: `play`/`queue`/`stop` and `renpy.music`/`renpy.sound` for `music`,
+  `sound`, `voice`, `audio` (sounds overlap) and channels made by
+  `renpy.music.register_channel`, each with its own playlist, `loop`,
+  `fadein`/`fadeout`, `volume`, pause and `<from 1 to 2 loop 1.5>` specs;
+  `audio.name`s, `game/audio` files by base name and files inside `.rpa`
+  archives play too. A fade between two music tracks is not a crossfade.
+  Builds without SDL have the music channel only.
+  Rollback and saves keep the playlists; the music track resumes near where
+  it was.
+- A voice stops at the next line unless `voice sustain`, is named through
+  `config.voice_filename_format` and muted for a `Character(voice_tag=)`
+  listed in `persistent._voice_mute`.
 - `show ... at` places sprites with the built-in position transforms
   (`left`, `right`, `center`, `truecenter`, `top`, `topleft`, `topright`,
   `offscreenleft`, `offscreenright`; bottom-centred by default). `transform`
@@ -1045,8 +1045,14 @@
 - `call screen` / `show screen` / `hide screen` run a screen-language subset:
   `vbox`/`hbox`/`frame`/`window`/`fixed`/`grid`/`side` laid out with their
   position and size properties, `text`, `textbutton`, `imagebutton`, `add`,
-  `null`, `if`/`for`/`use`/`$`/`default`, `key` (Escape) and `timer`;
-  actions `Return`, `Jump`, `SetVariable`, `SetScreenVariable`, `Show`/`Hide`.
+  `null`, `if`/`for`/`use`/`$`/`default`, `key` and `timer`, with `modal`,
+  `zorder`, `tag` and `renpy.call_screen`. Buttons and keys of a `show
+  screen` screen work over the running game. Ren'Py's standard actions run
+  (`Return`, `Jump`, `Call`, `Show`, `ShowTransient`, `Function`, `Notify`,
+  `Confirm`, `If`, `Set*`/`Toggle*`/`Cycle*`/`Increment*`, `Play`, `SetMixer`
+  ..), singly, in lists or returned by a function; the file, gallery, music
+  room, replay and tooltip ones do not, so `save` and `load` screens are the
+  built-in ones.
   `viewport`/`vpgrid` clip and scroll vertically (up/down, the wheel with `mousewheel`,
   dragging non-interactive content with `draggable True`, or hovering near an edge
   with `edgescroll (distance, speed)` in pixels and pixels per second). `bar`/`vbar`

@@ -115,6 +115,7 @@ class RenpyVN
       @rest = 0
       @last_pos = 0
       @repeating = false
+      @heard = false
     end
 
     def idle?
@@ -211,6 +212,7 @@ class RenpyVN
       # The same part over and over repeats without a gap in the backend.
       @repeating = @queue.empty? && @loops == [file] && (@spec.loop_from.nil? || @spec.loop_from == @start)
       @last_pos = 0
+      @heard = false
       return unless RGSS::Audio.chan_play(@slot, @project.audio_path(@spec.file, @name), @level, @repeating,
                                           (@start * 1000).round, @spec.to < 0 ? 0 : (@spec.to * 1000).round)
       @playing = file
@@ -242,6 +244,9 @@ class RenpyVN
         RGSS::Audio.chan_volume(@slot, v)
       end
       at = RGSS::Audio.chan_pos(@slot)
+      # A file the backend cannot play would start again every frame.
+      @loops = nil if at < 0 && !@heard
+      @heard = true if at >= 0
       # A repeating file ends its pass when others were queued behind it.
       next_file if at < 0 || (@repeating && @loops != [@playing] && at < @last_pos)
       @last_pos = at

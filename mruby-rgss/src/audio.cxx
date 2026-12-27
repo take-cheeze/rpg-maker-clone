@@ -489,11 +489,11 @@ void rgss_audio_define(mrb_state* M, RClass* rgss) {
                    MRB_ARGS_NONE())                                          //
       MRB_MT_ENTRY(can_play_mem, MRB_SYM_Q(_can_play_mem), MRB_ARGS_NONE())  //
       MRB_MT_ENTRY(audio_flags, MRB_SYM(_flags), MRB_ARGS_NONE())            //
-      MRB_MT_ENTRY(chan_play, MRB_SYM(_chan_play), MRB_ARGS_REQ(7))      //
-      MRB_MT_ENTRY(chan_stop, MRB_SYM(_chan_stop), MRB_ARGS_REQ(1))      //
-      MRB_MT_ENTRY(chan_volume, MRB_SYM(_chan_volume), MRB_ARGS_REQ(2))  //
-      MRB_MT_ENTRY(chan_pos, MRB_SYM(_chan_pos), MRB_ARGS_REQ(1))        //
-      MRB_MT_ENTRY(chan_pause, MRB_SYM(_chan_pause), MRB_ARGS_REQ(2))    //
+      MRB_MT_ENTRY(chan_play, MRB_SYM(_chan_play), MRB_ARGS_REQ(7))          //
+      MRB_MT_ENTRY(chan_stop, MRB_SYM(_chan_stop), MRB_ARGS_REQ(1))          //
+      MRB_MT_ENTRY(chan_volume, MRB_SYM(_chan_volume), MRB_ARGS_REQ(2))      //
+      MRB_MT_ENTRY(chan_pos, MRB_SYM(_chan_pos), MRB_ARGS_REQ(1))            //
+      MRB_MT_ENTRY(chan_pause, MRB_SYM(_chan_pause), MRB_ARGS_REQ(2))        //
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, mrb_singleton_class_ptr(M, mrb_obj_value(audio)),
@@ -546,11 +546,16 @@ void rgss_audio_define(mrb_state* M, RClass* rgss) {
                    MRB_ARGS_NONE() | MRB_MT_PRIVATE)  //
       MRB_MT_ENTRY(audio_flags, MRB_SYM(_flags),
                    MRB_ARGS_NONE() | MRB_MT_PRIVATE)  //
-      MRB_MT_ENTRY(chan_play, MRB_SYM(_chan_play), MRB_ARGS_REQ(7) | MRB_MT_PRIVATE)      //
-      MRB_MT_ENTRY(chan_stop, MRB_SYM(_chan_stop), MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)      //
-      MRB_MT_ENTRY(chan_volume, MRB_SYM(_chan_volume), MRB_ARGS_REQ(2) | MRB_MT_PRIVATE)  //
-      MRB_MT_ENTRY(chan_pos, MRB_SYM(_chan_pos), MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)        //
-      MRB_MT_ENTRY(chan_pause, MRB_SYM(_chan_pause), MRB_ARGS_REQ(2) | MRB_MT_PRIVATE)    //
+      MRB_MT_ENTRY(chan_play, MRB_SYM(_chan_play),
+                   MRB_ARGS_REQ(7) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(chan_stop, MRB_SYM(_chan_stop),
+                   MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(chan_volume, MRB_SYM(_chan_volume),
+                   MRB_ARGS_REQ(2) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(chan_pos, MRB_SYM(_chan_pos),
+                   MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(chan_pause, MRB_SYM(_chan_pause),
+                   MRB_ARGS_REQ(2) | MRB_MT_PRIVATE)  //
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, audio, audio_module_functions_private);

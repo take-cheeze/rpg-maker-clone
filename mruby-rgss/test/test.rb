@@ -2107,6 +2107,11 @@ assert "RGSS::Audio primitives are inert without a backend" do
   assert_nil RGSS::Audio._bgm_stop
   assert_nil RGSS::Audio._bgm_fade(100)
   assert_equal 0, RGSS::Audio._bgm_pos
+  assert_nil RGSS::Audio._chan_play(0, "nope", nil, 100, true, 0, 0)
+  assert_nil RGSS::Audio._chan_volume(0, 50)
+  assert_nil RGSS::Audio._chan_pause(-1, true)
+  assert_equal(-1, RGSS::Audio._chan_pos(0))
+  assert_nil RGSS::Audio._chan_stop(0)
   assert_nil RGSS::Audio._bgs_play("nope")
   assert_nil RGSS::Audio._bgs_stop
   assert_nil RGSS::Audio._bgs_fade(100)

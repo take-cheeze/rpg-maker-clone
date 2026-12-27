@@ -3929,3 +3929,65 @@ assert "an image's own perspective is its camera, and a turned one tilts about i
   side = play.call("rotate 90 yrotate 40 rotate_pad False")
   assert_equal [100.0, 0.0], side.corner(200, 100).map { |v| v.round(6) }
 end
+
+assert "Renpy init priorities order the definitions and blocks" do
+  dir = "/tmp/renpy_init_order_#{$$}"
+  Dir.mkdir(dir) unless Dir.exist?(dir)
+  Dir.mkdir("#{dir}/game") unless Dir.exist?("#{dir}/game")
+  File.open("#{dir}/game/script.rpy", "w") do |f|
+    f.write("define a = b + 1\ninit offset = -3\ndefine b = 1\ninit offset = 0\ninit 2 python:\n    c = a\n" \
+            "init 1:\n    define d = 4\n    $ e = d\ndefine -1 g = 5\ndefine a += 1\nlabel start:\n    return\n")
+  end
+  proj = Renpy::Project.new(dir)
+  File.delete("#{dir}/game/script.rpy")
+  Dir.rmdir("#{dir}/game")
+  Dir.rmdir(dir)
+  got = proj.inits.map { |e| e[0] == :define ? e[1].text : e[1].map { |l| l[1] }.join(";") }
+  assert_equal ["b", "g", "a", "a += 1", "d", "e = d", "c = a"], got
+end
+
+assert "Renpy::Python several bases, bit and set operators and store names" do
+  st = { "n" => 1 }
+  was = Renpy::PyRef.store
+  Renpy::PyRef.store = st
+  Renpy::Python.run([[0, "class A(object):"], [4, "x = 1"], [4, "def who(self): return 'A'"],
+                     [0, "class B(A):"], [4, "def who(self): return 'B' + super().who()"],
+                     [0, "class C(A):"], [4, "x = 2"], [4, "def who(self): return 'C' + super().who()"],
+                     [0, "class D(B, C):"], [4, "pass"],
+                     [0, "def add(k):"], [4, "store.n += k"], [4, "return getattr(store, 'n')"]], st)
+  assert_equal "BCA", Renpy::Expr.value("D().who()", st)
+  assert_equal 2, Renpy::Expr.value("D().x", st)
+  assert_equal 4, Renpy::Expr.value("add(3)", st)
+  assert_equal 4, st["n"]
+  assert_equal [2, 7, 5, -6, 16, 64], Renpy::Expr.value("[6 & 3, 6 | 1, 6 ^ 3, ~5, 1 << 4, 256 >> 2]", st)
+  assert_equal [2, 3], Renpy::Expr.value("sorted(({1, 2} | {3}) - {1})", st)
+  assert_equal({ "a" => 1, "b" => 2 }, Renpy::Expr.value("{'a': 1} | {'b': 2}", st))
+ensure
+  Renpy::PyRef.store = was
+end
+
+assert "Renpy::StdLib actions run and tell whether they are selected" do
+  st = { "n" => 1, "d" => { "k" => 2 } }
+  was = Renpy::PyRef.store
+  Renpy::PyRef.store = st
+  Renpy::Python.run([[0, "def f(a, b=0):"], [4, "store.n = a + b"], [4, "return None"]], st)
+  Renpy::PyLib.run_action("Function", %w[f 3 b=4], st)
+  assert_equal 7, st["n"]
+  Renpy::PyLib.run_action("CycleDict", ["d", '"k"', "[1, 2, 9]"], st)
+  assert_equal 9, st["d"]["k"]
+  Renpy::PyLib.run_action("IncrementDict", ["d", '"k"', "5"], st)
+  assert_equal 14, st["d"]["k"]
+  assert_true Renpy::PyLib.action_live?("Function(f, 1)", st)
+ensure
+  Renpy::PyRef.store = was
+end
+
+assert "Renpy.track_spec reads the part of a file to play" do
+  spec = Renpy.track_spec("<from 0.5 to 2 loop 1.0 volume .25>a.ogg")
+  assert_equal ["a.ogg", 0.5, 2.0, 1.0, 0.25], [spec.file, spec.from, spec.to, spec.loop_from, spec.volume]
+  assert_true Renpy.track_spec("a.ogg").plain?
+  assert_false spec.plain?
+  rest = Renpy.track_spec("<silence 1.5>")
+  assert_nil rest.file
+  assert_equal 1.5, rest.to
+end

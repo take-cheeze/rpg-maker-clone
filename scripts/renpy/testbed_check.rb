@@ -37,6 +37,7 @@ load File.join(mrblib, 'displayable.rb')
 # CRuby the stdlib stands in, the same method name so archive.rb is the code
 # actually exercised (the scripts/wolf/testbed_check.rb pattern).
 require 'zlib'
+require_relative 'rpa_writer'
 module RGSS
   def self.zlib_inflate(s)
     Zlib::Inflate.inflate(s)
@@ -6221,6 +6222,122 @@ Dir.mktmpdir do |tmp|
     puts "  ok: dialogue blocks by identifier, strings, names, Language() and renpy.change_language()"
   else
     tl_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# The order definitions run in, classes and operators, `store.` names and
+# label arguments, then the sound channels: specs, queues, fades, a
+# registered channel, audio names and a file inside an archive.
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game/audio")
+  pcm = "\0" * 8000
+  wav = ["RIFF", 36 + pcm.bytesize, "WAVEfmt ", 16, 1, 1, 8000, 16_000, 2, 16, "data", pcm.bytesize].pack("a4Va8VvvVVvva4V") + pcm
+  File.binwrite("#{tmp}/game/audio/Moon.wav", wav)
+  File.binwrite("#{tmp}/game/sfx.wav", wav)
+  File.binwrite("#{tmp}/game/snd.rpa", RpaWriter.archive({ "game/packed.wav" => wav }))
+  File.write("#{tmp}/game/script.rpy", <<~'RPY')
+    define order = first + ["define"]
+    init -5 python:
+        first = ["early"]
+    init 5:
+        $ order.append("init 5")
+        if True:
+            $ order.append("block")
+    init offset = -2
+    define base = ["offset"]
+    init offset = 0
+    define order += base
+    define table = {}
+    define table["k"] = 7
+    define audio.hit = "sfx.wav"
+    default n = 1
+    default r = []
+    init python:
+        renpy.music.register_channel("amb", "sfx", loop=True)
+        class A(object):
+            x = "a"
+            def who(self): return "A"
+        class B(A):
+            def who(self): return "B" + super().who()
+        class C(A):
+            x = "c"
+            def who(self): return "C" + super().who()
+        class D(B, C):
+            pass
+        def bump(k):
+            store.n += k
+            store.r.append(getattr(store, "n"))
+            return [6 & 3, 6 | 1, 6 ^ 3, ~5, 1 << 4, 256 >> 2, sorted({1, 2} | {3}), sorted({1, 2} & {2, 3}), {"a": 1} | {"b": 2}]
+    label start:
+        $ got = [D().who(), D().x, [c.__name__ for c in D.__mro__], bump(4)]
+        call lab(*[1, 2, 3], k=4, z=5)
+        call lab(7, **{"q": 8})
+        $ renpy.call("lab", 1, k=9)
+        "values"
+        play music moon
+        play sound [ hit, "packed.wav" ]
+        play amb "<from 0.25 to 0.5 volume 0.5>audio/Moon.wav"
+        "playing"
+        play sound "sfx.wav" fadein 1.0
+        stop amb fadeout 1.0
+        "fading"
+        return
+    label lab(a, *rest, k=0, **kw):
+        $ r.append((a, list(rest), k, dict(kw)))
+        return
+  RPY
+  errors = []
+  want = ->(what, got, expected) { errors.push "#{what}: #{got.inspect}" unless got == expected }
+  scene = nil
+  quietly do
+    proj = Renpy::Project.new(tmp)
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+  end
+  st = scene.instance_variable_get(:@store)
+  want.call("init order", st["order"], ["early", "define", "offset", "init 5", "block"])
+  want.call("define of an item", st["table"], { "k" => 7 })
+  want.call("classes and operators", st["got"],
+            ["BCA", "c", %w[D B C A], [2, 7, 5, -6, 16, 64, [1, 2, 3], [2], { "a" => 1, "b" => 2 }]])
+  want.call("store. and label arguments", Renpy::Expr.repr(st["r"]),
+            "[5, [1, [2, 3], 4, {'z': 5}], [7, [], 0, {'q': 8}], [1, [], 9, {}]]")
+  frames = lambda do |n, key = nil|
+    RGSS::Audio.calls.clear
+    quietly do
+      RGSS::Input.key = key
+      n.times do
+        scene.update
+        RGSS::Input.key = nil
+      end
+    end
+    RGSS::Audio.calls.dup
+  end
+  calls = frames.call(1, RGSS::Input::C)
+  slot = ->(name) { scene.instance_variable_get(:@channels)[name].instance_variable_get(:@slot) }
+  want.call("an audio name plays its file", calls.find { |c| c[0] == :bgm_play }&.at(1), "game/audio/Moon.wav")
+  want.call("sound", calls.find { |c| c[0..1] == [:chan_play, slot.call("sound")] }, [:chan_play, slot.call("sound"), "game/sfx.wav", 100, false, 0, 0])
+  want.call("a part of a file on a registered channel", calls.find { |c| c[0..1] == [:chan_play, slot.call("amb")] },
+            [:chan_play, slot.call("amb"), "game/audio/Moon.wav", 50, true, 250, 500])
+  RGSS::Audio.chan_end(slot.call("sound"))
+  want.call("the queued file follows", frames.call(1).find { |c| c[0] == :chan_play }, [:chan_play, slot.call("sound"), "game/packed.wav", 100, false, 0, 0])
+  archived = Renpy::ArchivedSounds.new(scene.instance_variable_get(:@project))
+  want.call("a sound in an archive", archived.read("game/packed.wav") == wav, true)
+  calls = frames.call(30, RGSS::Input::C)
+  fade = calls.select { |c| c[0..1] == [:chan_volume, slot.call("sound")] }.map(&:last)
+  errors.push "fadein #{fade.inspect}" unless fade == fade.sort && (45..55).cover?(fade.last)
+  errors.push "fadeout too early" if calls.include?([:chan_stop, slot.call("amb")])
+  errors.push "fadeout does not stop" unless frames.call(40).include?([:chan_stop, slot.call("amb")])
+  sound = scene.instance_variable_get(:@channels)["sound"]
+  quietly { sound.play(["sfx.wav", "game/audio/Moon.wav"], true, 1.0, 0.0, 0.0) }
+  RGSS::Audio.chan_end(slot.call("sound"))
+  frames.call(1)
+  RGSS::Audio.chan_end(slot.call("sound"))
+  want.call("files that do not play stop looping", frames.call(3).count { |c| c[0] == :chan_play }, 0)
+  if errors.empty?
+    puts "== init order, Python and sound channels"
+    puts "  ok: priorities, multiple bases, operators, store., label arguments; queues, parts, fades, names, archives"
+  else
+    errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end
