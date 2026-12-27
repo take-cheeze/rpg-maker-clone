@@ -1446,7 +1446,7 @@ module Renpy
   end
 
   # What an image name displays, as data PlayScene#build_image draws:
-  #   [:file, rel] [:solid, "#rgb"] [:composite, w, h, [[x, y, spec], ...]]
+  #   [:file, rel] [:solid, "#rgb"(, w, h)] [:composite, w, h, [[x, y, spec], ...]]
   #   [:transform, spec, {prop => Float, crop Array, rotate_pad bool}, [ignored prop names]]
   #   [:scale, spec, w, h] [:flip, spec, horizontal, vertical]
   #   [:python, displayable] [:pattern, "blinds" or "squares"] (displayable.rb)
@@ -1477,6 +1477,12 @@ module Renpy
   # Images Ren'Py's own common code defines, used when the game has none
   # of that name.
   BUILTIN_IMAGES = { "black" => "#000" }.freeze
+
+  # The size a Solid is given, a Float being a fraction of the room.
+  def self.solid_size(kw)
+    pair = Expr.value(kw["xysize"] || "None", {}) || [Expr.value(kw["xsize"] || "None", {}), Expr.value(kw["ysize"] || "None", {})]
+    pair.compact.empty? ? [] : pair
+  end
 
   # Displayable classes drawn here; LayeredImage, Movie and the rest are
   # reported as unsupported.
@@ -1543,7 +1549,7 @@ module Renpy
     case fn
     when "Solid"
       color = literal_of(pos[0] || kw["color"])
-      color.nil? ? [:unsupported, "Solid(#{args.join(', ')})"] : [:solid, color]
+      color.nil? ? [:unsupported, "Solid(#{args.join(', ')})"] : [:solid, color] + solid_size(kw)
     when "Image"
       file = literal_of(pos[0] || kw["filename"])
       file.nil? ? [:unsupported, "Image(#{args.join(', ')})"] : [:file, File.join("game", file)]

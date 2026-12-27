@@ -1818,6 +1818,8 @@ assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   assert_equal [:solid, "#123"], Renpy.image_spec(pr, "#123")
   assert_equal [:file, "game/pics/Card.png"], Renpy.image_spec(pr, "pics/Card.png")
   assert_equal [:solid, "#000"], Renpy.image_spec(pr, "ref")
+  assert_equal [:solid, "#c00", 200, 0.5], Renpy.displayable_spec(pr, 'Solid("#c00", xysize=(200, .5))', 0)
+  assert_equal [:solid, "#c00", nil, 30], Renpy.displayable_spec(pr, 'Solid("#c00", ysize=30)', 0)
   assert_equal [:composite, 48, 32, [[0, 0, file], [24, 0, [:solid, "#000"]]]], Renpy.image_spec(pr, "pair")
   assert_equal [:transform, file, { "zoom" => 0.5, "rotate" => 45.0 }, ["gl_depth"]], Renpy.image_spec(pr, "small")
   assert_equal [:scale, file, 10, 20], Renpy.image_spec(pr, "sc")

@@ -240,7 +240,7 @@ label start:
     e "The action returned [_return]."
     show screen extras
     show layer screens at layer_zoom
-    show layer overlay at layer_zoom
+    show layer nowhere at layer_zoom
     e "Hello, [player]."
     show layer screens
     hide screen extras
