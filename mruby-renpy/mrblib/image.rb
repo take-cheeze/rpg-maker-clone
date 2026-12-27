@@ -1274,23 +1274,23 @@ class RenpyVN
     def rewind_movie(rec)
       return false unless RGSS.video_rewind(rec[:handle])
       RGSS.video_rewind(rec[:mask]) if rec[:mask].is_a?(Integer)
-      RGSS::Audio.se_play(rec[:sound], movie_volume(rec[:channel])) if rec[:sound].is_a?(String)
+      play_movie_sound(rec[:sound], rec[:channel]) if rec[:sound].is_a?(String)
       true
     end
 
     def close_movie(rec)
+      c = rec[:sound].is_a?(String) ? @channels[rec[:channel]] : nil
+      c.stop(0.0) if !c.nil? && c.playing == rec[:sound]
       RGSS.video_close(rec[:handle])
       RGSS.video_close(rec[:mask]) if rec[:mask].is_a?(Integer)
     end
 
-    # A Movie's sound follows its channel's mixer: the one the channel was
-    # registered with, and music for Ren'Py's own "movie" channel.
-    def movie_volume(channel)
-      mixer = (@channel_mixers || {})[channel] || (channel == "movie" ? "music" : Renpy.mixer_of(channel))
-      (Renpy.mixer_gain(@store, mixer) * 100).round
+    def play_movie_sound(wav, channel)
+      c = sound_channel(channel)
+      c.play([wav], false, 1.0, 0.0, 0.0) unless c.nil?
     end
 
-    # A Movie image's sound, on the SE channel at each pass: the WAV's path,
+    # A Movie image's sound, on its channel at each pass: the WAV's path,
     # or nil for a silent video. Decoded once a file.
     def movie_sprite_sound(rec)
       @movie_wavs ||= {}
@@ -1301,7 +1301,7 @@ class RenpyVN
         @movie_wavs[rec[:path]] = RGSS.video_audio(rec[:path], wav) ? wav : nil
       end
       wav = @movie_wavs[rec[:path]]
-      RGSS::Audio.se_play(wav, movie_volume(rec[:channel])) unless wav.nil?
+      play_movie_sound(wav, rec[:channel]) unless wav.nil?
       wav
     # StandardError: this mruby build defines no SystemCallError (CI).
     rescue StandardError => e

@@ -1563,6 +1563,7 @@ module Renpy
     PyLib.bind_scene(project, nil)
     store = { "main_menu" => true, "_in_replay" => nil, "config.overlay_screens" => [] }
     load_persistent(project.dir, store)
+    scan_audio(project).each { |name, file| store["audio.#{name}"] = file }
     project.inits.each do |kind, s|
       if kind == :define
         next if s.who.to_s.match?(/\A\s*\w*Character\s*\(/)
@@ -2719,19 +2720,10 @@ class RenpyVN
           hide_screen(name)
           return false
         end
-        pos = []
-        kw = {}
-        args[1..].each do |a|
-          k = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
-          if a.start_with?("*")
-            $stderr.puts "[RENPY-SCREEN] renpy.show_screen: unpacked argument #{a} not supported; dropped"
-          elsif k.nil?
-            pos.push(Renpy::Expr.value(a, scope))
-          elsif k[1].start_with?("_")
-            $stderr.puts "[RENPY-SCREEN] renpy.show_screen: #{k[1]}= not supported; ignored"
-          else
-            kw[k[1]] = Renpy::Expr.value(k[2], scope)
-          end
+        pos, kw = Renpy.call_values(args[1..].join(", "), scope)
+        kw.keys.select { |k| k.start_with?("_") }.each do |k|
+          $stderr.puts "[RENPY-SCREEN] renpy.show_screen: #{k}= not supported; ignored"
+          kw.delete(k)
         end
         show_screen(name, nil, [pos, kw])
         false

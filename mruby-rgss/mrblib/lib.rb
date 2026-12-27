@@ -1574,6 +1574,39 @@ module RGSS
         _se_stop
       end
 
+      # Numbered sound channels (slot 0..15), not part of RGSS: each plays one
+      # sound at a time, from +from+ to +to+ ms of it (to 0: its end). False
+      # when there is no such file.
+      def chan_play(slot, filename, volume = 100, loop = false, from = 0, to = 0)
+        path = resolve(filename, SOUND_DIRS)
+        bytes = nil
+        path, bytes = find_packed(RGSS.asset_archive, :se, filename) if path.nil? && !RGSS.asset_archive.nil?
+        if path.nil?
+          RGSS.warn_once("Audio: no sound found for #{filename.inspect}")
+          return false
+        end
+        _chan_play(slot, path, bytes, volume, loop, from, to)
+        true
+      end
+
+      def chan_stop(slot)
+        _chan_stop(slot)
+      end
+
+      def chan_volume(slot, volume)
+        _chan_volume(slot, volume)
+      end
+
+      # Milliseconds into the part playing, -1 when the slot is idle.
+      def chan_pos(slot)
+        _chan_pos(slot)
+      end
+
+      # Slot -1 is the BGM.
+      def chan_pause(slot, on)
+        _chan_pause(slot, on)
+      end
+
       # True when a MIDI patch set was resolved, i.e. when a .mid BGM/ME will be
       # audible rather than silent. False in builds with no audio backend (the
       # `rake test` binary) and when no TiMidity configuration was found.

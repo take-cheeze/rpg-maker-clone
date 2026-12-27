@@ -169,7 +169,7 @@ class RenpyVN
       @rollback.push({ "pc" => @pc, "call" => @call_stack.dup, "bg" => @bg_rel, "shown" => @shown_rel.to_a,
                        "at" => @shown_at.to_a, "from" => @shown_from.to_a, "kept" => @shown_kept.to_a, "vars" => vars, "live" => true, "nvl" => @nvl_lines.dup, "nvl_on" => @nvl_on,
                        "last_say" => @last_say, "history" => @history_count, "scope" => scope_entries,
-                       "music" => music_state, "voice" => @voice_next, "screens" => @screens_shown.keys,
+                       "music" => music_state, "chans" => channel_state, "voice" => @voice_next, "screens" => @screens_shown.keys,
                        "layers" => layer_rows })
       @rollback.shift while @rollback.size > ROLLBACK_MAX
       @auto_wait = nil
@@ -1063,7 +1063,8 @@ module Renpy
 
   # A channel's mixer, as Ren'Py groups them.
   def self.mixer_of(channel)
-    channel == "music" || channel == "voice" ? channel : "sfx"
+    info = channel_info(channel)
+    info.nil? ? "sfx" : info[0]
   end
 
   # A mixer's volume, 0..1 (_preferences.volumes).
@@ -1730,9 +1731,9 @@ class RenpyVN
     end
 
     # "wait for voice" (on by default): auto-forward's timer holds while a
-    # voice of known length plays.
+    # voice plays.
     def voice_holds_auto?
-      @voice_on == :bgs && Renpy::Expr.truthy?(Renpy.pref(@store, "wait_voice", true))
+      @voice_on && Renpy::Expr.truthy?(Renpy.pref(@store, "wait_voice", true))
     end
 
     # The "transitions" preference at none turns a blend into a cut.

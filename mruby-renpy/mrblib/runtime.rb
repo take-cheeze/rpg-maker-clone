@@ -23,6 +23,7 @@ class RenpyVN
     RGSS._ignore_sprite_origin
     @dir = GAME_DIR
     @project = Renpy::Project.new(@dir)
+    RGSS.asset_archive = Renpy::ArchivedSounds.new(@project) unless @project.archives.empty?
     @title = @project.title
     @title = File.basename(@dir) if @title.strip.empty?
     w, h = @project.screen_size
@@ -1040,6 +1041,7 @@ class RenpyVN
         layer_rows.each { |row| f.puts "layer=#{row.join('|')}" }
         vars.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.dump(v, refs)}" }
         Renpy.save_music_lines(music_state).each { |l| f.puts l }
+        f.puts "chans=#{Renpy::Expr.dump(channel_state)}"
       end
       Renpy.save_persistent(@project.dir, @store)
       $stderr.puts "[RENPY-SAVE] slot=#{slot} pc=#{@pc}"
@@ -1123,6 +1125,10 @@ class RenpyVN
         "config.savedir" => true,
         "config.keymap" => true
       }
+      Renpy.scan_audio(@project).each do |name, file|
+        @store["audio.#{name}"] = file
+        @constants["audio.#{name}"] = true
+      end
       Renpy::PyRef.store = @store
       Renpy.load_persistent(@project.dir, @store)
       @project.inits.each do |kind, s|
@@ -1545,21 +1551,9 @@ class RenpyVN
         $stderr.puts "[RENPY] renpy.call(#{args.join(', ')}): no label #{Renpy::Expr.repr(label)}"
         return false
       end
-      pos = []
-      kw = {}
-      args[1..].each do |a|
-        m = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
-        if a.start_with?("*")
-          $stderr.puts "[RENPY] renpy.call: unpacked argument #{a} not supported; dropped"
-        elsif m.nil?
-          pos.push(Renpy::Expr.value(a, scope))
-        elsif m[1] == "from_current"
-          $stderr.puts "[RENPY] renpy.call: from_current= not supported; returns after the python statement"
-        else
-          kw[m[1]] = Renpy::Expr.value(m[2], scope)
-        end
-      end
-      @py_leave = [:call, label, pos.empty? && kw.empty? ? nil : [pos, kw]]
+      pos, kw = Renpy.call_values(args[1..].join(", "), scope)
+      again = Renpy::Expr.truthy?(kw.delete("from_current"))
+      @py_leave = [:call, label, pos.empty? && kw.empty? ? nil : [pos, kw], again]
       true
     end
 
@@ -1574,7 +1568,8 @@ class RenpyVN
         @call_args = leave[2]
         task.abandon("renpy.call(#{leave[1].inspect})")
         $stderr.puts "[RENPY-CALL] python block -> #{leave[1]}"
-        @call_stack.push(@pc)
+        # from_current: back to the statement that called, run again.
+        @call_stack.push(leave[3] ? @py_pc : @pc)
         @call_scopes.push({})
         @pc = @project.labels[leave[1]]
       else
@@ -1841,10 +1836,12 @@ class RenpyVN
         when :python_line
           if !s.text.end_with?(":")
             lines = [[0, s.text]]
+            @py_pc = @pc
             @pc = next_pc(@pc)
           else
             # An init block already ran in init_store.
             lines = init_python?(s.text) ? [] : python_body(@pc)
+            @py_pc = @pc
             @pc = leave(@pc, block_end(@pc))
           end
           return if run_block_lines(lines)
@@ -1864,7 +1861,7 @@ class RenpyVN
             $stderr.puts "[RENPY] call to unknown label #{name.inspect}" unless name.nil?
             @pc = next_pc(@pc)
           else
-            @call_args = s.who.nil? ? nil : eval_args(s.who)
+            @call_args = s.who.nil? ? nil : Renpy.call_values(s.who, @store)
             $stderr.puts "[RENPY-CALL] #{name}(#{s.who})" unless s.who.nil? && s.kind == :call
             @call_stack.push(next_pc(@pc))
             @call_scopes.push({})
@@ -2161,23 +2158,6 @@ class RenpyVN
       nil
     end
 
-    # A call's argument list as [positional values, {name => value}].
-    def eval_args(src)
-      pos = []
-      kw = {}
-      Renpy.split_args(src).each do |a|
-        m = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
-        if a.start_with?("*")
-          $stderr.puts "[RENPY] call: unpacked argument #{a} not supported; dropped"
-        elsif m.nil?
-          pos.push(Renpy::Expr.value(a, @store))
-        else
-          kw[m[1]] = Renpy::Expr.value(m[2], @store)
-        end
-      end
-      [pos, kw]
-    end
-
     # Binds the pending call arguments to label s's parameters (defaults
     # are evaluated now, as Ren'Py does), remembering what each name held
     # so the frame's return puts it back.
@@ -2189,33 +2169,51 @@ class RenpyVN
         return
       end
       pos, kw = args || [[], {}]
+      pos = pos.dup
       kw = kw.dup
-      frame = @call_scopes.last
       bound = []
-      Renpy.split_args(s.who).each_with_index do |p, i|
-        m = p.match(/\A([A-Za-z_]\w*)(?:=(.*))?\z/m)
-        if m.nil?
-          $stderr.puts "[RENPY] label #{s.text}: parameter #{p} not supported"
-          next
-        end
-        name = m[1]
-        if i < pos.size
-          v = pos[i]
-        elsif kw.key?(name)
-          v = kw.delete(name)
-        elsif !m[2].nil?
-          v = Renpy::Expr.value(m[2], @store)
+      # Past a bare * or *args, only a keyword sets a parameter; the names
+      # before a / are only set by position.
+      by_name = false
+      params = Renpy.split_args(s.who)
+      slash = params.index("/") || -1
+      params.each_with_index do |p, i|
+        next if p == "/"
+        if p.start_with?("**")
+          bound.push(bind_param(p[2..], kw))
+          kw = {}
+        elsif p.start_with?("*")
+          by_name = true
+          next if p == "*"
+          bound.push(bind_param(p[1..], pos))
+          pos = []
+        elsif (m = p.match(/\A([A-Za-z_]\w*)\s*(?:=(.*))?\z/m))
+          name = m[1]
+          if !by_name && !pos.empty?
+            v = pos.shift
+          elsif kw.key?(name) && i > slash
+            v = kw.delete(name)
+          elsif !m[2].nil?
+            v = Renpy::Expr.value(m[2], @store)
+          else
+            $stderr.puts "[RENPY] label #{s.text}: no value for parameter #{name}; None"
+            v = nil
+          end
+          bound.push(bind_param(name, v))
         else
-          $stderr.puts "[RENPY] label #{s.text}: no value for parameter #{name}; None"
-          v = nil
+          $stderr.puts "[RENPY] label #{s.text}: parameter #{p} not read"
         end
-        frame[name] = @store.key?(name) ? [true, @store[name]] : [false, nil] unless frame.nil? || frame.key?(name)
-        @store[name] = v
-        @constants.delete(name)
-        bound.push("#{name}=#{Renpy::Expr.repr(v)}")
       end
-      $stderr.puts "[RENPY] label #{s.text}: unexpected arguments dropped" if pos.size > bound.size || !kw.empty?
+      $stderr.puts "[RENPY] label #{s.text}: unexpected arguments dropped" unless pos.empty? && kw.empty?
       $stderr.puts "[RENPY-LABEL] #{s.text}(#{bound.join(', ')})"
+    end
+
+    def bind_param(name, v)
+      frame = @call_scopes.last
+      frame[name] = @store.key?(name) ? [true, @store[name]] : [false, nil] unless frame.nil? || frame.key?(name)
+      @store[name] = v
+      @constants.delete(name)
+      "#{name}=#{Renpy::Expr.repr(v)}"
     end
 
     def restore_scope(frame)

@@ -77,7 +77,7 @@ module Renpy
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
                renpy.error renpy.python.py_eval renpy.seen_label
                time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.list_saved_games renpy.redraw renpy.timeout
-               renpy.restart_interaction renpy.register_statement renpy.register_shader renpy.music.register_channel renpy.curry renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null achievement.has achievement.sync].freeze
+               renpy.restart_interaction renpy.register_statement renpy.register_shader renpy.curry renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null achievement.has achievement.sync].freeze
 
     # Version tuple games gate features on; the headless SDK bed is the 8.3 series.
     RENPY_VERSION = [8, 3, 7].freeze
@@ -86,10 +86,37 @@ module Renpy
     @hook = nil
     @restart = false
 
+    AUDIO_CALLS = %w[play queue stop set_volume set_pause get_pause get_playing is_playing is_music get_pos get_duration
+                     get_loop channel_defined register_channel].freeze
+
+    # [module, function] of a renpy.music / renpy.sound call, else nil.
+    def self.audio_call(name)
+      m = name.match(/\Arenpy\.(music|sound)\.(\w+)\z/)
+      m.nil? || !AUDIO_CALLS.include?(m[2]) ? nil : [m[1], m[2]]
+    end
+
+    # The scene with the channels; outside of play only registering works.
+    def self.bind_audio(scene)
+      @audio = scene
+    end
+
+    def self.run_audio(mod, fn, args, kw)
+      return @audio.audio_request(mod, fn, args, kw) unless @audio.nil?
+      if fn == "register_channel"
+        mixer = args[1] || kw["mixer"]
+        loops = args.size > 2 ? args[2] : kw["loop"]
+        Renpy.register_channel(args[0] || kw["name"], mixer, loops, kw["file_prefix"], kw["file_suffix"])
+      elsif %w[play queue stop set_volume set_pause].include?(fn)
+        $stderr.puts "[RENPY-AUDIO] renpy.#{mod}.#{fn}: no game is playing"
+      end
+      { "is_playing" => false, "get_pause" => false, "is_music" => false, "get_duration" => 0.0 }[fn]
+    end
+
     # The running game's project (os.path against its files) and the scene's
     # Python hook (audio and the like from screen-side Python).
     def self.bind_scene(project, hook)
       @seen_labels = nil
+      @audio = nil
       @project = project
       @hook = hook
       # The play scene binds one that draws every kind of image.
@@ -108,7 +135,7 @@ module Renpy
 
     def self.call?(name)
       CALLS.include?(name) || name.start_with?("<") || WIDGET_CALLS.include?(name) || ALIASES.key?(name) ||
-        !base_method(name).nil? || !warper(name).nil?
+        !base_method(name).nil? || !warper(name).nil? || !audio_call(name).nil?
     end
 
     # The ATL warper `_warper.ease` names, or nil.
@@ -201,6 +228,29 @@ module Renpy
     # Ren'Py's own Python classes that games mix in (common/00action_data.rpy).
     MIXINS = {
       "NoRollback" => [[0, "pass"]],
+      # common/00action_audio.rpy
+      "Play" => [
+        [0, "def __init__(self, channel, file, selected=None, **kwargs):"], [1, "self.channel = channel"], [1, "self.file = file"],
+        [1, "self.kwargs = kwargs"], [1, "self.can_be_selected = renpy.music.is_music(channel) if selected is None else selected"],
+        [0, "def __call__(self):"], [1, "renpy.music.play(self.file, channel=self.channel, **self.kwargs)"],
+        [1, "renpy.restart_interaction()"],
+        [0, "def get_selected(self):"], [1, "return self.can_be_selected and renpy.music.get_playing(self.channel) == self.file"]
+      ],
+      "Queue" => [
+        [0, "def __init__(self, channel, file, **kwargs):"], [1, "self.channel = channel"], [1, "self.file = file"], [1, "self.kwargs = kwargs"],
+        [0, "def __call__(self):"], [1, "renpy.music.queue(self.file, channel=self.channel, **self.kwargs)"], [1, "renpy.restart_interaction()"]
+      ],
+      "Stop" => [
+        [0, "def __init__(self, channel, **kwargs):"], [1, "self.channel = channel"], [1, "self.kwargs = kwargs"],
+        [0, "def __call__(self):"], [1, "renpy.music.stop(channel=self.channel, **self.kwargs)"], [1, "renpy.restart_interaction()"]
+      ],
+      "PauseAudio" => [
+        [0, "def __init__(self, channel, value=True):"], [1, "self.channel = channel"], [1, "self.value = value"],
+        [0, "def __call__(self):"],
+        [1, "value = not renpy.music.get_pause(self.channel) if self.value == 'toggle' else self.value"],
+        [1, "renpy.music.set_pause(value, channel=self.channel)"], [1, "renpy.restart_interaction()"],
+        [0, "def get_selected(self):"], [1, "return self.value != 'toggle' and renpy.music.get_pause(self.channel) == self.value"]
+      ],
       "DictEquality" => [
         [0, "def __eq__(self, o):"], [1, "return self is o or (type(self) is type(o) and self.__dict__ == o.__dict__)"],
         [0, "def __ne__(self, o):"], [1, "return not (self == o)"],
@@ -218,6 +268,8 @@ module Renpy
       ]
     }.freeze
 
+    MIXIN_ACTIONS = %w[Play Queue Stop PauseAudio].freeze
+
     def self.object_class
       @object_class = PyClass.new("object", [], {}, nil) if @object_class.nil?
       @object_class
@@ -225,7 +277,7 @@ module Renpy
 
     def self.mixin_class(name)
       @mixins = {} if @mixins.nil?
-      Python.define_class(name, "", MIXINS[name], "class #{name}:", @mixins, []) unless @mixins.key?(name)
+      Python.define_class(name, MIXIN_ACTIONS.include?(name) ? "Action, DictEquality" : "", MIXINS[name], "class #{name}:", @mixins, []) unless @mixins.key?(name)
       @mixins[name]
     end
 
@@ -249,6 +301,8 @@ module Renpy
       kwargs.each { |k, v| kw[k] = v }
       name = ALIASES[name] || name
       return native_call(name, args, kw, store) if name.start_with?("<")
+      sound = audio_call(name)
+      return run_audio(sound[0], sound[1], args, kw) unless sound.nil?
       return widget_call(name, args, kw, store) if WIDGET_CALLS.include?(name)
       unless warper(name).nil?
         Expr.want_args(name, args, 1, 1)
@@ -1059,11 +1113,14 @@ module Renpy
     end
 
     def self.list_game_files
-      return [] if @project.nil?
-      game = "#{@project.dir}/game"
+      @project.nil? ? [] : game_files(@project)
+    end
+
+    def self.game_files(project)
+      game = "#{project.dir}/game"
       out = []
       each_game_file(game) { |rel| out << rel }
-      @project.archives.each_value do |a|
+      project.archives.each_value do |a|
         a.entries.each_key do |m|
           n = m.sub(%r{\Agame/}, "")
           out << n unless out.include?(n)
@@ -1085,28 +1142,6 @@ module Renpy
           Renpy::Shader.register(args[0], kw)
         else
           $stderr.puts "[RENPY-SHADER] register_shader: the name is not a string; left out"
-        end
-        nil
-      when "renpy.music.register_channel"
-        # Init-time channel/mixer declaration (KS game/definitions.rpy:22).
-        # Init python runs through Renpy::Python.run with no scene hook, so
-        # the audio bridge's run_audio_call is not on this path. The headless
-        # bed has no mixer device: accept name, mixer, loop and tight (plus
-        # the other optional register_channel kwargs) as a logged no-op and
-        # answer nil. A later play/stop on the name degrades through the
-        # audio bridge (an unknown channel logs "not backed"; mixer_of falls
-        # back to sfx). No channel registry is kept.
-        rc_name = args[0] || kw["name"]
-        rc_mixer = args[1] || kw["mixer"]
-        rc_loop = args.size > 2 ? args[2] : kw["loop"]
-        rc_tight = kw.key?("tight") ? kw["tight"] : args[3]
-        unless rc_name.is_a?(String)
-          $stderr.puts "[RENPY-AUDIO] register_channel: name #{Expr.repr(rc_name)} is not a string; ignored"
-        else
-          rc_bits = []
-          rc_bits.push("loop=#{Expr.truthy?(rc_loop)}") unless rc_loop.nil?
-          rc_bits.push("tight=#{Expr.truthy?(rc_tight)}") unless rc_tight.nil?
-          $stderr.puts "[RENPY-AUDIO] channel #{rc_name} on mixer #{Expr.repr(rc_mixer)} registered (#{rc_bits.join(', ')}); headless: no mixer device opened"
         end
         nil
       when "renpy.IgnoreEvent" then Python.instantiate(ignore_event, args, [], store)

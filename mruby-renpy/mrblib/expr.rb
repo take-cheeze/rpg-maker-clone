@@ -513,10 +513,10 @@ module Renpy
       return store[name] if store.key?(name)
       # The root store module as a value: setattr(store, dynamic_name, v).
       # `store.x` reads are special-cased below straight through the scope.
-      return PyModule.new("store") if name == "store"
+      return PyModule.new("store") if name == "store" || name == "renpy.store"
       if name.include?(".")
-        # `store.x` is the store's own x (Ren'Py's store module).
-        return lookup(name[6..], store) if name.start_with?("store.") && name.size > 6
+        own = in_store(name)
+        return lookup(own, store_root(store)) unless own.nil?
         return LAYOUT[name[7..]] if name.start_with?("layout.") && LAYOUT.key?(name[7..])
         found, v = resolve(name, store)
         return v if found
@@ -538,11 +538,24 @@ module Renpy
       @builtin_values[name]
     end
 
+    # x of `store.x` (Ren'Py's store module: past the names of the calling
+    # function), nil for any other name.
+    def self.in_store(name)
+      return name[6..] if name.start_with?("store.") && name.size > 6
+      name.start_with?("renpy.store.") && name.size > 12 ? name[12..] : nil
+    end
+
+    def self.store_root(store)
+      store.is_a?(Scope) ? store.root : store
+    end
+
     # [found, value] for a name, a dotted one walking attributes from the
     # longest prefix the store holds; dotted store keys (persistent.x,
     # config.name) win over attributes.
     def self.resolve(name, store)
       return [true, store[name]] if store.key?(name)
+      own = in_store(name)
+      return resolve(own, store_root(store)) unless own.nil?
       parts = name.split(".")
       k = parts.size - 1
       while k > 0
@@ -1178,6 +1191,8 @@ module Renpy
     def self.call(name, args, store, kwargs = [])
       found, f = resolve(name, store)
       return Python.call_value(f, args, kwargs, store) if found && Python.callable?(f)
+      own = in_store(name)
+      return call(own, args, store_root(store), kwargs) unless own.nil?
       return builtin(name, args, store, kwargs) if CALL_BUILTINS.include?(name)
       return Renpy.gui_call(name, args, store) if GUI_CALLS.include?(name)
       return Python.instantiate(Python.exc_class(name), args, kwargs, store) if Python::EXC_PARENT.key?(name)
@@ -1344,7 +1359,7 @@ module Renpy
         want_args(name, args, 3, 3)
         raise ExprError, "attribute name must be string" unless args[1].is_a?(String)
         if args[0].is_a?(PyModule) && args[0].name == "store"
-          store[args[1]] = args[2]
+          store_root(store)[args[1]] = args[2]
         else
           Python.setattr(args[0], args[1], args[2])
         end
@@ -4209,7 +4224,9 @@ module Renpy
         return bind(x, v.obj, v.cls) if found
         return PyMethod.new(v.obj, PyFunc.new("__init__", [], {}, [], "object.__init__")) if attr == "__init__"
       elsif v.is_a?(PyModule)
-        return PyModule.new("#{v.name}.#{attr}")
+        return PyModule.new("#{v.name}.#{attr}") unless v.name == "store" && !PyRef.store.nil?
+        return PyRef.store if attr == "__dict__"
+        return PyRef.store[attr] if PyRef.store.key?(attr)
       elsif v.is_a?(PyFunc)
         return v.name if attr == "__name__"
         if v.builtin == "datetime.date" || v.builtin == "datetime.datetime"
@@ -5691,6 +5708,8 @@ module Renpy
       case node[0]
       when :name
         name = node[1]
+        own = Expr.in_store(name)
+        return assign([:name, own], v, Expr.store_root(store), assigned) unless own.nil?
         dot = name.rindex(".")
         unless dot.nil? || store.key?(name)
           found, obj = Expr.resolve(name[0...dot], store)

@@ -283,18 +283,7 @@ module Renpy
 
     # What Lexer.arguments answered, against scope: (positional, keyword).
     def self.evaluate(obj, scope)
-      pos = []
-      kw = {}
-      Renpy.split_args(obj.data[:src]).each do |a|
-        a = a.strip
-        next if a.empty?
-        if (m = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)) then kw[m[1]] = Expr.value(m[2], scope)
-        elsif a.start_with?("**") then kw.merge!(Expr.value(a[2..], scope))
-        elsif a.start_with?("*") then pos.concat(Expr.value(a[1..], scope))
-        else pos.push(Expr.value(a, scope))
-        end
-      end
-      [pos, kw]
+      Renpy.call_values(obj.data[:src], scope)
     end
   end
 

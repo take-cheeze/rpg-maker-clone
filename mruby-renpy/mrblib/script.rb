@@ -964,6 +964,37 @@ module Renpy
 
   # Splits call arguments at top-level commas, keeping strings and nested
   # brackets whole.
+  # s cut at spaces outside brackets and quotes.
+  def self.split_words(s)
+    out = []
+    until s.empty?
+      w, s = lead_expr(s)
+      out.push(w) unless w.empty?
+    end
+    out
+  end
+
+  # Call arguments read in scope: [positional values, {name => value}].
+  def self.call_values(src, scope)
+    pos = []
+    kw = {}
+    split_args(src).each do |a|
+      m = a.match(/\A([A-Za-z_]\w*)\s*=(?!=)\s*(.*)\z/m)
+      if !m.nil?
+        kw[m[1]] = Expr.value(m[2], scope)
+      elsif a.start_with?("**")
+        more = Expr.value(a[2..], scope)
+        more.is_a?(Hash) ? kw.merge!(more) : $stderr.puts("[RENPY] #{a}: not a dict; dropped")
+      elsif a.start_with?("*")
+        more = Expr.value(a[1..], scope)
+        more.nil? ? $stderr.puts("[RENPY] #{a}: nothing to unpack; dropped") : pos.concat(Expr.iter_values(more))
+      else
+        pos.push(Expr.value(a, scope))
+      end
+    end
+    [pos, kw]
+  end
+
   def self.split_args(s)
     out = []
     buf = ""
@@ -1660,7 +1691,7 @@ module Renpy
         case k
         when "pc" then state["pc"] = v
         when "call" then state["call"].push(v.to_i)
-        when "bg" then state["bg"] = v
+        when "bg", "chans" then state[k] = v
         when "music", "mfile", "mqueue" then (state[k] ||= []).push(v)
         when "shown"
           tag, rel = v.split(":", 2)
@@ -1804,6 +1835,26 @@ module Renpy
         return a.read(rel) if a.exist?(rel)
       end
       raise Error, "#{rel}: not found on disk or in any archive"
+    end
+
+    # A sound's path as RGSS::Audio finds it, from the project's folder; the
+    # name is as the game gives it, from game/ or game/audio/.
+    def audio_path(file, channel = nil)
+      info = channel.nil? ? nil : Renpy.channel_info(channel.split(" ")[0])
+      file = "#{info[2]}#{file}#{info[3]}" unless info.nil?
+      ["game/", "game/audio/"].each do |dir|
+        rel = dir + file
+        return rel if File.exist?("#{@dir}/#{rel}") || @archives.values.any? { |a| a.exist?(rel) }
+      end
+      file
+    end
+
+    # nil when there is no such file.
+    def audio_bytes(file)
+      read(audio_path(file))
+    rescue Error => e
+      $stderr.puts "[RENPY-AUDIO] #{e.message}"
+      nil
     end
 
     # The languages with a translate block, besides the game's own.
