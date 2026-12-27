@@ -1,0 +1,1 @@
+- Ren'Py's `create_dialogue_map` pairs a game's lines with their translations.

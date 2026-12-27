@@ -61,6 +61,7 @@ class NScripter
   # Graphics flips the screen, as every other engine's main_loop does.
   def main_loop
     update unless @done
+    @screen.flush_direct
     RGSS::Input.update
     RGSS::Graphics.update
   end
@@ -108,6 +109,18 @@ class NScripter
     @screen.sprite_size(no, second)
   end
 
+  # Whether a sound channel still plays.
+  def playing?(channel)
+    apply_ops
+    @screen.playing?(channel)
+  end
+
+  # An NSD.. function, on the screen as the script has left it.
+  def direct(op)
+    apply_ops
+    @screen.direct(op)
+  end
+
   private
 
   # Runs the game's system.lua, if it has one.
@@ -145,6 +158,7 @@ class NScripter
     @screen.update
     down = RGSS::Input.mouse_pressed?
     clicked = down && !@mouse_was_down
+    close_window if @lua && RGSS._close_asked?
     note_clicks(down) if @lua
     @mouse_was_down = down
     @interp.mouse_down = down
@@ -196,6 +210,9 @@ class NScripter
         spring_trap
       elsif !@screen.fading?
         answer
+      elsif @wait[1] && (clicked || confirm? || skipping?)
+        @screen.show_now
+        answer
       end
     when :select
       update_select(clicked)
@@ -204,12 +221,26 @@ class NScripter
     when :bexec
       update_bexec(clicked, cancel)
     when :end
-      @interp.lua_notify("end")
-      $stderr.puts "[NSCR-END]"
-      @done = true
+      finish
     else
       @wait = nil
     end
+  end
+
+  def finish
+    @interp.lua_notify("end")
+    $stderr.puts "[NSCR-END]"
+    @done = true
+  end
+
+  # The wait on the screen, if any, begins again once Lua has said no.
+  def close_window
+    $stderr.puts "[NSCR-CLOSE]"
+    @menu.close if @menu.open?
+    @field.dispose unless @field.nil?
+    @field = nil
+    @interp.close_window
+    @wait = nil
   end
 
   def confirm?
@@ -271,8 +302,7 @@ class NScripter
       @interp.auto = true
       @auto_from = now_ms
     when :end
-      $stderr.puts "[NSCR-END]"
-      @done = true
+      finish
     end
     answer if system
   end
@@ -631,7 +661,7 @@ class NScripter
       @char_ms = TEXT_SPEED
       @default_ms = TEXT_SPEED
       @bgm_volume = 100
-      @se_volume = 100
+      @sounds = Sounds.new
       @btn_hover = RGSS::Sprite.new(@viewport)
       @btn_hover.z = SPRITE_Z + 1
       @btn_hover.visible = false
@@ -677,6 +707,7 @@ class NScripter
       @underline = height - 1
       draw_back("#999999", [0, 0, width - 1, height - 1])
       show_text(false)
+      init_direct
     end
 
     def fading?
@@ -715,6 +746,7 @@ class NScripter
 
     # The screen as it is, at w x h, for savescreenshot; 0 x 0 forgets it.
     def take_screenshot(w, h)
+      flush_direct
       @shot.dispose unless @shot.nil?
       @shot = nil
       return if w <= 0 || h <= 0
@@ -776,6 +808,7 @@ class NScripter
     end
 
     def update
+      @sounds.update
       step_quake unless @quake.nil?
       step_layers unless @layers.empty?
       step_plugin_effect if @plugin_effect
@@ -798,6 +831,7 @@ class NScripter
     def apply(op)
       case op[0]
       when :char
+        end_direct
         show_text(true)
         @page << op
         if @char_ms > 0
@@ -811,6 +845,7 @@ class NScripter
         @default_ms = op[1]
         @char_ms = op[1]
       when :clear
+        end_direct
         @reveal = []
         @reveal_ms = 0
         unless @page.empty?
@@ -824,9 +859,13 @@ class NScripter
         @bold = op[2]
         draw_back(op[4], op[5])
       when :texton
+        end_direct
         show_text(true)
       when :textoff
+        end_direct
         show_text(false)
+      when :direct_end
+        end_direct
       when :bg
         hold_screen
         set_background(op[1])
@@ -877,6 +916,7 @@ class NScripter
         hold_screen
         show_cell(op[1], op[2])
       when :effect
+        hold_screen if direct_open?
         run_effect(op[1], op[2], op[3])
       when :bgm
         $stderr.puts "[NSCR-BGM] #{op[1]}"
@@ -886,19 +926,25 @@ class NScripter
         RGSS::Audio.bgm_stop
         RGSS::Audio.me_stop
       when :se
-        path = asset_path(op[2])
-        op[3] ? RGSS::Audio.bgs_play(path, @se_volume) : RGSS::Audio.se_play(path, @se_volume)
+        @sounds.play(op[1], asset_path(op[2]), op[3], op[4])
       when :volume
-        if op[1] == :bgm
+        case op[1]
+        when :bgm
           @bgm_volume = op[2]
+          RGSS::Audio.bgm_volume(op[2])
+        when :voice
+          @sounds.voice_volume = op[2]
         else
-          @se_volume = op[2]
+          @sounds.se_volume = op[2]
         end
+      when :channel_volume
+        @sounds.set_volume(op[1], op[2])
+      when :channel_fade
+        @sounds.fade(op[1], op[2], op[3], op[4] * FRAME_RATE / 1000, op[5])
       when :said
         $stderr.puts "[NSCR-TEXT] #{op[1].split("\n").join(' / ')}"
       when :se_stop
-        RGSS::Audio.se_stop
-        RGSS::Audio.bgs_stop
+        @sounds.stop(op[1])
       when :monocro
         hold_screen
         @monocro = op[1].nil? ? nil : Screen.color(op[1])
@@ -917,6 +963,8 @@ class NScripter
         save_screenshot(op[1])
       when :caption
         RGSS.window_title = op[1]
+      when :hold_close
+        RGSS._hold_close(true) if RGSS.respond_to?(:_hold_close)
       when :transmode
         @transmode = op[1]
       when :underline
@@ -1040,6 +1088,18 @@ class NScripter
       draw_page(@page)
     end
 
+    def playing?(channel)
+      @sounds.playing?(channel)
+    end
+
+    # [width, height, cells], or nil without such a sprite.
+    def sprite_size(no, second)
+      sprite = second ? @sprites2[no] : (@sprites[no] || [nil])[0]
+      return nil if sprite.nil?
+      rect = sprite.src_rect
+      [rect.width, rect.height, sprite.bitmap.width / rect.width]
+    end
+
     def show_text(on)
       @back.visible = on
       @text.visible = on
@@ -1091,9 +1151,11 @@ class NScripter
     # Keeps the screen as it is now above the changes that follow, until an
     # effect shows them. The text window goes with it, as NScripter's does.
     def hold_screen
-      return if @holding
+      flush_direct
+      return end_direct if @holding
       show_text(false)
       snap = RGSS::Graphics.snap_to_bitmap
+      end_direct
       return if snap.nil?
       @overlay.bitmap = snap
       @overlay.x = 0
@@ -1250,7 +1312,7 @@ class NScripter
       @layers.keys.sort.reverse.each do |no|
         sprite, layer = @layers[no]
         next unless sprite.visible
-        above = [@text, @back, @overlay, @blt, @filter, @btn_hover]
+        above = [@text, @back, @overlay, @blt, @filter, @btn_hover, @direct]
         @sprites2.each { |_other, sprite2| above << sprite2 }
         @sprites.each { |other, entry| above << entry[0] if other <= no || other >= NScr::Interpreter::OWN_SPRITES }
         snap = snap_without(above)
@@ -1292,7 +1354,7 @@ class NScripter
       @filter.bitmap = nil
       old.dispose unless old.nil?
       return if @monocro.nil? && @nega == 0
-      snap = snap_without([@text, @back, @overlay, @blt])
+      snap = snap_without([@text, @back, @overlay, @blt, @direct])
       if snap.nil?
         $stderr.puts "[NSCR] monocro / nega: the screen cannot be read here"
         return
@@ -1536,14 +1598,6 @@ class NScripter
       $stderr.puts "[NSCR-LSP] #{no} #{spec} #{image.width / cells}x#{image.height} at #{x},#{y}"
     end
 
-    # [width, height, cells], or nil without such a sprite.
-    def sprite_size(no, second)
-      sprite = second ? @sprites2[no] : (@sprites[no] || [nil])[0]
-      return nil if sprite.nil?
-      rect = sprite.src_rect
-      [rect.width, rect.height, sprite.bitmap.width / rect.width]
-    end
-
     # v: [spec, x, y, scale x, scale y, angle, alpha, blend, shown] of lsp2.
     def set_sprite2(no, v)
       clear_sprite2(no)
@@ -1649,6 +1703,7 @@ class NScripter
       return text_image(tag, spec) if !tag.nil? && tag.start_with?("s")
       return box_image(tag, spec) if !tag.nil? && tag.start_with?("t/")
       return bar_image(tag, file) if !tag.nil? && tag.start_with?("b/")
+      return texture_image(file) if file.start_with?("nsd:")
       mode = Screen.trans_mode(tag, @transmode, file) if mode.nil?
       image = file.start_with?(">") ? Screen.filled(file) : RGSS::Bitmap.new(asset_path(file))
       return image if mode == "copy"

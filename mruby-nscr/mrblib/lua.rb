@@ -4,8 +4,11 @@ module NScr
   # it (NSSleep, NSExec("print 1,1000"), a message box) is a wait of #run like
   # any other. Lua strings are Shift_JIS, as its scripts count on.
   class Interpreter
-    # The NS.. functions there are. The direct drawing ones (NSD..) are not.
-    LUA_FUNCTIONS = %w[
+    LUA_DRAWING = %w[
+      NSDClear NSDFill NSDLoad NSDDelete NSDGetSize NSDBlt NSDSp NSDSpAdd NSDSp2 NSDSp2Add NSDPresent
+      NSDPresentRect NSDCopyToBg NSDOffMode NSDTransition NSDTransitionF NSDDLL NSDCall NSDSetSprite
+    ].freeze
+    LUA_FUNCTIONS = (%w[
       NL_dofile NSPopInt NSPopIntRef NSPopStr NSPopStrRef NSPopLabel NSPopID NSPopComma NSCheckComma
       NSSetIntValue NSSetStrValue NSGetIntValue NSGetStrValue NSExec NSGoto NSGosub NSReturn NSDoEvents
       NSOkBox NSYesNoBox NSLuaAnimationInterval NSLuaAnimationMode NSTimer NSEnd NSClick NSGetWindowSize
@@ -13,7 +16,7 @@ module NScr
       NSUpdate NSSpLoad NSSpMove NSSpClear NSSpVisible NSSp2Load NSSp2Move NSSp2Clear NSSp2Visible NSSpGetInfo
       NSSp2GetInfo NSSpCell NSSpGetPos NSSp2GetPos NSOggLoad NSOggPlay NSOggPlay2 NSOggClose NSOggVolume
       NSOggIsPlaying NSOggFade NSLinear NSDefSpline NSSpline
-    ].freeze
+    ] + LUA_DRAWING).freeze
     LUA_CALLBACKS = %w[tag text0 text animation close end savepoint save load reset].freeze
     # Calls of the clock and the input in one frame before the frame ends by
     # itself: a loop that only polls them would never see them change.
@@ -26,7 +29,7 @@ module NScr
     end
 
     # `engine` is NSLua, or a stand-in; `host` answers read_file, file_info,
-    # key_down?, take_clicks and sprite_size. Runs the game's system.lua.
+    # key_down?, take_clicks, sprite_size, direct and playing?. Runs the game's system.lua.
     def start_lua(engine, host)
       @lua = engine
       @lua_host = host
@@ -51,6 +54,23 @@ module NScr
       ensure
         @lua_nowait = was
       end
+    end
+
+    # The window's close button: NSCALL_close says whether the game ends. It may
+    # wait, so the wait it interrupts is put aside, a Lua function's included.
+    def close_window
+      return if @ended || !@lua_closing.nil?
+      if @lua.nil? || !@lua_calls.key?("close")
+        @ended = true
+        return
+      end
+      @lua_closing = [@lua_fiber, @lua_from, @lua_after, @lua_moved, @lua_function, @lua_drew, @held, @after_click,
+                      @dialog_target]
+      from = @lua_fiber.nil? ? [@line, @pos] : @lua_from
+      @held = nil
+      @after_click = nil
+      @lua_drew = false
+      lua_start("NSCALL_close", [], from, false)
     end
 
     # NSCALL_animation, when it is due. Not while Lua itself is waiting, as in
@@ -91,15 +111,40 @@ module NScr
       @lua_inside = false
       return out unless out[0] == :lua_done
       @lua_fiber = nil
-      if @lua_stop
-        @lua_stop = false
-        due = @lua_due
-        @lua_due = []
-        due.each { |kind, args| lua_notify(kind, *args) }
-        return nil
-      end
+      @ops << [:direct_end] if @lua_drew
+      @lua_drew = false
+      return lua_closed(out[1]) unless @lua_closing.nil?
+      return lua_unwound if @lua_stop
       lua_result(@lua_function, out[1])
       skip_statement if @lua_after && !@lua_moved
+      nil
+    end
+
+    # What was called during the unwinding of lua_abandon may run now.
+    def lua_unwound
+      @lua_stop = false
+      due = @lua_due
+      @lua_due = []
+      due.each { |kind, args| lua_notify(kind, *args) }
+      nil
+    end
+
+    # NSCALL_close is over. Without an answer the game ends: no script error may
+    # keep a window open.
+    def lua_closed(out)
+      moved = @lua_moved
+      @lua_fiber, @lua_from, @lua_after, @lua_moved, @lua_function, @lua_drew, held, after_click, target = @lua_closing
+      @lua_closing = nil
+      unless moved || @lua_stop
+        @held = held
+        @after_click = after_click
+        @dialog_target = target
+      end
+      @lua_moved = true if moved
+      # after a reset or a load the function below, if any, unwinds next
+      return @lua_fiber.nil? ? lua_unwound : nil if @lua_stop
+      yes = lua_result("NSCALL_close", out)
+      @ended = true if yes || out.nil? || !out[0]
       nil
     end
 
@@ -325,9 +370,7 @@ module NScr
     end
 
     def lua_ints(args, from, count)
-      out = []
-      count.times { |i| out << lua_int(args, from + i) }
-      out.join(",")
+      lua_int_list(args, from, count).join(",")
     end
 
     # The results of an NS.. function.
@@ -386,6 +429,7 @@ module NScr
       when "NSEnd"
         @ended = true
       else
+        return lua_draw(name, args) if LUA_DRAWING.include?(name)
         return lua_shell_function(name, args)
       end
       []
@@ -447,17 +491,21 @@ module NScr
         # the whole screen is drawn every frame
         return []
       when "NSOggLoad"
-        @lua_sounds[lua_int(args, 0)] = lua_string(args, 1)
+        @sounds[lua_channel(args)] = LCF.cp932_to_utf8(lua_string(args, 1))
       when "NSOggPlay"
-        lua_play(lua_int(args, 0), args[1])
+        play_loaded(lua_channel(args), args[1] ? true : false, true)
       when "NSOggPlay2"
         # the loop goes back to the start of the file
-        lua_play(lua_int(args, 0), true)
+        play_loaded(lua_channel(args), true, true)
       when "NSOggClose"
-        lua_exec("_dwavestop #{lua_int(args, 0)}")
-      when "NSOggVolume", "NSOggFade", "NSOggIsPlaying"
-        report("Lua: #{name} is not supported")
-        return name == "NSOggIsPlaying" ? [false] : []
+        @ops << [:se_stop, lua_channel(args)]
+      when "NSOggVolume"
+        @ops << [:channel_volume, lua_channel(args), Interpreter.percent(lua_number(args, 1))]
+      when "NSOggFade"
+        @ops << [:channel_fade, lua_channel(args), lua_number(args, 1), lua_number(args, 2),
+                 lua_int(args, 3), args[4] ? true : false]
+      when "NSOggIsPlaying"
+        return [@lua_host.playing?(lua_channel(args))]
       when "NSLinear"
         x0 = lua_number(args, 0).to_f
         y0 = lua_number(args, 1).to_f
@@ -519,10 +567,90 @@ module NScr
       []
     end
 
-    def lua_play(channel, looped)
-      file = @lua_sounds[channel]
-      raise Error, "channel #{channel} has no file" if file.nil?
-      lua_exec("_#{looped ? "dwaveloop" : "dwave"} #{channel},#{lua_quote(file)}")
+    # The direct drawing functions, for the host to draw. Rectangles are Windows':
+    # the right and bottom edges stay outside.
+    def lua_draw(name, args)
+      @lua_drew = true
+      case name
+      when "NSDClear"
+        @lua_host.direct([:clear])
+      when "NSDFill"
+        @lua_host.direct([:fill, lua_int_list(args, 0, 7)])
+      when "NSDLoad"
+        @lua_host.direct([:load, lua_int(args, 0), LCF.cp932_to_utf8(lua_string(args, 1))])
+      when "NSDDelete"
+        @lua_host.direct([:delete, lua_int(args, 0)])
+      when "NSDGetSize"
+        return @lua_host.direct([:size, lua_int(args, 0)]) || [0, 0]
+      when "NSDBlt"
+        @lua_host.direct([:blt, lua_int(args, 0), lua_int_list(args, 1, 6), 0, 255])
+      when "NSDSp", "NSDSpAdd"
+        mode = name == "NSDSp" ? 1 : 2
+        @lua_host.direct([:blt, lua_int(args, 0), lua_int_list(args, 1, 6), mode, lua_int(args, 7)])
+      when "NSDSp2", "NSDSp2Add"
+        mode = name == "NSDSp2" ? 1 : 2
+        place = lua_int_list(args, 1, 6)
+        3.times { |i| place << lua_number(args, 7 + i) }
+        @lua_host.direct([:turn, lua_int(args, 0), place, mode, lua_int(args, 10)])
+      when "NSDPresent"
+        @lua_host.direct([:present, nil])
+        lua_frame
+      when "NSDPresentRect"
+        @lua_host.direct([:present, lua_int_list(args, 0, 4)])
+        lua_poll
+      when "NSDCopyToBg"
+        @scene_ld = {}
+        @lua_host.direct([:to_bg])
+      when "NSDOffMode"
+        @lua_host.direct([:off, args[0] ? true : false])
+      when "NSDTransition", "NSDTransitionF"
+        lua_transition(args, name == "NSDTransition")
+      when "NSDDLL"
+        @lua_procs << [LCF.cp932_to_utf8(lua_string(args, 0)), lua_string(args, 1)]
+        return [@lua_procs.size - 1]
+      when "NSDCall"
+        no = lua_int(args, 2)
+        proc_of = no < 0 ? nil : @lua_procs[no]
+        raise Error, "#{no} is no function of NSDDLL" if proc_of.nil?
+        param = args[3].nil? ? nil : LCF.cp932_to_utf8(lua_string(args, 3))
+        @lua_host.direct([:call, lua_int(args, 0), LCF.cp932_to_utf8(lua_string(args, 1)), proc_of[0], proc_of[1],
+                          param])
+      when "NSDSetSprite"
+        lua_texture_sprite(lua_int(args, 0), lua_int(args, 1), args[2].nil? ? "" : lua_string(args, 2))
+      end
+      []
+    end
+
+    def lua_int_list(args, from, count)
+      out = []
+      count.times { |i| out << lua_int(args, from + i) }
+      out
+    end
+
+    # Without arguments, at once.
+    def lua_transition(args, skippable)
+      no = args[0].nil? ? 1 : lua_int(args, 0)
+      ms = args[1].nil? ? 0 : lua_int(args, 1)
+      mask = args[2].nil? ? nil : LCF.cp932_to_utf8(lua_string(args, 2))
+      effect = @effects[no] || [no, ms, mask]
+      @lua_host.direct([:transition, effect[0], effect[1], effect[2]])
+      lua_wait([:effect, skippable]) unless effect[0] <= 1 || effect[1] <= 0
+    end
+
+    # A texture has its own transparency, so only the cells of the tag count.
+    def lua_texture_sprite(no, texture, tag)
+      spec = @lua_host.direct([:spec, texture])
+      raise Error, "nothing is loaded in texture #{texture}" if spec.nil?
+      slash = tag.index("/")
+      semi = tag.index(";") || tag.size
+      cells = slash.nil? || slash > semi ? "" : tag[slash, semi - slash]
+      lua_exec("_lsp #{no},\":c#{cells};#{spec}\",#{LUA_OFFSCREEN},0")
+      # at once: the texture may be another one by the next line
+      @lua_host.sprite_size(no, false)
+    end
+
+    def lua_channel(args)
+      check_channel(lua_int(args, 0))
     end
 
     def lua_system(kind)
@@ -538,6 +666,13 @@ module NScr
       else
         report("Lua: NSSystemCall #{kind} is not supported")
       end
+    end
+
+    # DirectSound's volume, hundredths of a decibel from 0 down to -10000, of 100.
+    def self.percent(level)
+      return 0 if level <= -10_000
+      return 100 if level >= 0
+      (100 * 10**(level / 2000.0)).round
     end
 
     # The natural cubic spline through the points: [xs, ys, second derivatives].

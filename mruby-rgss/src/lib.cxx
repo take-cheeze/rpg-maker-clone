@@ -198,6 +198,9 @@ void log_bridge_write_stderr(const char* msg);
 // see include/terminal.hxx's "Window title bridge" section.
 void window_title_set(const char* title);
 const std::string& window_title_get();
+// Also there: the window's close button (include/terminal.hxx).
+void window_close_hold(bool held);
+bool window_close_asked();
 
 #include "rgss_shader.hxx"
 #include "rgss_video.hxx"
@@ -2787,6 +2790,56 @@ mrb_value bmp_matrix_blt(mrb_state* M, V self) {
       bmp_put(dst, x, y, clamp_channel(static_cast<int>(out[0] * k + 0.5)),
               clamp_channel(static_cast<int>(out[1] * k + 0.5)),
               clamp_channel(static_cast<int>(out[2] * k + 0.5)), oa);
+    }
+  }
+  return self;
+}
+
+// Bitmap#_blend_blt(x, y, src, opacity, type): draw all of `src` at (x, y) as
+// a sprite of that blend_type (spr_set_blend_type_native_body) does. Where
+// this bitmap is clear there is nothing to blend with, and `src` covers.
+mrb_value bmp_blend_blt(mrb_state* M, V self) {
+  Bitmap& dst = bmp_raw(M, self);
+  V src_v;
+  mrb_int left, top, opacity, type;
+  mrb_get_args(M, "iioii", &left, &top, &src_v, &opacity, &type);
+  Bitmap& src = DataType<Bitmap>::get(M, src_v);
+  const double share = type == 1 ? 1.0 : type > 255 ? (type - 256) / 255.0 : 0;
+  const double op = clamp_channel(static_cast<int>(opacity)) / 255.0;
+  dst.dirty = true;
+  settle_for_access(dst);
+  for (int32_t y = 0; y < src.height; ++y) {
+    for (int32_t x = 0; x < src.width; ++x) {
+      const mrb_int dx = left + x, dy = top + y;
+      if (dx < 0 || dy < 0 || dx >= dst.width || dy >= dst.height)
+        continue;
+      int s[4], d[4];
+      bmp_read(src, x, y, s[0], s[1], s[2], s[3]);
+      const double sa = s[3] / 255.0 * op;
+      if (sa <= 0)
+        continue;
+      bmp_read(dst, dx, dy, d[0], d[1], d[2], d[3]);
+      const double da = d[3] / 255.0;
+      const double oa = da + sa * (1 - da);
+      if (oa <= 0)
+        continue;
+      int out[3];
+      for (int i = 0; i < 3; ++i) {
+        const double c = s[i] * sa;
+        double mix;
+        if (type == 8)
+          mix = c * d[i] / 255.0 + d[i] * (1 - sa);
+        else if (type == 10)
+          mix = std::min<double>(c, d[i]);
+        else if (type == 11)
+          mix = std::max<double>(c, d[i]);
+        else
+          mix = std::min(255.0, c + d[i] * (1 - sa * (1 - share)));
+        out[i] = clamp_channel(
+            static_cast<int>((mix * da + c * (1 - da)) / oa + 0.5));
+      }
+      bmp_put(dst, dx, dy, out[0], out[1], out[2],
+              clamp_channel(static_cast<int>(oa * 255 + 0.5)));
     }
   }
   return self;
@@ -7034,6 +7087,8 @@ struct FontAttr {
 #if !defined(WIO_TERMINAL)
   std::shared_ptr<rgss::FontFace> ttf;
   bool pgothic = false;
+  // Pixels each glyph is made wider by (Font#embolden).
+  int widen = 0;
 #endif
   rgss::Real size = 22;
   bool bold = false, italic = false, outline = true, shadow = false;
@@ -7087,6 +7142,10 @@ FontAttr read_font(mrb_state* M, V self, V explicit_font = mrb_nil_value()) {
       fa.size = rgss::num_arg(M, sv);
     V bv = mrb_iv_get(M, fv, MRB_IVSYM(bold));
     fa.bold = mrb_bool(bv);
+#if !defined(WIO_TERMINAL)
+    if (mrb_bool(mrb_iv_get(M, fv, MRB_IVSYM(embolden))))
+      fa.widen = static_cast<int>(fa.size) / 10;
+#endif
     V iv = mrb_iv_get(M, fv, MRB_IVSYM(italic));
     fa.italic = mrb_bool(iv);
     V ov = mrb_iv_get(M, fv, MRB_IVSYM(outline));
@@ -7212,7 +7271,7 @@ void draw_text_ttf(Bitmap& bmp,
   rgss::font_vmetrics(f, fa.size, scale, asc, desc);
 
   int tw = 0, th = 0;
-  rgss::measure_font_box(f, s, fa.size, tw, th, fa.pgothic);
+  rgss::measure_font_box(f, s, fa.size, tw, th, fa.pgothic, fa.widen);
   if (align == 1)
     x += (w - tw) / 2;
   else if (align == 2)
@@ -7241,7 +7300,7 @@ void draw_text_ttf(Bitmap& bmp,
           blit_glyph_cov(bmp, g, gw, gh, ox + 1, oy, by, fa.color[0],
                          fa.color[1], fa.color[2], fa.color[3], 0, slant);
       },
-      fa.pgothic);
+      fa.pgothic, fa.widen);
   bmp.dirty = true;
 }
 
@@ -7266,7 +7325,7 @@ void draw_text_tex_ttf(Bitmap& bmp,
   rgss::font_vmetrics(f, fa.size, scale, asc, desc);
 
   int tw = 0, th = 0;
-  rgss::measure_font_box(f, s, fa.size, tw, th, fa.pgothic);
+  rgss::measure_font_box(f, s, fa.size, tw, th, fa.pgothic, fa.widen);
   if (align == 1)
     x += (w - tw) / 2;
   else if (align == 2)
@@ -7296,7 +7355,7 @@ void draw_text_tex_ttf(Bitmap& bmp,
           blit_glyph_tex(bmp, g, gw, gh, ox + 1, oy, by, slant, src, sx, sy, sw,
                          sh, top, tline_h);
       },
-      fa.pgothic);
+      fa.pgothic, fa.widen);
   bmp.dirty = true;
 }
 
@@ -7738,7 +7797,8 @@ mrb_value bmp_text_size_body(mrb_state* M,
   [[maybe_unused]] const FontAttr fa = read_font(M, self, font_obj);
 #if !defined(WIO_TERMINAL)
   if (fa.ttf && fa.ttf->ok) {
-    rgss::measure_font_box(*fa.ttf, sv, fa.size, w, height, fa.pgothic);
+    rgss::measure_font_box(*fa.ttf, sv, fa.size, w, height, fa.pgothic,
+                           fa.widen);
   } else
 #endif
   {
@@ -13781,6 +13841,19 @@ static mrb_value show_cursor_m(mrb_state* M, mrb_value) {
   return mrb_nil_value();
 }
 
+// RGSS._hold_close(held): whether the window's close button is the game's to
+// answer; RGSS._close_asked?: whether it was pressed since the last call.
+static mrb_value hold_close_m(mrb_state* M, mrb_value) {
+  mrb_bool held;
+  mrb_get_args(M, "b", &held);
+  window_close_hold(held);
+  return mrb_nil_value();
+}
+
+static mrb_value close_asked_m(mrb_state*, mrb_value) {
+  return mrb_bool_value(window_close_asked());
+}
+
 // The sums of zlib: `crc` its CRC-32, otherwise Adler-32.
 uint32_t zlib_checksum(const char* bytes, size_t size, uint32_t sum, bool crc) {
   const auto* p = reinterpret_cast<const uint8_t*>(bytes);
@@ -15058,6 +15131,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(bmp_tone_blt, MRB_SYM(tone_blt), MRB_ARGS_REQ(2))  //
 #if !defined(WIO_TERMINAL)
       MRB_MT_ENTRY(bmp_matrix_blt, MRB_SYM(_matrix_blt), MRB_ARGS_REQ(17))  //
+      MRB_MT_ENTRY(bmp_blend_blt, MRB_SYM(_blend_blt), MRB_ARGS_REQ(5))     //
       MRB_MT_ENTRY(bmp_blur_blt, MRB_SYM(_blur_blt), MRB_ARGS_REQ(2))       //
       MRB_MT_ENTRY(bmp_shader_blt, MRB_SYM(_shader_blt), MRB_ARGS_REQ(5))   //
       MRB_MT_ENTRY(bmp_warp_blt, MRB_SYM(_warp_blt), MRB_ARGS_ARG(16, 4))   //
@@ -15321,6 +15395,10 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   mrb_define_module_function(M, m, "_vkey", vkey_m, MRB_ARGS_REQ(2));
   mrb_define_module_function(M, m, "_show_cursor", show_cursor_m,
                              MRB_ARGS_REQ(1));
+  mrb_define_module_function(M, m, "_hold_close", hold_close_m,
+                             MRB_ARGS_REQ(1));
+  mrb_define_module_function(M, m, "_close_asked?", close_asked_m,
+                             MRB_ARGS_NONE());
   mrb_define_module_function(M, m, "_split_window_layers",
                              rgss_split_window_layers, MRB_ARGS_REQ(1));
 #endif

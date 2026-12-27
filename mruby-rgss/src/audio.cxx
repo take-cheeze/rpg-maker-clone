@@ -276,6 +276,54 @@ mrb_value se_play_mem(mrb_state* M, mrb_value self) {
   return mrb_nil_value();
 }
 
+mrb_value chan_play(mrb_state* M, mrb_value self) {
+  mrb_int slot, volume, from_ms, to_ms;
+  const char* name;
+  mrb_value data;
+  mrb_bool loop;
+  mrb_get_args(M, "izoibii", &slot, &name, &data, &volume, &loop, &from_ms,
+               &to_ms);
+  // The bytes are nil for a file on disk.
+  const bool packed = mrb_string_p(data);
+  if (g_backend.chan_play)
+    g_backend.chan_play((int)slot, name, packed ? RSTRING_PTR(data) : nullptr,
+                        packed ? (int)RSTRING_LEN(data) : 0, (int)volume,
+                        loop ? 1 : 0, (int)from_ms, (int)to_ms);
+  return mrb_nil_value();
+}
+
+mrb_value chan_stop(mrb_state* M, mrb_value self) {
+  mrb_int slot;
+  mrb_get_args(M, "i", &slot);
+  if (g_backend.chan_stop)
+    g_backend.chan_stop((int)slot);
+  return mrb_nil_value();
+}
+
+mrb_value chan_volume(mrb_state* M, mrb_value self) {
+  mrb_int slot, volume;
+  mrb_get_args(M, "ii", &slot, &volume);
+  if (g_backend.chan_volume)
+    g_backend.chan_volume((int)slot, (int)volume);
+  return mrb_nil_value();
+}
+
+mrb_value chan_pos(mrb_state* M, mrb_value self) {
+  mrb_int slot;
+  mrb_get_args(M, "i", &slot);
+  return mrb_fixnum_value(g_backend.chan_pos ? g_backend.chan_pos((int)slot)
+                                             : -1);
+}
+
+mrb_value chan_pause(mrb_state* M, mrb_value self) {
+  mrb_int slot;
+  mrb_bool on;
+  mrb_get_args(M, "ib", &slot, &on);
+  if (g_backend.chan_pause)
+    g_backend.chan_pause((int)slot, on ? 1 : 0);
+  return mrb_nil_value();
+}
+
 // Whether this build can play audio it did not read from a file. False with no
 // backend installed (the `rake test` binary, a build with no audio library), so
 // the Ruby layer can say once that a packed game will be silent instead of
@@ -442,6 +490,11 @@ void rgss_audio_define(mrb_state* M, RClass* rgss) {
                    MRB_ARGS_NONE())                                          //
       MRB_MT_ENTRY(can_play_mem, MRB_SYM_Q(_can_play_mem), MRB_ARGS_NONE())  //
       MRB_MT_ENTRY(audio_flags, MRB_SYM(_flags), MRB_ARGS_NONE())            //
+      MRB_MT_ENTRY(chan_play, MRB_SYM(_chan_play), MRB_ARGS_REQ(7))          //
+      MRB_MT_ENTRY(chan_stop, MRB_SYM(_chan_stop), MRB_ARGS_REQ(1))          //
+      MRB_MT_ENTRY(chan_volume, MRB_SYM(_chan_volume), MRB_ARGS_REQ(2))      //
+      MRB_MT_ENTRY(chan_pos, MRB_SYM(_chan_pos), MRB_ARGS_REQ(1))            //
+      MRB_MT_ENTRY(chan_pause, MRB_SYM(_chan_pause), MRB_ARGS_REQ(2))        //
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, mrb_singleton_class_ptr(M, mrb_obj_value(audio)),
@@ -494,6 +547,16 @@ void rgss_audio_define(mrb_state* M, RClass* rgss) {
                    MRB_ARGS_NONE() | MRB_MT_PRIVATE)  //
       MRB_MT_ENTRY(audio_flags, MRB_SYM(_flags),
                    MRB_ARGS_NONE() | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(chan_play, MRB_SYM(_chan_play),
+                   MRB_ARGS_REQ(7) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(chan_stop, MRB_SYM(_chan_stop),
+                   MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(chan_volume, MRB_SYM(_chan_volume),
+                   MRB_ARGS_REQ(2) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(chan_pos, MRB_SYM(_chan_pos),
+                   MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(chan_pause, MRB_SYM(_chan_pause),
+                   MRB_ARGS_REQ(2) | MRB_MT_PRIVATE)  //
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, audio, audio_module_functions_private);

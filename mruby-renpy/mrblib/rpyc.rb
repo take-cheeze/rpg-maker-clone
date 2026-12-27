@@ -432,6 +432,13 @@ module Renpy
     end
 
     def emit_init(n, indent)
+      first = @stmts.size
+      emit_init_block(n, indent)
+      s = @stmts[first]
+      s.prio = n["priority"] if !s.nil? && n["priority"].is_a?(Integer) && %i[define define_op default init_begin python_line].include?(s.kind)
+    end
+
+    def emit_init_block(n, indent)
       block = n["block"]
       prio = n["priority"]
       prio = 0 unless prio.is_a?(Integer)
@@ -463,7 +470,7 @@ module Renpy
         add(:define, indent, name, expr, n)
       else
         name += "[#{source_of(index)}]" unless index.nil?
-        add(:unknown, indent, "define #{name} #{op} #{expr}", nil, n)
+        add(:define_op, indent, name, "#{op} #{expr}", n)
       end
     end
 

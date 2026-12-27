@@ -774,14 +774,18 @@ class RenpyVN
         sp[:solids].push(solid)
       end
       given = pl.nil? ? [[], {}] : pl.shading
+      look = sp[:look]
+      given = [given[0] + look[:shading][0], look[:shading][1].merge(given[1])] unless look.nil?
+      matrix = look.nil? ? nil : look[:matrix]
       names = given[0] + d[:shaders]
       moving = !Renpy::Model.plain?(names) && Renpy::Model.moving?(names, given[1].merge(d[:uniforms]))
-      key = [m, [l, t, r, b], cuts_key(cuts), given, moving ? Renpy::Shader.time : nil]
+      key = [m, [l, t, r, b], cuts_key(cuts), given, moving ? Renpy::Shader.time : nil, matrix]
       if rec[1] != key || !rec[3].equal?(d)
         out = warped_bitmap(rec, r - l, b - t)
         out.clear
         place = Renpy::Model.place(stage.mul(sp[:world], own), sp[:eyes], sp[:proj], sp[:lens])
         painter.model_onto(out, d, place, given, l, t, !solid.nil?)
+        light_drawn(out, [matrix, 0.0, nil, nil]) unless matrix.nil?
         cut_depth(out, l, t, [out, l, t], cuts)
         rec[1] = key
         rec[3] = d

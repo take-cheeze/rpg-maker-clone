@@ -31,7 +31,8 @@ module Renpy
                     selected_idle_color selected_hover_color idle_background hover_background selected_background
                     selected_idle_background selected_hover_background insensitive_background
                     left_bar right_bar top_bar bottom_bar base_bar thumb outlines hover_underline
-                    size_group] + PADDING_KEYS).freeze
+                    size_group foreground idle_foreground hover_foreground selected_foreground selected_idle_foreground
+                    selected_hover_foreground insensitive_foreground] + PADDING_KEYS).freeze
   # gui.* and translation calls Expr reaches through Renpy.gui_call.
   GUI_CALLS = %w[_ __ _p renpy.translate_string renpy.known_languages renpy.variant SideImage Borders gui.init].freeze
 
@@ -40,6 +41,15 @@ module Renpy
   def self.show_menu_screen(args)
     return "save" if args.nil? || args.empty?
     literal_of(args[0].to_s)
+  end
+
+  # Whether ShowMenu(name) opens a screen of the game's own this player
+  # draws; saves, loads and the history have built-in ones.
+  def self.menu_screen?(name)
+    return true if name == "preferences"
+    project = PyLib.project
+    return false if project.nil? || name == "history" || !project.screens.key?(name)
+    screen_problems(project.screens[name], project.screens).empty?
   end
 
   # Folds one `style name [is parent] [prop value ...]:` statement (header
@@ -257,8 +267,8 @@ module Renpy
   end
 
   # The node with its style's properties under its own; a textbutton also
-  # takes its text style's as text_*. A styled frame without padding has
-  # none, Ren'Py's default. Unchanged when the game defines no styles.
+  # takes its text style's as text_*. Unchanged when the game defines no
+  # styles.
   def self.screen_styled(node, ctx)
     styles = ctx[:styles]
     return node if styles.nil? || styles.empty? || !STYLE_KIND.key?(node.kind)
@@ -272,8 +282,8 @@ module Renpy
     hit = style_hit(name, styles)
     used[hit] = true unless hit.nil?
     child = STYLE_CHILD[node.kind]
+    pre = node.prefix.nil? || node.prefix.empty? ? "" : "#{node.prefix}_"
     if node.kind == :viewport || node.kind == :vpgrid
-      pre = node.prefix.nil? || node.prefix.empty? ? "" : "#{node.prefix}_"
       child = ["", "vscrollbar_", "#{pre}vscrollbar"] if node.props.key?("scrollbars")
     end
     unless child.nil?
@@ -282,7 +292,9 @@ module Renpy
       thit = style_hit(tname, styles)
       used[thit] = true unless thit.nil?
     end
-    props["padding"] = "0" if !hit.nil? && (node.kind == :frame || node.kind == :window) && PADDING_KEYS.none? { |k| props.key?(k) }
+    if (node.kind == :viewport || node.kind == :vpgrid) && node.props.key?("scrollbars")
+      style_props("#{pre}scrollbar", styles, store, cache).each { |k, v| props["hscrollbar_#{k}"] = v }
+    end
     props.each_key { |k| style_unknown(k) }
     node.props.each { |k, v| props[k] = v }
     done[node.object_id] = ScreenNode.new(node.kind, node.arg, props, node.children, node.line_no, node.prefix)
@@ -292,7 +304,7 @@ module Renpy
 
   # A style property the subset does not apply, logged once a run.
   def self.style_unknown(key)
-    k = key.sub(/\A(text|vscrollbar)_/, "")
+    k = key.sub(/\A(text|vscrollbar|hscrollbar)_/, "")
     return if STYLE_KNOWN.include?(k) || @style_noted.key?(k)
     @style_noted[k] = true
     $stderr.puts "[RENPY-STYLE] property #{k}: not applied"
@@ -317,10 +329,8 @@ module Renpy
     pad.map { |v| v.is_a?(Integer) || v.is_a?(Float) ? v.to_i : 0 }
   end
 
-  # A textbutton's padding: its style's, else the subset's side margin.
   def self.screen_button_padding(props, scope)
-    return screen_padding(props, scope, 0) if PADDING_KEYS.any? { |k| props.key?(k) }
-    [SCREEN_BUTTON_PAD, 0, SCREEN_BUTTON_PAD, 0]
+    screen_padding(props, scope, 0)
   end
 
   # xmaximum/ymaximum: the node measured in the capped room, then clipped.
@@ -349,7 +359,7 @@ module Renpy
 
   # What a background source draws: [:frame, file, [l, t, r, b]] (a Frame,
   # 9-sliced), [:file, file] (stretched), [:file, file, [xalign, yalign]]
-  # (an Image(), at its own size), [:solid, colour], [:image, name], or
+  # (an Image(), at its own size), [:solid, colour(, w, h)], [:image, name], or
   # nil. state replaces Ren'Py's [prefix_] in file names.
   def self.style_background(src, scope, state)
     s = src.to_s.strip
@@ -373,7 +383,7 @@ module Renpy
     end
     first = pos[0].nil? ? nil : Expr.value(pos[0], scope)
     return nil unless first.is_a?(String)
-    return [:solid, first] if m[1] == "Solid"
+    return [:solid, first] + solid_size(kw, scope) if m[1] == "Solid"
     file = first.gsub("[prefix_]", state)
     if m[1] == "Image"
       al = %w[xalign yalign].map do |k|
@@ -423,7 +433,7 @@ module Renpy
       # The say window draws the side image itself (runtime.rb).
       nil
     when "Borders"
-      @borders_class ||= PyClass.new("Borders", nil, {}, nil)
+      @borders_class ||= PyClass.new("Borders", [], {}, nil)
       b = PyInstance.new(@borders_class)
       l, t, r, bt = args.map { |x| x.is_a?(Integer) || x.is_a?(Float) ? x.to_i : 0 }
       %w[left top right bottom].each_with_index { |k, i| b.attrs[k] = [l, t, r, bt][i] || 0 }
@@ -456,8 +466,8 @@ module Renpy
 
   # ---- Labels, size groups, fonts, outlines and overlay screens.
 
-  # Ren'Py's quick save slot, after the manual ones.
-  QUICK_SLOT = SAVE_SLOTS + 1
+  # The newest quick save (Saves.cycle moves the older ones on).
+  QUICK_SLOT = "quick-1"
   # Text properties a plain `label` (no text_ form) still gives its text.
   LABEL_TEXT_KEYS = %w[size color font outlines text_align].freeze
 
@@ -560,7 +570,18 @@ class RenpyVN
     if spec[0] == :solid
       rgba = Renpy.style_rgba(spec[1])
       return false if rgba.nil?
-      c.fill_rect(x, y, w, h, RGSS::Color.new(rgba[0], rgba[1], rgba[2], rgba[3]))
+      w, h = Renpy.solid_box(spec, w, h)
+      color = RGSS::Color.new(rgba[0], rgba[1], rgba[2], rgba[3])
+      return true if w <= 0 || h <= 0
+      if rgba[3] >= 255
+        c.fill_rect(x, y, w, h, color)
+      else
+        # fill_rect replaces what is there; this goes over it.
+        b = RGSS::Bitmap.new(w, h)
+        b.fill_rect(0, 0, w, h, color)
+        c.blt(x, y, b, RGSS::Rect.new(0, 0, w, h))
+        b.dispose
+      end
       return true
     end
     b = load.call(spec[1])
@@ -701,8 +722,11 @@ class RenpyVN
       return false if src.nil? || src == "None"
       spec = state_spec(src, it.scope, states)
       if spec.nil?
-        note("#{key} #{src}: not drawable")
-        return false
+        d = Renpy::PyLib.displayable_of(src, it.scope)
+        r = d.nil? ? nil : Renpy::PyLib.safe_render(d, w, h, 0.0, it.scope)
+        paint_render(c, r, x, y) unless r.nil?
+        note("#{key} #{src}: not drawable") if r.nil?
+        return !r.nil?
       end
       RenpyVN.paint(c, spec, x, y, w, h, lambda { |n| image(n) })
     end
@@ -751,13 +775,21 @@ class RenpyVN
       paint_prop(c, it, "vscrollbar_thumb", sx, y + ty, sw, th, selected) || drew
     end
 
+    # The horizontal one along the bottom, from its scrollbar style.
+    def draw_hscrollbar(c, it, x, y, tw, tx, selected)
+      sh = it.props.key?("hscrollbar_ysize") ? Renpy.screen_int(it.props["hscrollbar_ysize"], it.scope) : 6
+      sy = y + it.h - sh
+      paint_prop(c, it, "hscrollbar_base_bar", x, sy, it.w, sh, selected)
+      paint_prop(c, it, "hscrollbar_thumb", x + tx, sy, tw, sh, selected)
+    end
+
     # Runs the block with the item's font and outlines on c's font.
     def text_look(c, it)
       pre = it.kind == :button ? "text_" : ""
       fsrc = it.props["#{pre}font"]
       path = fsrc.nil? ? nil : Renpy.font_path(@project, Renpy::Expr.value(fsrc, it.scope))
       osrc = it.props["#{pre}outlines"]
-      ol = osrc.nil? ? nil : Renpy.style_outline(Renpy::Expr.value(osrc, it.scope))
+      ol = osrc.nil? ? false : Renpy.style_outline(Renpy::Expr.value(osrc, it.scope))
       f = c.font
       old_outline = f.outline
       old_out_color = f.out_color
@@ -778,15 +810,15 @@ class RenpyVN
     # Runs the block with f in a font file (nil: the current one), bold and
     # italic as told, and gives what it returns.
     def with_face(f, path, bold, italic)
-      old = [f.path, f.bold, f.italic]
+      old = [f.path, f.embolden, f.italic]
       f.path = path unless path.nil?
-      f.bold = bold
+      f.embolden = bold
       f.italic = italic
       begin
         yield
       ensure
         f.path = old[0]
-        f.bold = old[1]
+        f.embolden = old[1]
         f.italic = old[2]
       end
     end
@@ -814,22 +846,9 @@ end
 class RenpyVN
   # ---- The say screen at its own places, the game font and the quick menu.
   class PlayScene
-    QUICK_ACTIONS = (%w[Rollback Skip Preference QuickSave QuickLoad] + Renpy::VOICE_ACTIONS).freeze
     # Properties that place the say screen's `what` text itself; without
     # one the built-in window only takes the screen's window geometry.
     SAY_TEXT_PLACE = %w[xpos ypos pos xalign xcenter xsize xysize xmaximum area].freeze
-
-    # Whether an overlay (quick menu) button can run every action in src.
-    def self.quick_runs?(src)
-      Renpy.screen_actions(src).all? do |name, args|
-        next false if args.nil?
-        case name
-        when "Preference" then Renpy.pref_name?(Renpy.literal_of(args[0].to_s))
-        when "ShowMenu" then %w[save history preferences].include?(Renpy.show_menu_screen(args))
-        else QUICK_ACTIONS.include?(name)
-        end
-      end
-    end
 
     private
 
@@ -964,13 +983,14 @@ class RenpyVN
       g[:names][name] = [nb, who].map { |it| it.nil? ? nil : [it.x - g[:x], it.y - g[:y], it] }
     end
 
-    # The say box: window background (a dark fill when it has none it can
-    # draw), the speaker's namebox and name, then the dialogue rows.
+    # The say box: its window's background (a dark fill for one that cannot be
+    # drawn), the speaker's namebox and name, then the dialogue rows.
     def draw_say_geo(c, page, ch)
       g = @say_geo
       c.clear
       win = g[:win]
-      c.fill_rect(win[0], win[1], win[2].w, win[2].h, RGSS::Color.new(16, 16, 48, 200)) unless say_paint(c, win)
+      bare = [nil, "None"].include?(win[2].props["background"])
+      say_paint(c, win) || bare || c.fill_rect(win[0], win[1], win[2].w, win[2].h, RGSS::Color.new(16, 16, 48, 200))
       name = ch.nil? ? nil : ch[:name]
       unless name.nil? || name.empty?
         nb, who = say_name_geo(name)
@@ -997,7 +1017,7 @@ class RenpyVN
       f.color = color.nil? ? RGSS::Color.new(255, 255, 255, 255) : parse_color(color)
       size = say_text_size(it)
       f.size = ((size.nil? ? RGSS::Font.default_size : size) * Renpy.font_scale(@store)).round
-      f.bold = false
+      f.embolden = false
       f.italic = false
       outline_font(f, say_outline(it) || false)
       fsrc = it.props["font"]
@@ -1041,7 +1061,7 @@ class RenpyVN
           $stderr.puts "[RENPY-SCREEN] overlay #{n}: no such screen"
           next
         end
-        v = ScreenView.new(@project, osc, @store, false, nil, lambda { |src| PlayScene.quick_runs?(src) })
+        v = ScreenView.new(@project, osc, @store, false, nil, lambda { |src| PlayScene.runs?(src) })
         v.checked = lambda { |src| action_checked?(src) }
         v.visible = false
         @overlays.push(v)
@@ -1066,10 +1086,19 @@ class RenpyVN
       @overlays.each { |v| v.visible = vis }
     end
 
+    # The views whose buttons take input over the game: the shown screens,
+    # then the overlays while they show; a modal one leaves the rest out.
+    def pick_views
+      shown = @screens_shown.values
+      top = shown.rindex { |v| v.modal? }
+      return shown[top..] unless top.nil?
+      @overlay_vis ? shown + @overlays : shown
+    end
+
     # The overlays' buttons in order, as [view, stop] pairs.
     def overlay_stops
       out = []
-      @overlays.each { |v| v.active.each_index { |k| out.push([v, k]) } }
+      pick_views.each { |v| v.active.each_index { |k| out.push([v, k]) } }
       out
     end
 
@@ -1081,18 +1110,40 @@ class RenpyVN
       @overlay_focus = n
       @overlay_keys = keys && !n.nil?
       at = n.nil? ? nil : stops[n]
-      @overlays.each { |v| v.focus = !at.nil? && at[0].equal?(v) ? at[1] : nil }
+      (@screens_shown.values + @overlays).each { |v| v.focus = !at.nil? && at[0].equal?(v) ? at[1] : nil }
     end
 
-    # The quick menu at a line or menu: hovering highlights a button, a
-    # click runs it; at a line LEFT/RIGHT focus a button, confirm runs it
-    # and cancel leaves it. True when it took this frame's input.
+    # The shown screens and the quick menu at a line, pause or menu: hovering
+    # highlights a button, a click runs it; at a line or pause LEFT/RIGHT
+    # focus a button, confirm runs it and cancel leaves it. True when it took
+    # this frame's input, as a modal screen always does.
     def overlay_pick
-      return false if @overlays.empty? || !@history_win.nil? || !@prefs.nil? || !@overlay_vis
-      return false unless @waiting || @choices_win
+      return false if !@history_win.nil? || !@prefs.nil?
+      return false unless @waiting || @choices_win || @pausing
+      views = pick_views
+      return false if views.empty?
+      overlay_key(views) || overlay_input || views[0].modal?
+    end
+
+    # A `key` of a shown screen.
+    def overlay_key(views)
+      views.each do |v|
+        it = v.key_item
+        next if it.nil?
+        overlay_run(v, it)
+        return true
+      end
+      false
+    end
+
+    def overlay_input
       overlay_hover if Pointer.moved?
       return overlay_click if Pointer.click?
-      return false if !@waiting || !@choices_win.nil?
+      pick_views.reverse_each do |v|
+        other = v.alternate_item
+        return overlay_run(v, other) unless other.nil?
+      end
+      return false unless @choices_win.nil?
       dir = RGSS::Input.trigger?(RGSS::Input::LEFT) ? -1 : (RGSS::Input.trigger?(RGSS::Input::RIGHT) ? 1 : 0)
       unless dir.zero?
         n = overlay_stops.size
@@ -1101,7 +1152,7 @@ class RenpyVN
         set_overlay_focus((cur + dir) % n, true)
         return true
       end
-      return false unless @overlay_keys
+      return false unless @overlay_keys && !@overlay_focus.nil?
       if RGSS::Input.trigger?(RGSS::Input::B)
         set_overlay_focus(nil)
         return true
@@ -1114,7 +1165,7 @@ class RenpyVN
     def overlay_hover
       hit = nil
       n = 0
-      @overlays.each do |v|
+      pick_views.each do |v|
         k = v.stop_at_pointer
         hit = n + k unless k.nil?
         n += v.active.size
@@ -1125,21 +1176,25 @@ class RenpyVN
     # A click on an overlay button runs it (one this backend cannot run
     # does nothing); false when no button is under the pointer.
     def overlay_click
-      @overlays.each do |v|
-        v.items.each do |it|
+      pick_views.reverse_each do |v|
+        on = v.active
+        v.items.each_with_index do |it, i|
+          next if i < v.floor
           next unless (it.kind == :button || it.kind == :imagebutton) && !it.action.nil?
           next unless v.over?(it)
-          return true unless PlayScene.quick_runs?(it.action)
-          return overlay_run(v, it)
+          return on.include?(i) ? overlay_run(v, it) : true
         end
+        gone = v.dismiss_item
+        return overlay_run(v, gone) unless gone.nil?
       end
       false
     end
 
     def overlay_run(v, it)
       $stderr.puts "[RENPY-SCREEN] #{v.name} pick #{it.text.inspect}"
-      run_screen_item(it, v)
-      v.refresh(@store)
+      ending = run_screen_item(it, v)
+      (@screens_shown.values + @overlays).each { |o| o.refresh(@store) }
+      end_with(ending)
       true
     end
 
@@ -1157,16 +1212,18 @@ class RenpyVN
         v = args.size > 1 ? Renpy::Expr.value(args[1], @store) : nil
         return change_preference(Renpy.literal_of(args[0].to_s), v)
       when "QuickSave"
-        save_shown(Renpy::QUICK_SLOT)
+        quick_save(args, scope)
       when "QuickLoad"
-        quick_load
+        quick_load(args, scope)
       when "MainMenu"
         main_menu_action(args, scope)
       when "ShowMenu"
         case Renpy.show_menu_screen(args)
         when "history" then open_history
-        when "preferences" then open_preferences
-        else return false
+        else
+          name = Renpy.show_menu_screen(args)
+          return false unless Renpy.menu_screen?(name)
+          open_preferences(name)
         end
       else
         return false unless Renpy::VOICE_ACTIONS.include?(name)
@@ -1175,29 +1232,21 @@ class RenpyVN
       true
     end
 
-    # Loads the quick slot over the running scene, the way rollback
-    # restores a snapshot.
-    def quick_load
-      st = Renpy.parse_save(@project.dir, Renpy::QUICK_SLOT)
+    # Loads a slot over the running scene, the way rollback restores a
+    # snapshot.
+    def load_over(slot)
+      st = Renpy.parse_save(@project.dir, slot)
       if st.nil?
-        $stderr.puts "[RENPY-LOAD] no save in slot #{Renpy::QUICK_SLOT}"
+        $stderr.puts "[RENPY-LOAD] no save in slot #{slot}"
         return
       end
-      $stderr.puts "[RENPY-LOAD] slot=#{Renpy::QUICK_SLOT} pc=#{st['pc']}"
-      drop_python("load")
-      @waiting = false
-      @say.visible = false
-      @center.visible = false
-      @side.visible = false unless @side.nil?
-      @say_pages = nil
-      @say_stages = nil
-      @say_wait = nil
-      @reveal_page = nil
-      unless @choices_win.nil?
-        @choices_win.dispose
-        @choices_win = nil
+      $stderr.puts "[RENPY-LOAD] slot=#{slot} pc=#{st['pc']}"
+      unless @prefs.nil?
+        @prefs.dispose
+        @prefs = nil
       end
-      @menu_end = nil
+      drop_python("load")
+      drop_line
       clear_shown
       blank_background
       @nvl_lines = []

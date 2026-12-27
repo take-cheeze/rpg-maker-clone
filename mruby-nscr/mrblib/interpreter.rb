@@ -43,7 +43,7 @@ module NScr
     # arguments are skipped.
     NOOPS = %w[
       abssetcursor arc autoclick automode autosaveoff autosaveon bdown
-      bgmdownmode bgmfadein bgmfadeout btndown chvol clickvoice defaultfont
+      bgmdownmode bgmfadein bgmfadeout btndown clickvoice defaultfont
       defbgmvol defmp3vol defsevol defvoicevol deletemenu effectcut
       erasetextbtn erasetextwindow filelog globalon insertmenu intlimit
       kidokumode kidokuskip killmenu labellog linepage linkcolor lookbackbutton
@@ -52,7 +52,7 @@ module NScr
       mode_saya mode_wave_demo mousecursor mp3fadeout nsa nsadir ofscpy play
       playonce r_trap resetmenu roff rubyoff rubyon savedir saveoff saveon
       savepoint selectcolor selectvoice setcursor shadedistance spfont
-      textspeeddefault versionstr voicevol windowback windoweffect
+      textspeeddefault versionstr windowback windoweffect
     ].freeze
 
     GLOBALS_FILE = "nscr_global.sav".freeze
@@ -170,7 +170,11 @@ module NScr
       @lua_host = nil
       @lua_subs = {}
       @lua_calls = {}
+      # what `dwaveload` and NSOggLoad put on a channel
+      @sounds = {}
       @lua_fiber = nil
+      # what NSCALL_close interrupted, while it runs
+      @lua_closing = nil
       @lua_function = nil
       @lua_from = nil
       @lua_after = false
@@ -186,8 +190,10 @@ module NScr
       @lua_interval = 15
       @lua_frame = -1
       @lua_polled = 0
-      @lua_sounds = {}
       @lua_splines = {}
+      # NSDDLL's [dll, function] pairs, and whether Lua has drawn by itself
+      @lua_procs = []
+      @lua_drew = false
       # callbacks for when the stopped function is gone
       @lua_due = []
       @statement_pos = 0
@@ -207,6 +213,7 @@ module NScr
       @scene_sprites = {}
       @scene_sprites2 = {}
       @scene_bgm = nil
+      @scene_wave = nil
       @scene_window = nil
       @scene_transmode = nil
       @scene_underline = nil
@@ -257,7 +264,8 @@ module NScr
     #                      answer with #answer_text
     #   [:system, kind]    a `systemcall` screen: "save", "load", "lookback", ..
     #   [:delay, ms, skippable]
-    #   [:effect]          the [:effect, ...] op just queued has to finish
+    #   [:effect]          the [:effect, ...] op just queued has to finish; with
+    #                      a true after it, a click ends it
     #   [:yield]           the step budget ran out; call again next frame
     #   [:end]
     # Every wait but :select, :button, :bexec, :dialog, :textfield, :yield and :end is answered with #resume.
@@ -1057,8 +1065,8 @@ module NScr
         skip_ws
         kind = read_ident
         raise Error, "no callback #{kind}" unless LUA_CALLBACKS.include?(kind)
-        report("luacall #{kind}: never called here") if kind == "close"
         @lua_calls[kind] = true
+        @ops << [:hold_close] if kind == "close" || kind == "end"
       when "getparam"
         cmd_getparam
       when "effect"
@@ -1289,11 +1297,11 @@ module NScr
       when "playstop"
         stop_bgm
       when "wave"
-        @ops << [:se, 0, str_expr, false]
+        play_wave(false)
       when "waveloop"
-        @ops << [:se, 0, str_expr, true]
+        play_wave(true)
       when "wavestop"
-        @ops << [:se_stop, 0]
+        stop_wave
       when "dwave"
         cmd_dwave(false)
       when "dwaveloop"
@@ -1301,10 +1309,23 @@ module NScr
       when "dwavestop"
         skip_ws
         b = peek
-        @ops << [:se_stop, b.nil? || b == COLON || b == SEMI ? -1 : num_expr]
+        @ops << [:se_stop, b.nil? || b == COLON || b == SEMI ? -1 : sound_channel]
+      when "dwaveload"
+        channel = sound_channel
+        comma!
+        @sounds[channel] = str_expr
+      when "dwaveplay"
+        play_loaded(sound_channel, false)
+      when "dwaveplayloop"
+        play_loaded(sound_channel, true)
+      when "chvol"
+        channel = sound_channel
+        comma!
+        @ops << [:channel_volume, channel, num_expr]
       when "stop"
+        # the dwave channels play on
         stop_bgm
-        @ops << [:se_stop, -1]
+        stop_wave
       when "lsp"
         cmd_lsp(true)
       when "lsph"
@@ -1464,6 +1485,8 @@ module NScr
         @ops << [:volume, :bgm, num_expr]
       when "sevol"
         @ops << [:volume, :se, num_expr]
+      when "voicevol"
+        @ops << [:volume, :voice, num_expr]
       when "rmenu"
         cmd_rmenu
       when "rmode"
@@ -1863,6 +1886,7 @@ module NScr
       @scene_sprites = {}
       @scene_sprites2 = {}
       @scene_bgm = nil
+      @scene_wave = nil
       @scene_monocro = nil
       @scene_nega = 0
       @ops << [:reset]
@@ -2613,7 +2637,7 @@ module NScr
         in_text: @in_text, pending: @pending, after_click: @after_click, fresh_page: @fresh_page,
         suppress_newline: @suppress_newline, select: @select, button_target: @button_target,
         held: lua ? nil : @held, page: @page, bg: @scene_bg, ld: @scene_ld, sprites: @scene_sprites, sprites2: @scene_sprites2,
-        bgm: @scene_bgm, scene_window: @scene_window, transmode: @scene_transmode,
+        bgm: @scene_bgm, wave: @scene_wave, scene_window: @scene_window, transmode: @scene_transmode,
         underline: @scene_underline, monocro: @scene_monocro, nega: @scene_nega
       }
     end
@@ -2673,6 +2697,7 @@ module NScr
       @scene_sprites = d[:sprites]
       @scene_sprites2 = d[:sprites2] || {}
       @scene_bgm = d[:bgm]
+      @scene_wave = d[:wave]
       @scene_window = d[:scene_window]
       @scene_transmode = d[:transmode]
       @scene_underline = d[:underline]
@@ -2704,6 +2729,7 @@ module NScr
       end
       @scene_sprites2.each { |no, s| @ops << [:lsp2, no] + s }
       @ops << [:bgm, @scene_bgm[0], @scene_bgm[1]] unless @scene_bgm.nil?
+      @ops << [:se, WAVE_CHANNEL, @scene_wave, true] unless @scene_wave.nil?
       @page.each { |ch| @ops << [:char, ch[0], ch[1], ch[2], ch[3]] }
       @ops << [:effect, 1, 0, nil]
     end
@@ -2755,9 +2781,39 @@ module NScr
     end
 
     def cmd_dwave(looped)
-      channel = num_expr
+      channel = sound_channel
       comma!
       @ops << [:se, channel, str_expr, looped]
+    end
+
+    # `wave` plays apart from every `dwave` channel.
+    WAVE_CHANNEL = 200
+
+    def play_wave(looped)
+      file = str_expr
+      @scene_wave = looped ? file : nil
+      @ops << [:se, WAVE_CHANNEL, file, looped]
+    end
+
+    def stop_wave
+      @scene_wave = nil
+      @ops << [:se_stop, WAVE_CHANNEL]
+    end
+
+    def sound_channel
+      check_channel(num_expr)
+    end
+
+    def check_channel(channel)
+      raise Error, "no sound channel #{channel}" if channel < 0 || channel >= WAVE_CHANNEL
+      channel
+    end
+
+    # keeps: whether the channel keeps the volume it was given before.
+    def play_loaded(channel, looped, keeps = false)
+      file = @sounds[channel]
+      raise Error, "sound channel #{channel} has no file" if file.nil?
+      @ops << (keeps ? [:se, channel, file, looped, true] : [:se, channel, file, looped])
     end
 
     # Sprites the engine makes for itself start here.

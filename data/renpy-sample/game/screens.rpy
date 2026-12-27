@@ -1,3 +1,15 @@
+# Without a gui a frame, bar or button draws only what its style gives it.
+style frame:
+    background Solid("#101030c8")
+    padding (12, 12)
+
+style bar:
+    left_bar Solid("#80a0ff")
+    right_bar Solid("#202040c8")
+
+style button:
+    xpadding 8
+
 screen hud():
     frame:
         xalign 1.0
@@ -132,6 +144,7 @@ screen extras():
         text "Fades in" at fade_in
 
 style window:
+    background Solid("#101030c8")
     xalign 0.5
     yalign 1.0
     xsize 1200

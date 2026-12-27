@@ -4,6 +4,7 @@ module NScr
   #   exec_dll  int NScrPlugInMain(instance, window, args, int *n, char *text)
   #   setlayer  Initialize(args), Timer(), Draw(pixels, RECT *),
   #             Message(text, int *n, char *text)
+  #   NSDCall   void any(pixels, w, h, param)
   #   effect    Effect(...), see the host's `S` request
   class Plugins
     # The text a plugin may write back.
@@ -78,6 +79,13 @@ module NScr
         @layers.delete(no)
       end
       out
+    end
+
+    # NSDCall: the B, G, R, A bytes the DLL left, or nil when no host has it.
+    def paint(dll, function, w, h, bgra, param)
+      argument = param.nil? ? "i0" : Plugins.text(param)
+      out = call_dll(dll, function, "p#{bgra.unpack("H*")[0]} i#{w} i#{h} #{argument}")
+      out.nil? ? nil : out[1][0]
     end
 
     # Starts a plugin effect; false when no host can run it.

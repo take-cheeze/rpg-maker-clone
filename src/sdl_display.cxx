@@ -8,6 +8,7 @@
 
 #include "rgss_gfx_own.hxx"
 #include "rgss_pixel_rows.hxx"
+#include "terminal.hxx"
 #include "tiny_font.hxx"
 
 #include <SDL2/SDL.h>
@@ -178,13 +179,20 @@ void delay_ms(uint32_t ms) {
 }
 
 // Once a frame: the queue drained, so the input watch (src/sdl_input.cxx) sees
-// every event; an exposed window redrawn; a closed one ends the process.
+// every event; an exposed window redrawn; a closed one ends the process unless
+// the game answers for it.
 void pump() {
   g_frame_start = SDL_GetTicks();
+  // SDL_QUIT follows the last window's close; alone it is a signal, which no
+  // game may hold up.
+  bool closed = false;
   SDL_Event e;
   while (SDL_PollEvent(&e)) {
     if (e.type == SDL_WINDOWEVENT) {
       switch (e.window.event) {
+        case SDL_WINDOWEVENT_CLOSE:
+          closed = true;
+          break;
         case SDL_WINDOWEVENT_TAKE_FOCUS:
         case SDL_WINDOWEVENT_EXPOSED:
         case SDL_WINDOWEVENT_SIZE_CHANGED:
@@ -194,7 +202,7 @@ void pump() {
           break;
       }
     }
-    if (e.type == SDL_QUIT) {
+    if (e.type == SDL_QUIT && !(closed && window_close_ask())) {
       SDL_Quit();
       std::exit(0);
     }

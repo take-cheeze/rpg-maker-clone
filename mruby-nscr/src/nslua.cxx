@@ -179,7 +179,10 @@ mrb_value lua_call(mrb_state* M, mrb_value) {
 
 }  // namespace
 
+void nscr_init_draw(mrb_state* M);  // nsdraw.cxx
+
 extern "C" void mrb_mruby_nscr_gem_init(mrb_state* M) {
+  nscr_init_draw(M);
   RClass* module = mrb_define_module(M, "NSLua");
   mrb_define_module_function(M, module, "_lua_open", lua_open,
                              MRB_ARGS_REQ(1) | MRB_ARGS_BLOCK());

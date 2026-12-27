@@ -8,6 +8,7 @@
 // bitmap font is available.
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -160,11 +161,13 @@ void font_vmetrics(const FontFace& f,
                    double& ascent,
                    double& descent);
 
-// Exact advance width of `s` at `px` em size, in floating-point pixels.
+// Exact advance width of `s` at `px` em size, in floating-point pixels, each
+// glyph made `widen` pixels wider.
 double measure_font_width(const FontFace& f,
                           std::string_view s,
                           double px,
-                          bool pgothic = false);
+                          bool pgothic = false,
+                          int widen = 0);
 
 // Rounded advance width and line height (ascent - descent) of `s` at `px`.
 void measure_font_box(const FontFace& f,
@@ -172,7 +175,8 @@ void measure_font_box(const FontFace& f,
                       double px,
                       int& width,
                       int& height,
-                      bool pgothic = false);
+                      bool pgothic = false,
+                      int widen = 0);
 
 // Rasterise `codepoint` at `pixel` em size from raw font bytes (sfnt or WOFF)
 // through a fresh FontFace, setting *gw/*gh and *ink (non-zero coverage count).
@@ -184,7 +188,9 @@ bool smoke_test_font(const std::string& in,
                      int* ink);
 
 // Lay out `s` left-to-right from (penX, baseY) at `px` em size, invoking
-// `on_glyph(cov, gw, gh, ox, oy)` for each rasterised glyph bitmap.
+// `on_glyph(cov, gw, gh, ox, oy)` for each rasterised glyph bitmap. `widen`
+// makes each that many pixels wider, and the pen move on by as much
+// (FreeType's FT_Bitmap_Embolden).
 template <class OnGlyph>
 void layout_font_glyphs(const FontFace& f,
                         std::string_view s,
@@ -192,7 +198,9 @@ void layout_font_glyphs(const FontFace& f,
                         double penX,
                         double baseY,
                         OnGlyph&& on_glyph,
-                        bool pgothic = false) {
+                        bool pgothic = false,
+                        int widen = 0) {
+  std::vector<uint8_t> wide;
   const float scale =
       stbtt_ScaleForMappingEmToPixels(&f.info, static_cast<float>(px));
   const auto* bytes = reinterpret_cast<const unsigned char*>(s.data());
@@ -209,9 +217,25 @@ void layout_font_glyphs(const FontFace& f,
     if (!g.cov.empty()) {
       const int ox = static_cast<int>(std::lround(penX + place.shift)) + g.xoff;
       const int oy = by + g.yoff;
-      on_glyph(g.cov.data(), g.w, g.h, ox, oy);
+      if (widen > 0) {
+        const int w = g.w + widen;
+        wide.assign(static_cast<size_t>(w) * g.h, 0);
+        for (int y = 0; y < g.h; ++y) {
+          for (int x = 0; x < w; ++x) {
+            int sum = 0;
+            for (int from = std::max(0, x - widen);
+                 from <= std::min(x, g.w - 1); ++from)
+              sum += g.cov[static_cast<size_t>(y) * g.w + from];
+            wide[static_cast<size_t>(y) * w + x] =
+                static_cast<uint8_t>(std::min(sum, 255));
+          }
+        }
+        on_glyph(wide.data(), w, g.h, ox, oy);
+      } else {
+        on_glyph(g.cov.data(), g.w, g.h, ox, oy);
+      }
     }
-    penX += place.advance;
+    penX += place.advance + widen;
     prev = static_cast<int>(cp);
   }
 }

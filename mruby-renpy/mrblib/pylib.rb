@@ -76,8 +76,8 @@ module Renpy
                datetime.datetime.today os.path.join os.path.basename os.path.dirname os.path.split
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
                renpy.error renpy.python.py_eval renpy.seen_label
-               time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.list_saved_games renpy.redraw renpy.timeout
-               renpy.restart_interaction renpy.register_statement renpy.register_shader renpy.music.register_channel renpy.curry renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null achievement.has achievement.sync].freeze
+               time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.redraw renpy.timeout
+               renpy.restart_interaction renpy.register_statement renpy.register_shader renpy.curry renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null achievement.has achievement.sync].freeze
 
     # Version tuple games gate features on; the headless SDK bed is the 8.3 series.
     RENPY_VERSION = [8, 3, 7].freeze
@@ -86,11 +86,93 @@ module Renpy
     @hook = nil
     @restart = false
 
+    AUDIO_CALLS = %w[play queue stop set_volume set_pause get_pause get_playing is_playing is_music get_pos get_duration
+                     get_loop channel_defined register_channel].freeze
+
+    # [module, function] of a renpy.music / renpy.sound call, else nil.
+    def self.audio_call(name)
+      m = name.match(/\Arenpy\.(music|sound)\.(\w+)\z/)
+      m.nil? || !AUDIO_CALLS.include?(m[2]) ? nil : [m[1], m[2]]
+    end
+
+    # The playing scene, with the channels; outside of play only registering
+    # them works.
+    def self.bind_audio(scene)
+      @audio = @sounds = scene
+    end
+
+    def self.scene
+      @audio
+    end
+
+    # The menu screen open, as renpy.current_screen() has it there.
+    class << self
+      attr_accessor :menu_name, :in_replay
+      # Who has the channels: the playing scene, or the title's Sounds.
+      attr_writer :sounds
+      # What the last focused button's `tooltip` said, and the actions with a
+      # `periodic` of their own a layout met (nil: not collected).
+      attr_accessor :tooltip, :last_tooltip, :tooltip_read, :periodics
+    end
+
+    # The title's own channels, a frame on.
+    def self.title_tick
+      @sounds.update if @audio.nil? && !@sounds.nil?
+    end
+
+    def self.title_host
+      @sounds
+    end
+
+    def self.sounds?
+      !@sounds.nil?
+    end
+
+    def self.leave_title
+      @sounds.leave if @audio.nil? && !@sounds.nil?
+    end
+
+    # The end of a hover, for an action that listens for it (Tooltip.Action).
+    def self.unhovered(it)
+      [it.props["hovered"], it.action].compact.each do |src|
+        (action_objects(src, it.scope) || []).each do |o|
+          screen_call(Python.getattr(o, "unhovered"), [], it.scope, "#{o.cls.name}.unhovered") if own_method?(o, "unhovered")
+        end
+      end
+    end
+
+    # Whether a class below Action defines meth.
+    def self.own_method?(o, meth)
+      o.is_a?(PyInstance) && !o.cls.find(meth)[1].equal?(base_class("Action").find(meth)[1])
+    end
+
+    def self.project
+      @project
+    end
+
+    def self.run_audio(mod, fn, args, kw)
+      return @sounds.audio_request(mod, fn, args, kw) unless @sounds.nil?
+      if fn == "register_channel"
+        mixer = args[1] || kw["mixer"]
+        loops = args.size > 2 ? args[2] : kw["loop"]
+        Renpy.register_channel(args[0] || kw["name"], mixer, loops, kw["file_prefix"], kw["file_suffix"])
+      elsif %w[play queue stop set_volume set_pause].include?(fn)
+        $stderr.puts "[RENPY-AUDIO] renpy.#{mod}.#{fn}: no game is playing"
+      end
+      { "is_playing" => false, "get_pause" => false, "is_music" => false, "get_duration" => 0.0 }[fn]
+    end
+
     # The running game's project (os.path against its files) and the scene's
     # Python hook (audio and the like from screen-side Python).
     def self.bind_scene(project, hook)
       @seen_labels = nil
+      @audio = @sounds = nil
+      @tooltip = @last_tooltip = @lit_rect = @drag_group = nil
+      @focus_rects = {}
+      @in_replay = nil
       @project = project
+      Seen.bind(project.nil? ? nil : project.dir)
+      Python.reset_modules
       @hook = hook
       # The play scene binds one that draws every kind of image.
       self.painter = RenpyVN::Painter.new(project, lambda { |src| RenpyVN.file_image(project, src) })
@@ -108,7 +190,7 @@ module Renpy
 
     def self.call?(name)
       CALLS.include?(name) || name.start_with?("<") || WIDGET_CALLS.include?(name) || ALIASES.key?(name) ||
-        !base_method(name).nil? || !warper(name).nil?
+        !base_method(name).nil? || !warper(name).nil? || !audio_call(name).nil? || StdLib::CALLS.include?(name)
     end
 
     # The ATL warper `_warper.ease` names, or nil.
@@ -147,11 +229,30 @@ module Renpy
 
     HOST_PLATFORM = platform_flags(Object.const_defined?(:RUBY_PLATFORM) ? RUBY_PLATFORM : "linux").freeze
 
+    # renpy.session: kept until the program ends.
+    def self.session
+      @session = {} if @session.nil?
+      @session
+    end
+
     # [found, value] of a name nothing else defines.
     def self.lookup(name, store)
       name = ALIASES[name] || name
       return [true, base_class(name)] if BASES.key?(name)
+      return [true, object_class] if OBJECTS.include?(name)
+      mixin = name[((name.rindex(".") || -1) + 1)..]
+      return [true, StdLib.value(mixin)] if StdLib.key?(mixin) && (mixin == name || name.start_with?("renpy."))
+      return [true, function_value(name)] if name.start_with?("renpy.") && call?(name)
       return [true, ignore_event] if name == "renpy.IgnoreEvent"
+      return [true, scene.nil?] if name == "main_menu"
+      return [true, @in_replay] if name == "_in_replay"
+      # What `menu` may be set to.
+      return [true, function_value(name)] if name == "nvl_menu" || name == "renpy.display_menu"
+      return [true, RENPY_VERSION.join(".")] if name == "renpy.version_only"
+      return [true, "Ren'Py #{RENPY_VERSION.join('.')}"] if name == "renpy.version_string"
+      return [true, "Second Star to the Right"] if name == "renpy.version_name"
+      return [true, Renpy.language] if name == "_preferences.language" || name == "preferences.language"
+      return Expr.resolve(name[1..], store) if name.start_with?("_preferences.")
       dot = name.index(".")
       return [false, nil] if dot.nil?
       mod = name[0, dot]
@@ -178,10 +279,18 @@ module Renpy
         unless key.nil?
           return [true, game_dir] if key == "gamedir" && !@project.nil?
           return [true, @project.dir] if key == "basedir" && !@project.nil?
+          return [true, Saves::CONFIG[key]] if Saves::CONFIG.key?(key) && !(PyRef.store || {}).key?("config.#{key}")
           return [true, Expr.lookup("config.#{key}", store)] if mod == "renpy"
         end
       end
       [false, nil]
+    end
+
+    # A renpy.* function as a value, one per name so two compare equal.
+    def self.function_value(name)
+      @functions = {} if @functions.nil?
+      @functions[name] = PyFunc.new(name, [], {}, [], name) unless @functions.key?(name)
+      @functions[name]
     end
 
     def self.base_class(name)
@@ -189,12 +298,20 @@ module Renpy
       return @bases[name] if @bases.key?(name)
       ns = {}
       BASES[name].each { |m| ns[m] = PyFunc.new(m, [], {}, [], "<#{name}>.#{m}") }
-      parent = name == TRANSITION_BASE ? base_class("renpy.Displayable") : nil
-      @bases[name] = PyClass.new(name, parent, ns, nil)
+      @bases[name] = PyClass.new(name, name == TRANSITION_BASE ? [base_class("renpy.Displayable")] : [], ns, nil)
+    end
+
+    # The __init__s BASES gives classes that have none in Ren'Py.
+    NO_INIT = ["<Action>.__init__", "<BarValue>.__init__", "<InputValue>.__init__"].freeze
+    OBJECTS = %w[object python_object renpy.store.object renpy.revertable.RevertableObject renpy.python.RevertableObject].freeze
+
+    def self.object_class
+      @object_class = PyClass.new("object", [], {}, nil) if @object_class.nil?
+      @object_class
     end
 
     def self.ignore_event
-      @ignore_event = PyClass.new("renpy.IgnoreEvent", nil, {}, "Exception") if @ignore_event.nil?
+      @ignore_event = PyClass.new("renpy.IgnoreEvent", [], {}, "Exception") if @ignore_event.nil?
       @ignore_event
     end
 
@@ -213,6 +330,9 @@ module Renpy
       kwargs.each { |k, v| kw[k] = v }
       name = ALIASES[name] || name
       return native_call(name, args, kw, store) if name.start_with?("<")
+      sound = audio_call(name)
+      return run_audio(sound[0], sound[1], args, kw) unless sound.nil?
+      return StdLib.call(name, args, kw, store) if StdLib::CALLS.include?(name)
       return widget_call(name, args, kw, store) if WIDGET_CALLS.include?(name)
       unless warper(name).nil?
         Expr.want_args(name, args, 1, 1)
@@ -770,11 +890,15 @@ module Renpy
         make_delta(days, whole, us)
       else
         Expr.want_args("datetime.#{fn}", args, 0, 0)
-        t = Time.now
-        days = days_of(t.year, t.month, t.day)
-        return PyNative.new(:date, { days: days }) if fn == "date.today"
-        make_datetime(days, t.hour * 3600 + t.min * 60 + t.sec, t.usec)
+        t = local_time(Time.now)
+        fn == "date.today" ? PyNative.new(:date, { days: t.data[:days] }) : t
       end
+    end
+
+    # The datetime of a Time or of seconds since the epoch.
+    def self.local_time(t)
+      t = Time.at(t) if t.is_a?(Numeric)
+      make_datetime(days_of(t.year, t.month, t.day), t.hour * 3600 + t.min * 60 + t.sec, t.usec)
     end
 
     def self.date_args(args, kw, names)
@@ -1023,11 +1147,14 @@ module Renpy
     end
 
     def self.list_game_files
-      return [] if @project.nil?
-      game = "#{@project.dir}/game"
+      @project.nil? ? [] : game_files(@project)
+    end
+
+    def self.game_files(project)
+      game = "#{project.dir}/game"
       out = []
       each_game_file(game) { |rel| out << rel }
-      @project.archives.each_value do |a|
+      project.archives.each_value do |a|
         a.entries.each_key do |m|
           n = m.sub(%r{\Agame/}, "")
           out << n unless out.include?(n)
@@ -1049,28 +1176,6 @@ module Renpy
           Renpy::Shader.register(args[0], kw)
         else
           $stderr.puts "[RENPY-SHADER] register_shader: the name is not a string; left out"
-        end
-        nil
-      when "renpy.music.register_channel"
-        # Init-time channel/mixer declaration (KS game/definitions.rpy:22).
-        # Init python runs through Renpy::Python.run with no scene hook, so
-        # the audio bridge's run_audio_call is not on this path. The headless
-        # bed has no mixer device: accept name, mixer, loop and tight (plus
-        # the other optional register_channel kwargs) as a logged no-op and
-        # answer nil. A later play/stop on the name degrades through the
-        # audio bridge (an unknown channel logs "not backed"; mixer_of falls
-        # back to sfx). No channel registry is kept.
-        rc_name = args[0] || kw["name"]
-        rc_mixer = args[1] || kw["mixer"]
-        rc_loop = args.size > 2 ? args[2] : kw["loop"]
-        rc_tight = kw.key?("tight") ? kw["tight"] : args[3]
-        unless rc_name.is_a?(String)
-          $stderr.puts "[RENPY-AUDIO] register_channel: name #{Expr.repr(rc_name)} is not a string; ignored"
-        else
-          rc_bits = []
-          rc_bits.push("loop=#{Expr.truthy?(rc_loop)}") unless rc_loop.nil?
-          rc_bits.push("tight=#{Expr.truthy?(rc_tight)}") unless rc_tight.nil?
-          $stderr.puts "[RENPY-AUDIO] channel #{rc_name} on mixer #{Expr.repr(rc_mixer)} registered (#{rc_bits.join(', ')}); headless: no mixer device opened"
         end
         nil
       when "renpy.IgnoreEvent" then Python.instantiate(ignore_event, args, [], store)
@@ -1096,10 +1201,6 @@ module Renpy
       when "renpy.list_files"
         Expr.want_args(name, args, 0, 1)
         list_game_files
-      when "renpy.list_saved_games"
-        # Headless bed has no save slots; the load/save screen shows empty.
-        Expr.want_args(name, args, 0, 2)
-        []
       when "achievement.has"
         Expr.want_args(name, args, 1, 1)
         false
@@ -1146,11 +1247,16 @@ module Renpy
     # serves calls that return at once. [ok, value]; renpy.IgnoreEvent is ok
     # with :ignore; a failure is logged.
     def self.screen_call(fn, args, store, what, kwargs = [])
-      task = PyTask.new([], store, lambda { |text, scope| @hook.nil? ? nil : @hook.call(text, scope) })
+      in_screen(store, what) { Python.call_value(fn, args, kwargs, store) }
+    end
+
+    # The block's Python under screen_call's task.
+    def self.in_screen(store, what)
+      task = PyTask.new([], store, lambda { |text, scope| screen_hook(text, scope) })
       outer = Python.state
       Python.restore_state([nil, nil, nil, nil, task])
       begin
-        [true, Python.call_value(fn, args, kwargs, store)]
+        [true, yield]
       rescue PyException => e
         return [true, :ignore] if e.names.include?("renpy.IgnoreEvent")
         $stderr.puts "[RENPY-PY] #{what}: #{e.message}"
@@ -1163,17 +1269,41 @@ module Renpy
       end
     end
 
+    # What screen-side Python may call of the running game: a jump or a call
+    # ends the interaction; nothing else can wait there.
+    def self.screen_hook(text, scope)
+      m = text.match(/\Arenpy\.(jump|call|pause|say|call_screen|display_menu)\((.*)\)\z/m)
+      return @hook.nil? ? nil : @hook.call(text, scope) if m.nil?
+      lambda do
+        raise UnsupportedCall, "renpy.#{m[1]}() cannot wait in a screen's action" unless m[1] == "jump" || m[1] == "call"
+        pos, kw = Renpy.call_values(m[2], scope)
+        raise ScreenLeave.new(m[1].to_sym, [pos.shift, pos, kw])
+      end
+    end
+
     # The Action object an action source names: `MyAction(args)` with
     # MyAction a class with __call__, or a name holding a callable object.
     def self.action_object(name, args, scope)
       found, f = Expr.resolve(name, scope)
+      found, f = [true, StdLib.value(name)] if !found && StdLib.key?(name) && !StdLib::NATIVE.include?(name)
       return nil unless found
+      if !args.nil? && (f.is_a?(PyFunc) || f.is_a?(PyMethod))
+        # A function that makes the action (CycleVariable, a game's own).
+        ok, obj = in_screen(scope, name) { Expr.value("#{name}(#{args.join(', ')})", scope) }
+        return ok ? held_action(obj, scope) : nil
+      end
       if args.nil?
-        return f.is_a?(PyInstance) && Python.callable?(f) ? f : nil
+        return held_action(f, scope)
       end
       return nil unless f.is_a?(PyClass) && f.find("__call__")[0]
       obj = Expr.value("#{name}(#{args.join(', ')})", scope)
       obj.is_a?(PyInstance) ? obj : nil
+    end
+
+    # A value as one action: a callable object, or a list of them.
+    def self.held_action(v, scope)
+      return Python.instantiate(StdLib.value("ActionList"), [v], [], scope) if v.is_a?(Array) && !v.empty?
+      v.is_a?(PyInstance) && Python.callable?(v) ? v : nil
     end
 
     def self.action_objects(src, scope)
@@ -1182,8 +1312,27 @@ module Renpy
         obj = action_object(name, args, scope)
         return nil if obj.nil?
         out.push(obj)
+        note_periodic(obj) unless @periodics.nil?
       end
       out
+    end
+
+    def self.note_periodic(obj)
+      held = obj.cls.name == "ActionList" ? Python.getattr(obj, "action") : [obj]
+      held.each { |o| @periodics.push(o) if own_method?(o, "periodic") && @periodics.none? { |p| Python.getattr(p, "__dict__") == Python.getattr(o, "__dict__") } }
+    end
+
+    # The tooltip a button's actions give when it has none itself.
+    def self.action_tooltip(src, scope)
+      return nil if src.nil?
+      objs = action_objects(src, scope) || []
+      objs = objs.flat_map { |o| o.cls.name == "ActionList" ? Python.getattr(o, "action") : [o] }
+      objs.each do |o|
+        next unless own_method?(o, "get_tooltip")
+        ok, v = screen_call(Python.getattr(o, "get_tooltip"), [], scope, "#{o.cls.name}.get_tooltip")
+        return v if ok && !v.nil?
+      end
+      nil
     end
 
     def self.ask(obj, meth, scope)
@@ -1203,13 +1352,20 @@ module Renpy
       !objs.nil? && !objs.empty? && objs.all? { |o| ask(o, "get_selected", scope) }
     end
 
-    # Runs one action if it is a Python object: nil when it is not, else
-    # [:done] or [:return, value] (a non-None result ends the interaction).
+    # Runs one action if it is a Python object: nil when it is not, else as
+    # run_objects.
     def self.run_action(name, args, scope)
       obj = action_object(name, args, scope)
-      return nil if obj.nil?
-      ok, v = screen_call(obj, [], scope, "#{obj.cls.name}()")
+      obj.nil? ? nil : run_objects(obj, scope)
+    end
+
+    # Runs an action object or a list of them: [:done], [:return, value] (a
+    # result ends the interaction) or [kind, value] of a ScreenLeave.
+    def self.run_objects(action, scope)
+      ok, v = in_screen(scope, action.is_a?(PyInstance) ? "#{action.cls.name}()" : "action") { StdLib.run(action, scope) }
       ok && !v.nil? ? [:return, v] : [:done]
+    rescue ScreenLeave => e
+      [e.kind, e.value]
     end
 
     # What `add src` shows when it is a displayable object, an image name
@@ -1221,8 +1377,9 @@ module Renpy
       name = s[/\A[A-Za-z_][\w.]*/]
       return nil if name.nil?
       found, f = Expr.resolve(name, scope)
+      found, f = [true, StdLib.value(name)] if !found && StdLib.key?(name)
       return nil unless found || DISP_CALLS.include?(name) || IMAGE_CALLS.include?(name) || name == "GLTFModel"
-      return nil if found && !(f.is_a?(PyClass) || f.is_a?(PyInstance) || f.is_a?(PyFunc) || (f.is_a?(PyNative) && displayable?(f)))
+      return nil if found && !(f.is_a?(PyClass) || f.is_a?(PyInstance) || f.is_a?(PyFunc) || f.is_a?(PyMethod) || (f.is_a?(PyNative) && displayable?(f)))
       v = Expr.value(s, scope)
       v = screen_widget(v) if v.is_a?(String)
       displayable?(v) ? v : nil
@@ -1301,6 +1458,7 @@ module Renpy
       return false if src.nil?
       name = src.to_s.strip[/\A[A-Za-z_][\w.]*/]
       found, f = name.nil? ? [false, nil] : Expr.resolve(name, scope)
+      found, f = [true, StdLib.value(name)] if !found && !name.nil? && StdLib.key?(name)
       return false unless found && (f.is_a?(PyClass) || f.is_a?(PyInstance))
       obj = Expr.value(src, scope)
       return false unless subclass?(obj, "BarValue")
@@ -1312,7 +1470,21 @@ module Renpy
       end
       spec[:value] = adj.data["value"]
       spec[:range] = adj.data["range"]
+      spec[:step] = adj.data["step"]
+      # Adjustable by the player, who tells `changed` the new value.
+      unless adj.data["changed"].nil?
+        spec[:var] = "_changed"
+        spec[:changed] = adj.data["changed"]
+      end
       true
+    end
+
+    # A moved bar's `changed`, told the value src: as run_objects.
+    def self.tell_bar(changed, src, scope)
+      ok, v = screen_call(changed, [Expr.value(src, scope)], scope, "bar changed")
+      ok && !v.nil? ? [:return, v] : [:done]
+    rescue ScreenLeave => e
+      [e.kind, e.value]
     end
 
     # An input value object: [:py, object], else nil.
@@ -1358,11 +1530,7 @@ class RenpyVN
     # ending], ending :return when its result ends a called screen.
     def run_py_action(name, args, scope)
       r = Renpy::PyLib.run_action(name, args, scope)
-      return [false, nil] if r.nil?
-      return [true, nil] if r[0] == :done
-      @store["_return"] = r[1]
-      @constants.delete("_return")
-      [true, :return]
+      r.nil? ? [false, nil] : [true, action_ending(r)]
     end
   end
 end

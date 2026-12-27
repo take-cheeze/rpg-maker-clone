@@ -552,6 +552,8 @@ module Renpy
     # The size, tiling and drawing properties, whose None or absence leaves
     # the image as it is; maxsize and the corners are kept an axis each.
     PLACE = %w[xpos ypos xanchor yanchor].freeze
+    # Where a camera puts what it shows.
+    NOWHERE = { "xpos" => 0.0, "ypos" => 0.0, "xanchor" => [:px, 0.0], "yanchor" => [:px, 0.0], "xoffset" => 0.0, "yoffset" => 0.0 }.freeze
     # ATL.in_box's kinds by the names a save writes.
     ANCHOR_KINDS = { "px" => :px, "frac" => :frac, "both" => :both }.freeze
 
@@ -910,12 +912,12 @@ module Renpy
           pairs.push(["blend", blend_func(arg)])
         elsif name.start_with?("gl_")
           $stderr.puts "[RENPY-ATL] #{name} #{arg}: not applied"
+        elsif arg == "None" && (name == "crop" || name == "rotate")
+          pairs.push([name, nil])
         elsif name == "crop"
           m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
-          return nil if m.nil?
-          q = [m[1], m[2], m[3], m[4]].map { |c| number(c) }
-          return nil if q.any? { |c| c.nil? }
-          pairs.push(["crop", q])
+          q = m.nil? ? [nil] : [m[1], m[2], m[3], m[4]].map { |c| number(c) }
+          pairs.push(["crop", q.any?(&:nil?) ? [:mexpr, arg] : q])
         elsif name == "subpixel" || name == "events"
           # Sub-pixel placement only refines drawing; sprites sit on whole
           # pixels. events: a still takes none either way.
@@ -1495,7 +1497,11 @@ module Renpy
           end
           pairs.each do |p, v|
             if p == "crop"
-              @crop = crop_px(v)
+              v = crop_of(v)
+              @crop = v.nil? ? nil : crop_px(v)
+            elsif p == "rotate" && v.nil?
+              @rotates = false
+              @state[p] = 0.0
             elsif p == "matrixcolor"
               @matrix = matrix_of(v)[0]
             elsif p == "shader"
@@ -1597,7 +1603,7 @@ module Renpy
     def sprite
       z = @state["zoom"]
       flip = mirror_y
-      turned = @rotates || !@base.nil? || flip
+      turned = turns? || !@base.nil? || flip
       cx, cy, _, deg = placement
       pw, ph = picture
       hw = turned ? pw / 2.0 : pw * zoom_x / 2.0
@@ -1736,6 +1742,7 @@ module Renpy
     def placement
       cw, ch = child_size
       bw, bh = extent(cw, ch)
+      return [bw / 2.0, bh / 2.0, @state["zoom"], @base.nil? ? 0.0 : @base[0], @state["alpha"]] if camera?
       ax, ay = anchor_raw(cw, ch)
       [@state["xpos"] - ATL.in_box(ax, bw) + bw / 2.0 + @state["xoffset"],
        @state["ypos"] - ATL.in_box(ay, bh) + bh / 2.0 + @state["yoffset"],
@@ -1751,7 +1758,7 @@ module Renpy
     # The box a cw x ch child is drawn in: zoomed, then the rotate_pad
     # square or, with rotate_pad False, the turned child's bounding box.
     def extent(cw, ch)
-      return [cw * zoom_x, ch * zoom_y] unless @rotates
+      return [cw * zoom_x, ch * zoom_y] unless turns?
       Renpy.rotate_extent(cw * zoom_x, ch * zoom_y, @state["rotate"], @flags["rotate_pad"])
     end
 
@@ -1776,6 +1783,7 @@ module Renpy
     # properties a step set, nil for the ones the wrapper inherits, and the
     # offsets, which add up.
     def placed(cw, ch)
+      return NOWHERE.dup if camera?
       ax, ay = anchor_raw(cw, ch)
       tfa = @flags["transform_anchor"]
       { "xpos" => @set["xpos"] ? @state["xpos"] : nil, "ypos" => @set["ypos"] ? @state["ypos"] : nil,
@@ -1797,7 +1805,7 @@ module Renpy
       own = {}
       PLACE.each_with_index do |p, i|
         # Its own anchor as set, not yet turned with transform_anchor.
-        v = i >= 2 && @set[p] ? anchor_of(p, i - 2) : at[p]
+        v = i >= 2 && @set[p] ? anchor_of(p, i - 2) : (camera? ? (@set[p] ? @state[p] : @carried[p]) : at[p])
         own[p] = v.is_a?(Array) ? [v[0].to_s] + v[1..] : v unless v.nil?
       end
       out = { "at" => own }
@@ -1880,7 +1888,34 @@ module Renpy
 
     # Degrees this transform turns its child by; 0 until a step sets it.
     def angle
-      @rotates ? @state["rotate"] : 0.0
+      turns? ? @state["rotate"] : 0.0
+    end
+
+    # A camera's own `rotate` turns what it sees.
+    def turns?
+      @rotates && !camera?
+    end
+
+    # Whether `perspective` makes this the camera of its child, whose place
+    # then moves the view and not the image.
+    def camera?
+      v = @space["perspective"]
+      !v.nil? && v != false
+    end
+
+    # Where the corner of a cw x ch child that a crop, a flip and a turn move
+    # is in the box: Ren'Py turns in 3D about it (RenderTransform's xo, yo).
+    def corner(cw, ch)
+      zx, zy = signed_zoom
+      if turns?
+        bw, bh = extent(cw, ch)
+        r = angle * Math::PI / 180.0
+        x = cw * zx / 2.0
+        y = ch * zy / 2.0
+        return [bw / 2.0 - x * Math.cos(r) + y * Math.sin(r), bh / 2.0 - x * Math.sin(r) - y * Math.cos(r)]
+      end
+      l, t = crop_box || [0, 0]
+      [(zx < 0 ? -zx * cw : 0.0) - l * zx, (zy < 0 ? -zy * ch : 0.0) - t * zy]
     end
 
     # The child is an image already turned by deg in its own box (rotate_pad
@@ -2106,6 +2141,17 @@ module Renpy
       f.abs < 0.000001 ? [:px, px] : [:both, px, f]
     end
 
+    # A crop that is not written out, by its value now; nil: the whole image.
+    def crop_of(v)
+      return v unless v.is_a?(Array) && v[0] == :mexpr
+      scope = (PyRef.store || {}).dup
+      (v[2] || {}).each { |k, x| scope[k] = x }
+      q = Expr.value(v[1], scope)
+      return q if q.nil? || (q.is_a?(Array) && q.size == 4 && q.all? { |n| n.is_a?(Numeric) })
+      $stderr.puts "[RENPY-ATL] #{@label}: crop #{v[1]} is no (x, y, width, height); not applied"
+      nil
+    end
+
     # A Float is a fraction of the image (crop_relative False: pixels), an
     # Integer pixels.
     def crop_px(q)
@@ -2160,7 +2206,8 @@ module Renpy
         end
         if p == "crop"
           # From the last crop, else the whole image.
-          th[:crop] = [@crop || [0, 0, *tiled], crop_px(v)]
+          v = crop_of(v)
+          th[:crop] = [@crop || [0, 0, *tiled], v.nil? ? [0, 0, *tiled] : crop_px(v)]
           next
         end
         set_prop(p, v)
@@ -2497,6 +2544,11 @@ module Renpy
     # A model's own depth grows as it does.
     def zoom
       @all.inject(1.0) { |z, pl| z * pl.zoom }
+    end
+
+    # The lens of the outermost camera in it.
+    def lens(store)
+      @all.map { |pl| pl.lens(store) }.compact.last
     end
 
     # A drawing property further in wins (blend_type).

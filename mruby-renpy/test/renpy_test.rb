@@ -1560,9 +1560,9 @@ assert "Renpy::Script reads screen blocks and screen statements" do
   assert_equal [["x", "1"]], ask.params
   assert_equal ["ask: use other: no such screen"], Renpy.screen_problems(ask, sc.screens)
   assert_equal({ "xalign" => "0.5" }, ask.root.children[0].props)
-  assert_equal [[:frame, 608, 0, 64, 84, nil], [:text, 620, 12, 40, 28, "Hi 1"], [:button, 620, 44, 36, 28, "Go"]],
+  assert_equal [[:frame, 620, 0, 40, 60, nil], [:text, 620, 0, 40, 28, "Hi 1"], [:button, 620, 32, 20, 28, "Go"]],
                screen_items(sc.screens, "ask", { "n" => 1 })
-  assert_equal [:button, 617, 76, 46, 28, "Big"], screen_items(sc.screens, "ask", { "n" => 2 }).last
+  assert_equal [:button, 620, 64, 30, 28, "Big"], screen_items(sc.screens, "ask", { "n" => 2 }).last
 end
 
 assert "Renpy.screen_actions splits action lists" do
@@ -1589,7 +1589,7 @@ assert "Screen layout runs for, use, $, hbox, grid and the choice items" do
   sc = Renpy::Script.parse(src)
   items = Renpy.choice_items(["One", "Two"])
   got = screen_items(sc.screens, "choice", {}, [items])
-  assert_equal [[:button, 0, 0, 46, 28, "One"], [:button, 51, 0, 46, 28, "Two"]], got
+  assert_equal [[:button, 0, 0, 30, 28, "One"], [:button, 35, 0, 30, 28, "Two"]], got
   assert_equal [[:text, 0, 0, 20, 28, "a!"], [:text, 30, 0, 30, 28, "bb!"]], screen_items(sc.screens, "g", {})
 end
 
@@ -1815,7 +1815,11 @@ assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   file = [:file, "game/a.png"]
   assert_equal [:solid, "#000"], Renpy.image_spec(pr, "bg black")
   assert_equal [:solid, "#fff"], Renpy.image_spec(pr, "bg white")
+  assert_equal [:solid, "#123"], Renpy.image_spec(pr, "#123")
+  assert_equal [:file, "game/pics/Card.png"], Renpy.image_spec(pr, "pics/Card.png")
   assert_equal [:solid, "#000"], Renpy.image_spec(pr, "ref")
+  assert_equal [:solid, "#c00", 200, 0.5], Renpy.displayable_spec(pr, 'Solid("#c00", xysize=(200, .5))', 0)
+  assert_equal [:solid, "#c00", nil, 30], Renpy.displayable_spec(pr, 'Solid("#c00", ysize=30)', 0)
   assert_equal [:composite, 48, 32, [[0, 0, file], [24, 0, [:solid, "#000"]]]], Renpy.image_spec(pr, "pair")
   assert_equal [:transform, file, { "zoom" => 0.5, "rotate" => 45.0 }, ["gl_depth"]], Renpy.image_spec(pr, "small")
   assert_equal [:scale, file, 10, 20], Renpy.image_spec(pr, "sc")
@@ -2081,10 +2085,40 @@ assert "Renpy::Action unwraps, asks and runs button actions" do
   assert_equal ["low", true, 3, ["map"], 5], [store["mood"], store["persistent.seen"], store["d"]["z"], store["bag"], locals["tab"]]
 end
 
-assert "FileLoad slots and renpy.input" do
-  assert_equal Renpy::AUTO_SLOT, Renpy.file_slot("auto-1")
-  assert_equal 2, Renpy.file_slot(2)
-  assert_nil Renpy.file_slot(99)
+FakePixel = Struct.new(:red, :green, :blue)
+# A 1x2 picture whose pixels say where they are.
+class FakeShot
+  def width
+    1
+  end
+
+  def height
+    2
+  end
+
+  def get_pixel(x, y)
+    FakePixel.new(x + 1, y + 1, 200)
+  end
+end
+
+assert "slot names, their picture and File pages" do
+  assert_equal ["auto-1", "03", 3, "12"], ["auto-1", "3", 3, "12"].map { |n| Renpy::Saves.key(n) }
+  assert_equal "2-3", Renpy::Saves.key("2-3")
+  assert_nil Renpy::Saves.key("../x")
+  bytes = Renpy::Saves.bmp(FakeShot.new).bytes
+  assert_equal [66, 77, 62, 0], bytes[0, 4]
+  assert_equal [200, 2, 1, 0, 200, 1, 1, 0], bytes[54..]
+  store = {}
+  Renpy::PyRef.store = store
+  assert_equal "1", Renpy::Expr.value("FilePageName()", store)
+  assert_equal "8", Renpy::Expr.value("FileSlotName(8, 6)", store)
+  Renpy::Python.run([[0, "n = FilePageNext()"], [0, "n()"], [0, "p = FilePageNext(max=2)"]], store)
+  assert_equal "2", store["persistent._file_page"]
+  assert_equal false, Renpy::Expr.value("p.get_sensitive()", store)
+  assert_equal "14", Renpy::Expr.value("FileSlotName(8, 6)", store)
+end
+
+assert "renpy.input" do
   assert_equal "Bo", Renpy::Expr.value('renpy.input("Name?", default="Bob", length=2)', {})
   assert_equal "", Renpy::Expr.value('renpy.input("Name?")', {})
   assert_equal "ab", Renpy::Expr.value('renpy.input("N", "a{b}c", exclude="c{}")', {})
@@ -2168,7 +2202,7 @@ assert "TextEntry caret, mask, multiline and pixel width" do
 end
 
 assert "input values: field, dict, default focus, returnable and mask" do
-  cls = Renpy::PyClass.new("C", nil, {}, nil)
+  cls = Renpy::PyClass.new("C", [], {}, nil)
   obj = Renpy::PyInstance.new(cls)
   obj.attrs["name"] = "Zed"
   store = { "o" => obj, "d" => { "k" => "dv" } }
@@ -2208,6 +2242,8 @@ assert "Renpy style values: Borders padding, Frame backgrounds, colours" do
   assert_equal [:frame, "gui/idle_bg.png", [1, 2, 3, 4]],
                Renpy.style_background('Frame("gui/[prefix_]bg.png", gui.pad, tile=False)', store, "idle_")
   assert_equal [:solid, "#123"], Renpy.style_background('"#123"', store, "idle_")
+  assert_equal [:solid, "#1238", 6, 7], Renpy.style_background('Solid("#1238", xysize=(6, 7))', store, "idle_")
+  assert_equal [6, 10], Renpy.solid_box([:solid, "#1238", 6, 0.5], 40, 20)
   assert_equal [255, 0, 0, 136], Renpy.style_rgba("#f008")
   assert_equal "x", Renpy::Expr.value('_("x")', {})
 end
@@ -2327,12 +2363,11 @@ assert "Renpy Image backgrounds, outlines, fonts and overlay screens" do
   assert_nil Renpy.style_outline(nil)
   sc = Renpy::Script.parse("init python:\n    config.overlay_screens.append(\"quick_menu\")\nlabel start:\n    return\n")
   assert_equal ["quick_menu"], Renpy.overlay_screens(sc.stmts)
-  assert_true RenpyVN::PlayScene.quick_runs?("QuickSave()")
-  assert_true RenpyVN::PlayScene.quick_runs?("Preference(\"auto-forward\", \"toggle\")")
-  assert_true RenpyVN::PlayScene.quick_runs?("ShowMenu('history')")
-  assert_true RenpyVN::PlayScene.quick_runs?("ShowMenu('preferences')")
-  assert_false RenpyVN::PlayScene.quick_runs?("ShowMenu('about')")
-  assert_equal Renpy::SAVE_SLOTS + 1, Renpy::QUICK_SLOT
+  assert_true RenpyVN::PlayScene.runs?("QuickSave()")
+  assert_true RenpyVN::PlayScene.runs?("Preference(\"auto-forward\", \"toggle\")")
+  assert_true RenpyVN::PlayScene.runs?("ShowMenu('history')")
+  assert_true RenpyVN::PlayScene.runs?("ShowMenu('preferences')")
+  assert_false RenpyVN::PlayScene.runs?("ShowMenu('about')")
 end
 
 assert "Renpy preferences: values, Preference actions and bars" do
@@ -2732,6 +2767,9 @@ assert "GLTFModel and Mesh2 as Python makes them" do
   assert_equal({ "u_x" => [1.0, 2.0] }, Renpy::Model.call("GLTFModel", ["m.glb", "a"], { "u_x" => [1, 2] }).data[:uniforms])
   m = Renpy::Expr.value("renpy.gl2.gl2mesh2.Mesh2.texture_grid_mesh(3, 4, 0, 0, 100, 50, 0.0, 0.0, 1.0, 0.5)", {})
   assert_equal [[3, 4], [0, 0, 100, 50], [0.0, 0.0, 1.0, 0.5]], [m.data[:grid], m.data[:at], m.data[:tex]]
+  st = {}
+  Renpy::Python.run([[0, "from renpy.gl2.gl2mesh2 import Mesh2"], [0, "q = Mesh2.rectangle(0, 0, 10, 20)"]], st)
+  assert_equal [0, 0, 10, 20], st["q"].data[:at]
   r = Renpy::PyLib.new_render(100, 50)
   Renpy::PyLib.setattr(r, "mesh", m)
   assert_equal m.data, r.data[:mesh]
@@ -3817,7 +3855,7 @@ assert "A Transform object shapes its child as ATL does, and stands it in 3D" do
   map = lambda { |n| Renpy::Stage.plane(r.call(n)[:stand][0], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]) }
   m = map.call("lie")
   assert_equal [[20.0, 2.5, 1.0], [20.0, 7.5, 1.0]], [0, 10].map { |y| Renpy::Stage.point(m, 20, y).map { |v| v.round(3) } }
-  assert_equal [true, [nil, 0.5], [10, 0.0], nil], [r.call("lie")[:add], *%w[lie dark off].map { |n| lib.blending(st[n]) }]
+  assert_equal [384, [nil, 0.5], [10, 0.0], nil], [r.call("lie")[:add], *%w[lie dark off].map { |n| lib.blending(st[n]) }]
   assert_equal [true, false], %w[away seen].map { |n| Renpy::Stage.culled?(r.call(n)[:cull], map.call(n)) }
   assert_equal [5.0, 0.0, 1.0], Renpy::Stage.point(map.call("off"), 0, 0)
   # A camera half the distance nearer sees twice the size; its place is its view's.
@@ -3907,4 +3945,82 @@ assert "A transition written in Python is a widget transition with its delay" do
   r = Renpy::PyLib.render(spec[:obj], 640, 480, 0.25, st)
   assert_equal [[0, 0], [320, 0]], r.data[:blits].map { |b| b[1, 2] }
   assert_equal "dissolve", Renpy::PyLib.transition_value(st["both"], "both", {}, st)[:kind]
+end
+
+assert "an image's own perspective is its camera, and a turned one tilts about its corner" do
+  play = ->(src) { Renpy::ATL.new(Renpy::ATL.parse([[1, 4, src]])[0], "t", 1280, 720, 200, 100, "topleft").advance(0.0) }
+  pl = play.call("perspective True pos (-60, -40) rotate 90")
+  assert_true pl.camera?
+  # Its place moves the view and its turn is what it sees: the box stays.
+  assert_equal [200.0, 100.0], pl.extent(200, 100)
+  assert_equal [0.0, 0.0], [pl.placed(200, 100)["xpos"], pl.placed(200, 100)["ypos"]]
+  assert_equal [0.0, 0.0], pl.corner(200, 100)
+  flip = play.call("xzoom -1.0 yrotate 40")
+  assert_equal [200.0, 0.0], flip.corner(200, 100)
+  cut = play.call("crop (50, 60, 100, 40) yrotate 40")
+  assert_equal [-50.0, -60.0], cut.corner(100, 40)
+  side = play.call("rotate 90 yrotate 40 rotate_pad False")
+  assert_equal [100.0, 0.0], side.corner(200, 100).map { |v| v.round(6) }
+end
+
+assert "Renpy init priorities order the definitions and blocks" do
+  dir = "/tmp/renpy_init_order_#{$$}"
+  Dir.mkdir(dir) unless Dir.exist?(dir)
+  Dir.mkdir("#{dir}/game") unless Dir.exist?("#{dir}/game")
+  File.open("#{dir}/game/script.rpy", "w") do |f|
+    f.write("define a = b + 1\ninit offset = -3\ndefine b = 1\ninit offset = 0\ninit 2 python:\n    c = a\n" \
+            "init 1:\n    define d = 4\n    $ e = d\ndefine -1 g = 5\ndefine a += 1\nlabel start:\n    return\n")
+  end
+  proj = Renpy::Project.new(dir)
+  File.delete("#{dir}/game/script.rpy")
+  Dir.rmdir("#{dir}/game")
+  Dir.rmdir(dir)
+  got = proj.inits.map { |e| e[0] == :define ? e[1].text : e[1].map { |l| l[1] }.join(";") }
+  assert_equal ["b", "g", "a", "a += 1", "d", "e = d", "c = a"], got
+end
+
+assert "Renpy::Python several bases, bit and set operators and store names" do
+  st = { "n" => 1 }
+  was = Renpy::PyRef.store
+  Renpy::PyRef.store = st
+  Renpy::Python.run([[0, "class A(object):"], [4, "x = 1"], [4, "def who(self): return 'A'"],
+                     [0, "class B(A):"], [4, "def who(self): return 'B' + super().who()"],
+                     [0, "class C(A):"], [4, "x = 2"], [4, "def who(self): return 'C' + super().who()"],
+                     [0, "class D(B, C):"], [4, "pass"],
+                     [0, "def add(k):"], [4, "store.n += k"], [4, "return getattr(store, 'n')"]], st)
+  assert_equal "BCA", Renpy::Expr.value("D().who()", st)
+  assert_equal 2, Renpy::Expr.value("D().x", st)
+  assert_equal 4, Renpy::Expr.value("add(3)", st)
+  assert_equal 4, st["n"]
+  assert_equal [2, 7, 5, -6, 16, 64], Renpy::Expr.value("[6 & 3, 6 | 1, 6 ^ 3, ~5, 1 << 4, 256 >> 2]", st)
+  assert_equal [2, 3], Renpy::Expr.value("sorted(({1, 2} | {3}) - {1})", st)
+  assert_equal({ "a" => 1, "b" => 2 }, Renpy::Expr.value("{'a': 1} | {'b': 2}", st))
+ensure
+  Renpy::PyRef.store = was
+end
+
+assert "Renpy::StdLib actions run and tell whether they are selected" do
+  st = { "n" => 1, "d" => { "k" => 2 } }
+  was = Renpy::PyRef.store
+  Renpy::PyRef.store = st
+  Renpy::Python.run([[0, "def f(a, b=0):"], [4, "store.n = a + b"], [4, "return None"]], st)
+  Renpy::PyLib.run_action("Function", %w[f 3 b=4], st)
+  assert_equal 7, st["n"]
+  Renpy::PyLib.run_action("CycleDict", ["d", '"k"', "[1, 2, 9]"], st)
+  assert_equal 9, st["d"]["k"]
+  Renpy::PyLib.run_action("IncrementDict", ["d", '"k"', "5"], st)
+  assert_equal 14, st["d"]["k"]
+  assert_true Renpy::PyLib.action_live?("Function(f, 1)", st)
+ensure
+  Renpy::PyRef.store = was
+end
+
+assert "Renpy.track_spec reads the part of a file to play" do
+  spec = Renpy.track_spec("<from 0.5 to 2 loop 1.0 volume .25>a.ogg")
+  assert_equal ["a.ogg", 0.5, 2.0, 1.0, 0.25], [spec.file, spec.from, spec.to, spec.loop_from, spec.volume]
+  assert_true Renpy.track_spec("a.ogg").plain?
+  assert_false spec.plain?
+  rest = Renpy.track_spec("<silence 1.5>")
+  assert_nil rest.file
+  assert_equal 1.5, rest.to
 end

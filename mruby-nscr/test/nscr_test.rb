@@ -265,8 +265,8 @@ end
 assert "the audio commands queue their ops" do
   _, _, ops = nscr_play(NSCR_GAME + "bgm \"a.ogg\":mp3 \"b.mp3\":wave \"c.wav\":dwaveloop 2,\"d.wav\"\n" \
                                     "dwavestop 2:dwavestop:bgmstop:stop\ncaption \"題\"\nend\n")
-  assert_equal [[:bgm, "a.ogg", true], [:bgm, "b.mp3", false], [:se, 0, "c.wav", false], [:se, 2, "d.wav", true],
-                [:se_stop, 2], [:se_stop, -1], [:bgm_stop], [:bgm_stop], [:se_stop, -1], [:caption, "題"]], ops
+  assert_equal [[:bgm, "a.ogg", true], [:bgm, "b.mp3", false], [:se, 200, "c.wav", false], [:se, 2, "d.wav", true],
+                [:se_stop, 2], [:se_stop, -1], [:bgm_stop], [:bgm_stop], [:se_stop, 200], [:caption, "題"]], ops
 end
 
 # ---- archives ---------------------------------------------------------------
@@ -866,8 +866,19 @@ class NScrFakeLua
 end
 
 class NScrLuaHost
+  attr_reader :drawn
+
   def initialize(files)
     @files = files
+    @drawn = []
+  end
+
+  # Texture 1 is a picture, texture 2 is empty.
+  def direct(op)
+    @drawn << op
+    return op[1] == 1 ? [8, 4] : nil if op[0] == :size
+    return op[1] == 1 ? "nsd:1" : nil if op[0] == :spec
+    nil
   end
 
   def read_file(name)
@@ -882,6 +893,10 @@ class NScrLuaHost
     name == "SPACE"
   end
 
+  def playing?(channel)
+    channel == 4
+  end
+
   def take_clicks
     [true, false, 0, false, false]
   end
@@ -891,10 +906,67 @@ class NScrLuaHost
   end
 end
 
+assert "each sound channel has its own file and volume" do
+  _, _, ops = nscr_play(NSCR_GAME + "dwaveload 3,\"a.ogg\":dwaveplay 3:dwaveplayloop 3:chvol 3,40\n" \
+                                    "voicevol 50:sevol 60:wavestop\nend\n")
+  assert_equal [[:se, 3, "a.ogg", false], [:se, 3, "a.ogg", true], [:channel_volume, 3, 40], [:volume, :voice, 50],
+                [:volume, :se, 60], [:se_stop, 200]], ops
+  interp, = nscr_play(NSCR_GAME + "dwaveplay 3:dwave 200,\"a.ogg\"\nend\n")
+  assert_equal 2, interp.errors.size
+end
+
 def nscr_lua(src, functions)
   interp = NScr::Interpreter.new(NScr::Script.new(src))
   interp.start_lua(NScrFakeLua.new(functions), NScrLuaHost.new({ "system.lua" => "" }))
   interp
+end
+
+assert "a load brings back a waveloop, not a dwaveloop" do
+  src = NSCR_GAME + "waveloop \"a.wav\":dwaveloop 1,\"b.wav\":savegame 1:inc %200\nif %200<2 loadgame 1\nend\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  interp.store = NscrTestStore.new
+  assert_equal [:end], interp.run
+  assert_equal [[:se, 200, "a.wav", true], [:se, 1, "b.wav", true], [:se, 200, "a.wav", true]],
+               interp.ops.select { |op| op[0] == :se }
+end
+
+assert "NSOgg.. functions work on the sound channels" do
+  got = nil
+  functions = { "NSCOM_go" => lambda { |lua, _args|
+    lua.ns("NSOggLoad", 4, "a.ogg")
+    lua.ns("NSOggPlay", 4, true)
+    lua.ns("NSOggVolume", 4, -600)
+    lua.ns("NSOggFade", 4, -10_000, 0, 500, true)
+    got = lua.ns("NSOggIsPlaying", 4)
+    lua.ns("NSOggClose", 4)
+    nil
+  } }
+  interp = nscr_lua("*define\nluasub go\ngame\n*start\ngo\nend\n", functions)
+  assert_equal [:end], interp.run
+  assert_equal [[:se, 4, "a.ogg", true, true], [:channel_volume, 4, 50], [:channel_fade, 4, -10_000, 0, 500, true],
+                [:se_stop, 4]], interp.ops
+  assert_true got
+  assert_equal [100, 100, 10, 0], [5, 0, -2000, -10_000].map { |level| NScr::Interpreter.percent(level) }
+end
+
+if defined?(NScripter)
+  assert "chvol holds until the next sound or sevol, and a fade ends at its own volume" do
+    sounds = NScripter::Sounds.new
+    sounds.se_volume = 60
+    sounds.voice_volume = 50
+    sounds.set_volume(3, 40)
+    assert_equal [50, 60, 40], [0, 1, 3].map { |channel| sounds.volume(channel) }
+    sounds.fade(1, 0, -2000, 2, false)
+    3.times { sounds.update }
+    assert_equal 10, sounds.volume(1)
+    sounds.se_volume = 70
+    assert_equal [50, 70, 70], [0, 1, 3].map { |channel| sounds.volume(channel) }
+    sounds.set_volume(3, 40)
+    sounds.play(3, "", false, true)
+    assert_equal 40, sounds.volume(3)
+    sounds.play(3, "", false, false)
+    assert_equal 70, sounds.volume(3)
+  end
 end
 
 assert "luasub commands read their arguments and set variables" do
@@ -1017,9 +1089,49 @@ assert "NScr::Interpreter.lua_source keeps a backslash that ends a character" do
   assert_equal "\"\x95\x5c\x5c\"".b, NScr::Interpreter.lua_source("\"\x95\x5c\x5c\"".b)
 end
 
+def nscr_frame(interp)
+  interp.clock_ms += 16
+  interp.run
+end
+
 assert "NSSpline goes through its points" do
   spline = NScr::Interpreter.spline([0, 10, 30], [0, 100, 50])
   assert_equal [0, 100, 50], [0.0, 10.0, 30.0].map { |x| NScr::Interpreter.spline_at(spline, x).round }
+end
+
+assert "NSD functions draw through the host, a frame for each NSDPresent" do
+  sizes = []
+  functions = { "NSCOM_go" => lambda { |lua, _args|
+    sizes << lua.ns("NSDGetSize", 1) << lua.ns("NSDGetSize", 2)
+    lua.ns("NSDSpAdd", 1, 2.9, 3, 4, 5, 6, 7, 128)
+    lua.ns("NSDSp2", 1, 10, 20, 0, 0, 8, 4, 1.5, 2, 30.5, 255)
+    3.times { lua.ns("NSDPresent") }
+    call = lua.ns("NSDDLL", "a.dll", "F")
+    lua.ns("NSDCall", 3, "*8,8", call, "p")
+    lua.ns("NSDSetSprite", 5, 1, ":a/2,0,3;")
+    lua.ns("NSDOffMode", true)
+    lua.ns("NSDTransition", 10, 500)
+    lua.ns("NSDTransitionF", 18, 100, "rule.png")
+    lua.ns("NSDTransition")
+  } }
+  interp = NScr::Interpreter.new(NScr::Script.new("*define\nluasub go\ngame\n*start\ngo:mov %1,1\nend\n"))
+  host = NScrLuaHost.new({ "system.lua" => "" })
+  interp.start_lua(NScrFakeLua.new(functions), host)
+  2.times { assert_equal [:yield], nscr_frame(interp) }
+  assert_equal [:effect, true], nscr_frame(interp)
+  interp.resume
+  assert_equal [:effect, false], nscr_frame(interp)
+  interp.resume
+  assert_equal [:end], nscr_frame(interp)
+  assert_equal 1, interp.num(1)
+  assert_equal [8, 0], sizes
+  assert_equal [[:blt, 1, [2, 3, 4, 5, 6, 7], 2, 128], [:turn, 1, [10, 20, 0, 0, 8, 4, 1.5, 2, 30.5], 1, 255]],
+               host.drawn[2, 2]
+  assert_equal [:call, 3, "*8,8", "a.dll", "F", "p"], host.drawn[7]
+  assert_equal [[:transition, 10, 500, nil], [:transition, 18, 100, "rule.png"], [:transition, 1, 0, nil]],
+               host.drawn[10, 3]
+  assert_equal ":c/2,0,3;nsd:1", interp.ops.select { |op| op[0] == :lsp }[0][2]
+  assert_true interp.ops.include?([:direct_end])
 end
 
 # The host checks (scripts/nscr/interpreter_check.rb) have no Lua engine.
@@ -1052,5 +1164,116 @@ if defined?(NSLua)
     end
     assert_equal [:end], interp.run
     assert_equal [6, 1], [interp.num(1), interp.num(2)]
+  end
+end
+
+assert "NSCALL_close may ask, and says whether the game ends" do
+  functions = { "NSCALL_close" => lambda { |lua, _args| lua.ns("NSYesNoBox", "really?", "") } }
+  interp = nscr_lua("*define\nluacall close\ngame\n*start\nyesnobox %1,\"hi\",\"\":wait 500\nmov %2,1\nend\n", functions)
+  assert_equal [:dialog, "hi"], interp.run[0, 2]
+  assert_equal [:hold_close], interp.ops[0]
+  interp.close_window
+  assert_equal [:dialog, "really?"], interp.run[0, 2]
+  # a second press while it asks
+  interp.close_window
+  interp.answer_dialog(false)
+  assert_equal [:dialog, "hi"], interp.run[0, 2]
+  interp.answer_dialog(true)
+  assert_equal [:delay, 500], interp.run[0, 2]
+  interp.close_window
+  assert_equal [:dialog, "really?"], interp.run[0, 2]
+  interp.answer_dialog(true)
+  assert_equal [:end], interp.run
+  assert_equal [1, 0], [interp.num(1), interp.num(2)]
+end
+
+assert "NSCALL_close interrupts a waiting Lua function, and a broken one ends the game" do
+  steps = []
+  functions = {
+    "NSCOM_go" => lambda { |lua, _args|
+      lua.ns("NSExec", "wait 100")
+      steps << 1
+      lua.ns("NSExec", "wait 200")
+      steps << 2
+      nil
+    },
+    "NSCALL_close" => lambda { |lua, _args|
+      lua.ns("NSExec", "wait 7")
+      raise "broken" if steps.size == 2
+      false
+    }
+  }
+  interp = nscr_lua("*define\nluasub go\nluacall close\ngame\n*start\ngo\nwait 300\nend\n", functions)
+  assert_equal [:delay, 100], interp.run[0, 2]
+  interp.close_window
+  assert_equal [:delay, 7], interp.run[0, 2]
+  interp.resume
+  assert_equal [:delay, 100], interp.run[0, 2]
+  interp.resume
+  assert_equal [:delay, 200], interp.run[0, 2]
+  interp.resume
+  assert_equal [:delay, 300], interp.run[0, 2]
+  interp.close_window
+  assert_equal [:delay, 7], interp.run[0, 2]
+  interp.resume
+  assert_equal [:end], interp.run
+  assert_equal 1, interp.errors.size
+end
+
+assert "a reset inside NSCALL_close unwinds what it interrupted" do
+  functions = { "NSCOM_go" => lambda { |lua, _args| lua.ns("NSExec", "wait 100:mov %1,9") },
+                "NSCALL_close" => lambda { |lua, _args| lua.ns("NSSystemCall", "reset") } }
+  interp = nscr_lua("*define\nluasub go\nluacall close\ngame\n*start\ninc %200:go\nend\n", functions)
+  assert_equal [:delay, 100], interp.run[0, 2]
+  interp.close_window
+  assert_equal [:delay, 100], interp.run[0, 2]
+  assert_equal [2, 0], [interp.num(200), interp.num(1)]
+  interp.resume
+  assert_equal [:end], interp.run
+  assert_equal 9, interp.num(1)
+end
+
+if defined?(NSDraw)
+  # The red bytes of each row of buffer `no`.
+  def nsdraw_rows(no)
+    w, h = NSDraw._size(no)
+    bytes = NSDraw._rgba(no).bytes
+    Array.new(h) { |y| Array.new(w) { |x| bytes[(y * w + x) * 4] } }
+  end
+
+  assert "NSDraw copies, blends and adds inside the screen" do
+    assert_false NSDraw._put(16, 4, 2, "x")
+    assert_true NSDraw._put(16, 4, 2, [100, 0, 0, 255].pack("C4") * 8)
+    # 2x2: 10 opaque, 200 half, 30 transparent, 40 opaque
+    NSDraw._put(0, 2, 2, [10, 0, 0, 255, 200, 0, 0, 128, 30, 0, 0, 0, 40, 0, 0, 255].pack("C16"))
+    NSDraw._blit(16, 0, [0, 0, 2, 2, 0, 0], 0, 255)
+    assert_equal [[10, 200, 100, 100], [30, 40, 100, 100]], nsdraw_rows(16)
+    assert_equal 255, NSDraw._rgba(16).getbyte(7)
+    NSDraw._blit(16, 0, [2, 0, 2, 2, 0, 0], 1, 255)
+    assert_equal [[10, 200, 10, 150], [30, 40, 100, 40]], nsdraw_rows(16)
+    NSDraw._blit(16, 0, [3, 1, 50, 50, 1, 1], 2, 255)
+    NSDraw._blit(16, 0, [-1, 0, 2, 1, 0, 0], 2, 255)
+    assert_equal [[110, 200, 10, 150], [30, 40, 100, 80]], nsdraw_rows(16)
+    NSDraw._blit(16, 0, [2_000_000_000, -2_000_000_000, 2_000_000_000, 5, 0, 0], 0, 255)
+    NSDraw._fill(16, [1, -5, 3, 1, 7, 0, 0])
+    assert_equal [[110, 7, 7, 150], [30, 40, 100, 80]], nsdraw_rows(16)
+    assert_false NSDraw._blit(16, 9, [0, 0, 1, 1, 0, 0], 0, 255)
+    assert_equal nil, NSDraw._size(9)
+  end
+
+  assert "NSDraw turns and scales about the centre" do
+    pixels = [1, 2, 3, 4].map { |red| [red, 0, 0, 255] }.flatten.pack("C16")
+    NSDraw._put(0, 2, 2, pixels)
+    turned = lambda do |scale_x, scale_y, angle|
+      NSDraw._put(16, 4, 4, [0, 0, 0, 255].pack("C4") * 16)
+      NSDraw._turn(16, 0, [2, 2, 0, 0, 2, 2, scale_x, scale_y, angle], 1, 255)
+      nsdraw_rows(16)
+    end
+    assert_equal [[0, 0, 0, 0], [0, 1, 2, 0], [0, 3, 4, 0], [0, 0, 0, 0]], turned.call(1, 1, 0)
+    assert_equal [[0, 0, 0, 0], [0, 2, 4, 0], [0, 1, 3, 0], [0, 0, 0, 0]], turned.call(1.0, 1.0, 90)
+    assert_equal [[1, 1, 2, 2], [1, 1, 2, 2], [3, 3, 4, 4], [3, 3, 4, 4]], turned.call(2, 2, 0.0)
+    assert_equal [[0, 0, 0, 0], [0, 2, 1, 0], [0, 4, 3, 0], [0, 0, 0, 0]], turned.call(-1, 1, 0)
+    assert_equal "\x03\x02\x01\x04", NSDraw._swap("\x01\x02\x03\x04")
+    [0, 16].each { |no| NSDraw._drop(no) }
   end
 end
