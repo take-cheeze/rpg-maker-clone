@@ -111,8 +111,9 @@ module Renpy
   def self.screen_params(src)
     return [] if src.nil? || src.strip.empty?
     split_args(src).map do |a|
-      m = a.match(/\A\**([A-Za-z_]\w*)\s*(?:=\s*(.+))?\z/m)
-      m.nil? ? [a, nil] : [m[1], m[2]]
+      m = a.match(/\A(\**)([A-Za-z_]\w*)\s*(?:=\s*(.+))?\z/m)
+      next [a, nil] if m.nil?
+      m[1].empty? ? [m[2], m[3]] : [m[2], m[3], m[1]]
     end
   end
 
@@ -545,9 +546,15 @@ module Renpy
   # one takes its default (evaluated against store) or None, logged.
   def self.screen_bind(screen, pos, kw, store)
     out = {}
+    named = screen.params.map { |n, _, _| n }
     screen.params.each_with_index do |pr, i|
-      name, default = pr
-      if i < pos.size
+      name, default, stars = pr
+      if stars == "**"
+        out[name] = kw.reject { |k, _| named.include?(k) }
+      elsif stars == "*"
+        out[name] = pos[i..] || []
+        pos = pos[0, i]
+      elsif i < pos.size
         out[name] = pos[i]
       elsif kw.key?(name)
         out[name] = kw[name]
@@ -747,6 +754,8 @@ module Renpy
         return ScreenBox.new(0, 0, []) if name.nil?
         w, h = ctx[:image].call(name) || [0, 0]
         box = ScreenBox.new(w, h, [ScreenItem.new(:image, 0, 0, w, h, name, nil, scope, node.props, nil)])
+      elsif cdd.is_a?(PyNative) && cdd.data[:type] == "Button"
+        return screen_button_value(node, cdd.data[:args], scope, ctx, aw, ah)
       else
         box = PyLib.displayable_box(cdd, scope, node.props, aw, ah)
       end
@@ -1037,6 +1046,20 @@ module Renpy
   def self.screen_action_of(node, scope)
     src = node.props["action"]
     src.nil? ? nil : Action.runnable(src, scope)
+  end
+
+  # A Button object (Gallery.make_button) as the `button` it stands for. Where
+  # it asks to be placed goes for the `add` that shows it.
+  def self.screen_button_value(node, args, scope, ctx, aw, ah)
+    child, action, front, more = args
+    more.each { |k, v| node.props[k] ||= Expr.repr(v) if PyLib::PLACE_PROPS.include?(k) }
+    inner = ScreenScope.new({ "_btn_child" => child, "_btn_action" => action, "_btn_front" => front }, scope, ctx[:store])
+    adds = [child.nil? ? nil : "_btn_child", front.nil? ? nil : "_btn_front"].compact.map { |n| ScreenNode.new(:add, n, {}, [], node.line_no) }
+    size = adds.empty? ? ScreenBox.new(0, 0, []) : screen_measure(adds[0], inner, ctx, aw, ah)
+    face = ScreenNode.new(:fixed, nil, { "xysize" => "(#{size.w}, #{size.h})" }, adds, node.line_no)
+    props = { "background" => "None", "padding" => "(0, 0, 0, 0)" }
+    props["action"] = "_btn_action" unless action.nil?
+    screen_measure(ScreenNode.new(:button, nil, props, [face], node.line_no), inner, ctx, aw, ah)
   end
 
   # An imagebutton's idle/hover image: its own property, or `auto` with
@@ -1589,6 +1612,8 @@ class RenpyVN
   class ScreenView
     ROW_H = 28
     Z = 150
+    # Frames between two `periodic` calls.
+    PERIOD = (0.1 / Renpy::ATL::FRAME).round
 
     attr_reader :name, :locals, :items
     # z: the sprite's; checked: action source -> whether its button shows
@@ -1641,6 +1666,12 @@ class RenpyVN
       # Frames since the focused input's last edit (RenpyVN.caret_shown?).
       @caret_t = 0
       @ons = []
+      # Python actions with a `periodic`, and what the lit button told
+      # `hovered` and the tooltip.
+      @periodics = []
+      @told = nil
+      @lit_at = nil
+      @tip_seen = nil
       Renpy.screen_problems(screen, project.screens).each { |p| note("ignored #{p}") }
       pos, kw = values.nil? ? [[], {}] : values
       @locals = Renpy.screen_bind(screen, pos, kw, store)
@@ -1809,7 +1840,8 @@ class RenpyVN
       blink_caret
       ended = step_cdds
       return ended unless ended.nil?
-      fired = nil
+      step_periodics
+      fired = step_lit
       @timers.each_with_index do |pair, k|
         n, s = pair
         key = "#{n.line_no}:#{k}"
@@ -1831,6 +1863,47 @@ class RenpyVN
         end
       end
       fired
+    end
+
+    # Ren'Py asks an action's `periodic` when to come again; a tenth of a
+    # second is what its own ones answer.
+    def step_periodics
+      return if @periodics.empty? || (@elapsed / Renpy::ATL::FRAME).round % PERIOD != 0
+      @periodics.each { |o| Renpy::PyLib.screen_call(Renpy::Python.getattr(o, "periodic"), [@elapsed], @store, "#{o.cls.name}.periodic") }
+      refresh(@store) if Renpy::PyLib.take_restart
+    end
+
+    # Tells a newly lit button's `hovered` and the last one's `unhovered`, and
+    # sets the tooltip; an action to run comes back as an item.
+    def step_lit
+      return if !@lit_at.nil? && @lit_at[0] == @index && @lit_at[1] == @focus && @lit_at[2].equal?(@items) && @tip_seen == Renpy::PyLib.tooltip
+      @lit_at = [@index, @focus, @items]
+      act = active
+      i = @modal ? act[@index] : (@focus.nil? ? nil : act[@focus])
+      it = i.nil? ? nil : @items[i]
+      was = @told
+      fired = nil
+      if was.nil? ? !it.nil? : (it.nil? || was[0] != i || was[1].action != it.action)
+        @told = it.nil? ? nil : [i, it]
+        unless was.nil?
+          Renpy::PyLib.unhovered(was[1])
+          src = was[1].props["unhovered"]
+          fired = Renpy::ScreenItem.new(:hover, 0, 0, 0, 0, "", src, was[1].scope, {}, nil) unless src.nil?
+        end
+        src = it.nil? ? nil : it.props["hovered"]
+        fired = Renpy::ScreenItem.new(:hover, 0, 0, 0, 0, "", src, it.scope, {}, nil) unless src.nil?
+        tell_tooltip(it) unless it.nil? && was[1].props["tooltip"].nil?
+      end
+      refresh(@store) if @reads_tip && @tip_seen != Renpy::PyLib.tooltip
+      @tip_seen = Renpy::PyLib.tooltip
+      fired
+    end
+
+    def tell_tooltip(it)
+      src = it.nil? ? nil : it.props["tooltip"]
+      v = src.nil? ? nil : Renpy::Expr.value(src, it.scope)
+      Renpy::PyLib.tooltip = v
+      Renpy::PyLib.last_tooltip = v unless v.nil?
     end
 
     # Moves each animating bar (Renpy.screen_animated_bar) a frame on and
@@ -1857,7 +1930,11 @@ class RenpyVN
               measure: lambda { |s, size| measure(s, size) }, image: lambda { |n| image_size(n) } }
       layout_ctx(ctx)
       scope = Renpy::ScreenScope.new(@locals, store, store)
+      @tip_seen = Renpy::PyLib.tooltip
+      Renpy::PyLib.tooltip_read = false
       @items = Renpy.screen_layout(@screen, scope, ctx, RGSS::Graphics.width, RGSS::Graphics.height)
+      @reads_tip = Renpy::PyLib.tooltip_read
+      Renpy::PyLib.periodics = @periodics = []
       @edge_views = @items.select { |it| it.kind == :viewport && it.extra[:edge] && it.extra[:max] > 0 }.reverse
       index_groups(ctx)
       @timers = ctx[:timers]
@@ -1878,6 +1955,7 @@ class RenpyVN
       @bar_hover = nil if !@bar_hover.nil? && @bar_hover >= @items.size
       follow_selection
       draw
+      Renpy::PyLib.periodics = nil
     end
 
     # The input typing goes to: the one last clicked, else the first whose
@@ -1961,6 +2039,7 @@ class RenpyVN
     end
 
     def dispose
+      tell_tooltip(nil) unless @told.nil? || @told[1].props["tooltip"].nil?
       drop_sprites
       @groups = nil
       @scratch.dispose unless @scratch.nil?
@@ -2476,6 +2555,9 @@ class RenpyVN
     ACTIONS = (%w[Start ShowMenu Quit NullAction Continue Preference Language] + Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
 
     # on_start takes the Start("label") argument (nil: start).
+    # on_replay: what Replay() runs, given its [label, scope].
+    attr_writer :on_replay
+
     def initialize(project, screen, store, on_start, on_load)
       @project = project
       @store = store
@@ -2525,9 +2607,21 @@ class RenpyVN
       @view.dispose
     end
 
+    # The menu a replay was picked in.
+    def open_menu(name)
+      @prefs = PrefsMenu.new(@project, @store, lambda { |src| ScreenMenuScene.checked?(@store, src) },
+                             lambda { |n, v| Renpy.title_change(@project, @store, n, v) }, nil, name)
+      @prefs.on_load = lambda { |slot| load_slot(slot) }
+      @prefs.on_replay = lambda { |r| replay(r, name) }
+    end
+
     def update
       if @picker
         update_picker
+        return
+      end
+      unless @gallery.nil?
+        @gallery = nil unless @gallery.update.nil?
         return
       end
       unless @prefs.nil?
@@ -2562,9 +2656,7 @@ class RenpyVN
         when "ShowMenu"
           to = Renpy.literal_of(args[0].to_s)
           if Renpy.menu_screen?(to)
-            @prefs = PrefsMenu.new(@project, @store, lambda { |src| ScreenMenuScene.checked?(@store, src) },
-                                   lambda { |n, v| Renpy.title_change(@project, @store, n, v) }, nil, to)
-            @prefs.on_load = lambda { |slot| load_slot(slot) }
+            open_menu(to)
           else
             @picker = SlotPicker.new(@project, (1..Renpy::SAVE_SLOTS).to_a, "Load")
           end
@@ -2585,6 +2677,8 @@ class RenpyVN
         else
           r = Renpy::PyLib.run_action(name, args, it.scope)
           return load_slot(r[1]) if !r.nil? && r[0] == :load
+          return replay(r[1], nil) if !r.nil? && r[0] == :replay
+          @gallery = GalleryShow.new(@project, @store, r[1]) if !r.nil? && r[0] == :gallery
           next unless r.nil?
           $stderr.puts "[RENPY-SCREEN] action #{name}: not supported at the title; ignored"
         end
@@ -2605,6 +2699,11 @@ class RenpyVN
         @view.dispose
         @on_load.call(r)
       end
+    end
+
+    def replay(what, menu)
+      @view.dispose
+      @on_replay.call(what, menu)
     end
 
     # Leaves the title for a slot; false when it is empty.
@@ -2634,7 +2733,7 @@ class RenpyVN
 
   # The game's main_menu screen as a scene, or nil (logged) when the game
   # has none, the subset cannot draw all of it, or it offers no Start().
-  def self.game_main_menu(project, on_start, on_load)
+  def self.game_main_menu(project, on_start, on_load, on_replay = nil)
     sc = project.screens["main_menu"]
     return nil if sc.nil?
     probs = Renpy.screen_problems(sc, project.screens)
@@ -2642,7 +2741,10 @@ class RenpyVN
       $stderr.puts "[RENPY-SCREEN] main_menu: not drawable (#{probs.join(', ')}); built-in title"
       return nil
     end
-    scene = ScreenMenuScene.new(project, sc, Renpy.title_store(project), on_start, on_load)
+    store = Renpy.title_store(project)
+    PlayScene::Sounds.new(project, store)
+    scene = ScreenMenuScene.new(project, sc, store, on_start, on_load)
+    scene.on_replay = on_replay
     unless scene.starts?
       $stderr.puts "[RENPY-SCREEN] main_menu: no Start() button; built-in title"
       scene.dispose

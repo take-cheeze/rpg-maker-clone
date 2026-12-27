@@ -92,6 +92,7 @@ class RenpyVN
   def main_loop
     Pointer.poll
     @scene.update if @scene
+    Renpy::PyLib.title_tick
     RGSS::Input.update
     RGSS::Graphics.update
   end
@@ -102,9 +103,10 @@ class RenpyVN
   # mruby core; Kernel#method lives in the mruby-method gem this build does
   # not carry, and Kernel#proc is not core either).
   def build_menu_scene
-    play_title_music
     # The game's own main_menu screen when screen.rb can draw it.
-    @scene = RenpyVN.game_main_menu(@project, lambda { |label| begin_start(label) }, lambda { |slot| load_slot(slot) })
+    @scene = RenpyVN.game_main_menu(@project, lambda { |label| begin_start(label) }, lambda { |slot| load_slot(slot) },
+                                    lambda { |what, menu| begin_replay(what, menu) })
+    play_title_music
     return unless @scene.nil?
     @scene = MenuScene.new(@project, lambda { |_label| begin_start },
                            lambda { continue_saved },
@@ -121,6 +123,18 @@ class RenpyVN
     $stderr.puts "[RENPY-SCENE] start#{label.nil? ? '' : " #{label}"}"
     leave_title
     @scene = PlayScene.new(@project, @stmts, pc, lambda { back_to_menu })
+  end
+
+  # Replay(label): the label alone, then the menu it was picked in.
+  def begin_replay(what, menu)
+    pc = @project.labels[what[0]]
+    return $stderr.puts("[RENPY-REPLAY] no label #{what[0].inspect}") if pc.nil?
+    leave_title
+    @scene = PlayScene.new(@project, @stmts, pc,
+                           lambda do
+                             back_to_menu
+                             @scene.open_menu(menu) if @scene.is_a?(ScreenMenuScene) && !menu.nil?
+                           end, nil, what)
   end
 
   # Continue: resume the autosave, the last line read. No save yet means
@@ -146,6 +160,7 @@ class RenpyVN
   # disposes its view itself.
   def leave_title
     @scene.dispose if @scene.is_a?(MenuScene)
+    Renpy::PyLib.leave_title
   end
 
   def back_to_menu
@@ -312,7 +327,8 @@ class RenpyVN
     def row_h
       Renpy.scaled_row(@store, ROW_H)
     end
-    def initialize(project, stmts, pc, on_quit, state = nil)
+    # replay: the [label, scope] of a Replay().
+    def initialize(project, stmts, pc, on_quit, state = nil, replay = nil)
       @project = project
       Renpy::PyLib.bind_scene(project, lambda { |text, scope| python_hook(text, scope) })
       bind_painter
@@ -401,11 +417,14 @@ class RenpyVN
       # The modal `call screen` view (screen.rb) and `show screen`s by name.
       @screen_call = nil
       @screens_shown = {}
+      # A Gallery's images over the game (GalleryShow).
+      @gallery = nil
       init_controls
       init_store
       init_language
       apply_say_screen
       restore_state(state) unless state.nil?
+      init_replay(replay)
       advance
     end
 
@@ -435,6 +454,8 @@ class RenpyVN
         update_transition
       elsif @confirm
         update_confirm
+      elsif @gallery
+        update_gallery
       elsif @picker
         update_save_picker
       elsif @text_input
@@ -805,7 +826,7 @@ class RenpyVN
       # (once typed out; see reveal_done).
       @waiting = @say_stages.nil? || @say_stages.size > 1 || @say_stages[0][1] != :nowait || revealing?
       @say_stages = nil unless @waiting
-      save_state
+      save_state if @replay.nil?
     end
 
     # Draws the line up to the current stage. A later stage of a say shows
@@ -1312,7 +1333,8 @@ class RenpyVN
       return lambda { python_call_screen(text[18, text.size - 19], scope) } if text.match?(/\Arenpy\.call_screen\(.*\)\z/m)
       act = Renpy.menu_action_call(text)
       return lambda { python_menu_action(act, text, scope) } unless act.nil?
-      if text.match?(/\Arenpy\.full_restart\(.*\)\z/m)
+      if text.match?(/\Arenpy\.(?:full_restart|end_replay)\(.*\)\z/m)
+        return lambda { false } if @replay.nil? && text.start_with?("renpy.end")
         return lambda do
           @py_leave = [:restart, text]
           true
@@ -2497,6 +2519,7 @@ class RenpyVN
         note_widget(:bg, spec, @bg)
         @bg_rel = rel
         $stderr.puts "[RENPY-BG] #{name} -> #{rel}"
+        Renpy::Seen.mark("images", name)
       rescue StandardError => e
         $stderr.puts "[RENPY] scene: #{rel.inspect} failed to load: #{e.class}"
       end
@@ -2555,6 +2578,7 @@ class RenpyVN
           kept.empty? ? @shown_kept.delete(tag) : @shown_kept[tag] = kept
         end
         $stderr.puts "[RENPY-SHOW] #{name} -> #{rel}"
+        Renpy::Seen.mark("images", name)
         position_sprite(tag, spr, shown ? "replace" : "show") unless keep
         place_by_image(tag, spr, spec)
         place_widget(tag, spr, spec) unless keep

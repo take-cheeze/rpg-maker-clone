@@ -280,7 +280,11 @@ class RenpyVN
     return if file.nil?
     prefs = {}
     Renpy.load_persistent(@project.dir, prefs)
-    RGSS::Audio.bgm_play(@project.audio_path(file), (Renpy.mixer_gain(prefs, "music") * 100).round)
+    if Renpy::PyLib.scene.nil? && Renpy::PyLib.sounds?
+      Renpy::PyLib.run_audio("music", "play", [file], {})
+    else
+      RGSS::Audio.bgm_play(@project.audio_path(file), (Renpy.mixer_gain(prefs, "music") * 100).round)
+    end
     $stderr.puts "[RENPY-AUDIO] title music -> #{file}"
   end
 
@@ -288,6 +292,11 @@ class RenpyVN
     private
 
     def init_audio
+      init_channels
+      Renpy::PyLib.bind_audio(self)
+    end
+
+    def init_channels
       # The music playlist, the track playing, whether the list loops, the
       # files `queue music` put after it, and bgm_pos last frame.
       @playlist = nil
@@ -317,7 +326,6 @@ class RenpyVN
       @voice_on = false
       # The last voice played with a line, for VoiceReplay: [file, tag].
       @voice_last = nil
-      Renpy::PyLib.bind_audio(self)
     end
 
     # A play / stop / queue / voice statement; rest is its text after the
@@ -420,6 +428,7 @@ class RenpyVN
     end
 
     def audio_play(channel, files, opts)
+      files.each { |f| Renpy::Seen.mark("audio", Renpy::Seen.audio_name(f)) }
       vol = audio_volume(channel, opts["volume"])
       fadein = opts["fadein"] || 0.0
       looped = opts["loop"] || (!opts["noloop"] && loops_by_default?(channel))
@@ -464,6 +473,7 @@ class RenpyVN
 
     # `queue` plays after what plays now, at once when idle.
     def audio_queue(channel, files, opts)
+      files.each { |f| Renpy::Seen.mark("audio", Renpy::Seen.audio_name(f)) }
       if channel != "music"
         looped = opts["loop"] || (!opts["noloop"] && loops_by_default?(channel))
         c = sound_channel(channel)

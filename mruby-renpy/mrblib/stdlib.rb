@@ -274,7 +274,7 @@ class ActionList(Action, DictEquality):
     def __init__(self, action):
         self.action = action
     def __call__(self):
-        return renpy.run(self.action)
+        return None if renpy._not_action(self.action) else renpy.run(self.action)
     def get_selected(self):
         return renpy.is_selected(self.action)
     def get_sensitive(self):
@@ -630,6 +630,7 @@ screen notify(message):
       return @table unless @table.nil?
       @table = {}
       read_source(SOURCE)
+      read_source(EXTRAS)
       NATIVE.each { |n| read_source(NATIVE_SOURCE.gsub("NAME", n)) }
       @table
     end
@@ -671,14 +672,16 @@ screen notify(message):
     PROJECT_CALLS = %w[file open_file notl_file has_label has_screen has_image get_all_labels list_images loadable exists open_url log substitute run
                        is_selected is_sensitive _not_action can_load load unlink_save copy_save rename_save
                        list_slots list_saved_games newest_slot slot_mtime slot_json slot_screenshot _file_page _file_page_name
-                       _file_time
-                       _config _layout _menu_name _save_name _can_save].map { |n| "renpy.#{n}" }.freeze
+                       _file_time seen_image seen_audio mark_image_seen mark_image_unseen mark_audio_seen mark_audio_unseen
+                       _show_gallery _button _tooltip call_replay end_replay _config _layout _menu_name _save_name _can_save].map { |n| "renpy.#{n}" }.freeze
     # Calls the running scene answers (PlayScene#engine_call).
     SCENE_CALLS = %w[notify get_screen current_screen get_screen_variable set_screen_variable showing get_attributes
                      get_showing_tags get_skipping is_skipping in_rollback can_rollback block_rollback get_physical_size quit
                      vibrate save take_screenshot save_persistent dynamic invoke_in_new_context end_interaction _run_native _native_selected
                      _native_sensitive _ask _get_volume _set_volume _get_mute _set_mute _get_name
                      _set_name].map { |n| "renpy.#{n}" }.freeze
+    # Those the title's menus answer as a game would.
+    TITLE_CALLS = %w[_run_native _native_selected _native_sensitive _set_volume _set_mute _get_name _set_name].map { |n| "renpy.#{n}" }.freeze
     # Calls that are statements of the running block (PlayScene#python_hook);
     # as values (Function(renpy.jump, "x")) they go through its hook.
     HOOK_CALLS = %w[pause say jump call show hide scene show_screen hide_screen call_screen full_restart transition
@@ -691,6 +694,7 @@ screen notify(message):
       return project_call(name, args, kw, store) if PROJECT_CALLS.include?(name)
       scene = PyLib.scene
       return scene.engine_call(name[6..], args, kw, store) unless scene.nil?
+      return PyLib.title_host.engine_call(name[6..], args, kw, store) if TITLE_CALLS.include?(name) && PyLib.sounds?
       case name
       when "renpy.end_interaction" then raise ScreenLeave.new(:return, args[0])
       when "renpy.invoke_in_new_context" then Python.call_value(args[0], args[1..], kw.to_a, store)
@@ -719,6 +723,23 @@ screen notify(message):
       when "renpy.is_sensitive"
         !args[0].nil? && state(args[0], "get_sensitive", "SensitiveIf", store) { |list| list.all? }
       when "renpy._not_action" then !(args[0].is_a?(Array) || Python.callable?(args[0]))
+      when "renpy.seen_image" then Seen.list("images").key?(Seen.image_name(args[0]))
+      when "renpy.seen_audio" then Seen.list("audio").key?(Seen.audio_name(args[0]))
+      when "renpy.mark_image_seen" then Seen.mark("images", Seen.image_name(args[0]))
+      when "renpy.mark_image_unseen" then Seen.unmark("images", Seen.image_name(args[0]))
+      when "renpy.mark_audio_seen" then Seen.mark("audio", Seen.audio_name(args[0]))
+      when "renpy.mark_audio_unseen" then Seen.unmark("audio", Seen.audio_name(args[0]))
+      when "renpy._show_gallery" then raise ScreenLeave.new(:gallery, args[0])
+      when "renpy._button" then PyLib.disp("Button", { args: args })
+      when "renpy._tooltip"
+        # Read while a screen is laid out: it is laid out again on a change.
+        PyLib.tooltip_read = true
+        Expr.truthy?(args[1]) ? PyLib.last_tooltip : PyLib.tooltip
+      when "renpy.call_replay"
+        raise UnsupportedCall, "renpy.call_replay() works from the title's menus" unless PyLib.scene.nil?
+        raise ScreenLeave.new(:replay, [args[0], args[1] || kw["scope"] || {}])
+      when "renpy.end_replay"
+        raise ScreenLeave.new(:end_replay, nil) unless PyLib.in_replay.nil?
       when "renpy.substitute" then Renpy.interpolate(args[0].to_s, args[1].is_a?(Hash) ? Scope.new(args[1], store) : store)
       when "renpy.log" then $stderr.puts("[RENPY-LOG] #{args[0]}")
       when "renpy.open_url" then $stderr.puts("[RENPY] open_url #{args[0].inspect}: no browser is opened from here")
@@ -811,9 +832,11 @@ screen notify(message):
 
     # Adds the screens Ren'Py has of its own to a game without them.
     def self.add_screens(project)
-      return if project.screens.key?("notify")
+      return if project.screens.key?("notify") && project.screens.key?("_gallery")
       sc = Renpy::Script.parse(NOTIFY, "<notify>")
-      project.screens["notify"] = sc.screens["notify"]
+      project.screens["notify"] = sc.screens["notify"] unless project.screens.key?("notify")
+      own = Renpy::Script.parse(GALLERY_SCREENS, "<gallery>").screens
+      own.each { |name, s| project.screens[name] = s unless project.screens.key?(name) }
       sc.transforms.each { |name, t| project.transforms[name] = t unless project.transforms.key?(name) }
     end
 
@@ -986,6 +1009,12 @@ class RenpyVN
       when :ending then r[1]
       when :load
         load_over(r[1])
+        nil
+      when :gallery
+        open_gallery(r[1])
+        nil
+      when :end_replay
+        leave_to_menu("EndReplay()")
         nil
       when :jump, :call then label_ending(r[0], r[1])
       end

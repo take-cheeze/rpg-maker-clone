@@ -98,7 +98,7 @@ module Renpy
     # The playing scene, with the channels; outside of play only registering
     # them works.
     def self.bind_audio(scene)
-      @audio = scene
+      @audio = @sounds = scene
     end
 
     def self.scene
@@ -107,7 +107,43 @@ module Renpy
 
     # The menu screen open, as renpy.current_screen() has it there.
     class << self
-      attr_accessor :menu_name
+      attr_accessor :menu_name, :in_replay
+      # Who has the channels: the playing scene, or the title's Sounds.
+      attr_writer :sounds
+      # What the last focused button's `tooltip` said, and the actions with a
+      # `periodic` of their own a layout met (nil: not collected).
+      attr_accessor :tooltip, :last_tooltip, :tooltip_read, :periodics
+    end
+
+    # The title's own channels, a frame on.
+    def self.title_tick
+      @sounds.update if @audio.nil? && !@sounds.nil?
+    end
+
+    def self.title_host
+      @sounds
+    end
+
+    def self.sounds?
+      !@sounds.nil?
+    end
+
+    def self.leave_title
+      @sounds.leave if @audio.nil? && !@sounds.nil?
+    end
+
+    # The end of a hover, for an action that listens for it (Tooltip.Action).
+    def self.unhovered(it)
+      [it.props["hovered"], it.action].compact.each do |src|
+        (action_objects(src, it.scope) || []).each do |o|
+          screen_call(Python.getattr(o, "unhovered"), [], it.scope, "#{o.cls.name}.unhovered") if own_method?(o, "unhovered")
+        end
+      end
+    end
+
+    # Whether a class below Action defines meth.
+    def self.own_method?(o, meth)
+      o.is_a?(PyInstance) && !o.cls.find(meth)[1].equal?(base_class("Action").find(meth)[1])
     end
 
     def self.project
@@ -115,7 +151,7 @@ module Renpy
     end
 
     def self.run_audio(mod, fn, args, kw)
-      return @audio.audio_request(mod, fn, args, kw) unless @audio.nil?
+      return @sounds.audio_request(mod, fn, args, kw) unless @sounds.nil?
       if fn == "register_channel"
         mixer = args[1] || kw["mixer"]
         loops = args.size > 2 ? args[2] : kw["loop"]
@@ -130,8 +166,11 @@ module Renpy
     # Python hook (audio and the like from screen-side Python).
     def self.bind_scene(project, hook)
       @seen_labels = nil
-      @audio = nil
+      @audio = @sounds = nil
+      @tooltip = @last_tooltip = nil
+      @in_replay = nil
       @project = project
+      Seen.bind(project.nil? ? nil : project.dir)
       Python.reset_modules
       @hook = hook
       # The play scene binds one that draws every kind of image.
@@ -205,11 +244,12 @@ module Renpy
       return [true, function_value(name)] if name.start_with?("renpy.") && call?(name)
       return [true, ignore_event] if name == "renpy.IgnoreEvent"
       return [true, scene.nil?] if name == "main_menu"
-      return [true, nil] if name == "_in_replay"
+      return [true, @in_replay] if name == "_in_replay"
       # What `menu` may be set to.
       return [true, function_value(name)] if name == "nvl_menu" || name == "renpy.display_menu"
       return [true, RENPY_VERSION.join(".")] if name == "renpy.version_only"
       return [true, "Ren'Py #{RENPY_VERSION.join('.')}"] if name == "renpy.version_string"
+      return [true, "Second Star to the Right"] if name == "renpy.version_name"
       return [true, Renpy.language] if name == "_preferences.language" || name == "preferences.language"
       return Expr.resolve(name[1..], store) if name.start_with?("_preferences.")
       dot = name.index(".")
@@ -1271,8 +1311,14 @@ module Renpy
         obj = action_object(name, args, scope)
         return nil if obj.nil?
         out.push(obj)
+        note_periodic(obj) unless @periodics.nil?
       end
       out
+    end
+
+    def self.note_periodic(obj)
+      held = obj.cls.name == "ActionList" ? Python.getattr(obj, "action") : [obj]
+      held.each { |o| @periodics.push(o) if own_method?(o, "periodic") && @periodics.none? { |p| Python.getattr(p, "__dict__") == Python.getattr(o, "__dict__") } }
     end
 
     def self.ask(obj, meth, scope)
@@ -1319,7 +1365,7 @@ module Renpy
       found, f = Expr.resolve(name, scope)
       found, f = [true, StdLib.value(name)] if !found && StdLib.key?(name)
       return nil unless found || DISP_CALLS.include?(name) || IMAGE_CALLS.include?(name) || name == "GLTFModel"
-      return nil if found && !(f.is_a?(PyClass) || f.is_a?(PyInstance) || f.is_a?(PyFunc) || (f.is_a?(PyNative) && displayable?(f)))
+      return nil if found && !(f.is_a?(PyClass) || f.is_a?(PyInstance) || f.is_a?(PyFunc) || f.is_a?(PyMethod) || (f.is_a?(PyNative) && displayable?(f)))
       v = Expr.value(s, scope)
       v = screen_widget(v) if v.is_a?(String)
       displayable?(v) ? v : nil

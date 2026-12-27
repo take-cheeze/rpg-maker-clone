@@ -59,6 +59,7 @@ module Renpy
                "MAIN_MENU" => "Are you sure you want to return to the main menu?\nThis will lose unsaved progress.",
                "LOADING" => "Loading will lose unsaved progress.\nAre you sure you want to do this?",
                "OVERWRITE_SAVE" => "Are you sure you want to overwrite your save?",
+               "END_REPLAY" => "Are you sure you want to end the replay?",
                "DELETE_SAVE" => "Are you sure you want to delete this save?" }.freeze
     # Words the grammar owns; a bare one where a value belongs is an error.
     RESERVED = %w[and or not in is if else for lambda yield].freeze

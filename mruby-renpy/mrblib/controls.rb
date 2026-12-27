@@ -1411,6 +1411,7 @@ class RenpyVN
     # the title's, Renpy.title_voice_action), and MainMenu and Quit, which
     # close it first.
     def initialize(project, store, checked, on_change, on_voice = nil, name = "preferences")
+      @gallery = nil
       @project = project
       @store = store
       @on_change = on_change
@@ -1421,6 +1422,9 @@ class RenpyVN
 
     # What a load from the title does with its slot.
     attr_writer :on_load
+
+    # What a Replay() picked in it does, nil where there is none.
+    attr_writer :on_replay
 
     def refresh
       @view.refresh(@store)
@@ -1445,6 +1449,10 @@ class RenpyVN
 
     # :close once the screen ends, else nil.
     def update
+      unless @gallery.nil?
+        @gallery = nil unless @gallery.update.nil?
+        return nil
+      end
       it = @view.update
       if it.nil? || it.action.nil?
         return it.nil? && RGSS::Input.trigger?(RGSS::Input::B) ? close : nil
@@ -1485,6 +1493,12 @@ class RenpyVN
             @on_load.call(r[1])
             return :close
           end
+          if !r.nil? && r[0] == :replay && !@on_replay.nil?
+            close
+            @on_replay.call(r[1])
+            return :close
+          end
+          @gallery = GalleryShow.new(@project, @store, r[1]) if !r.nil? && r[0] == :gallery
         end
       end
       return close if done

@@ -912,6 +912,8 @@ module Renpy
           pairs.push(["blend", blend_func(arg)])
         elsif name.start_with?("gl_")
           $stderr.puts "[RENPY-ATL] #{name} #{arg}: not applied"
+        elsif arg == "None" && (name == "crop" || name == "rotate")
+          pairs.push([name, nil])
         elsif name == "crop"
           m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
           return nil if m.nil?
@@ -1497,7 +1499,10 @@ module Renpy
           end
           pairs.each do |p, v|
             if p == "crop"
-              @crop = crop_px(v)
+              @crop = v.nil? ? nil : crop_px(v)
+            elsif p == "rotate" && v.nil?
+              @rotates = false
+              @state[p] = 0.0
             elsif p == "matrixcolor"
               @matrix = matrix_of(v)[0]
             elsif p == "shader"

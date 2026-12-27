@@ -290,7 +290,8 @@ module Renpy
         base = lines.empty? ? 0 : lines[0][1][/\A */].size
         (@tl_python[lang] ||= []).push(lines.map { |_, raw| [raw[/\A */].size - base, raw.strip] })
       else
-        sub = Script.new(lines.map { |_, raw| raw }.join("\n"), name, @cds)
+        # `nointeract`: a menu's caption, which its menu shows.
+        sub = Script.new(lines.map { |_, raw| raw.sub(NOINTERACT, "\\1\\2") }.join("\n"), name, @cds)
         first = lines.empty? ? 0 : lines[0][0] - 1
         sub.stmts.each { |st| st.line_no = st.line_no.to_i + first }
         sub.unknowns.each { |u| @unknowns.push([name, u[1].to_i + first, u[2]]) }
@@ -495,6 +496,8 @@ module Renpy
     # Splits a say line into [who, text]: `"text"`, `who "text"` or
     # `"Name" "text"`. A string speaker keeps its quotes, so Renpy.speaker
     # can tell a literal name from a variable.
+    NOINTERACT = /(["'])\s+nointeract\b(\s*(?:\(.*\))?(?:\s+with\s.*)?\s*)\z/m.freeze
+
     def split_say(line)
       # `id name` fixes the line's translation id (assign_tl_ids).
       idm = line.match(/\A(.*["'])\s+id\s+([A-Za-z_]\w*)\s*\z/m)
@@ -565,6 +568,12 @@ module Renpy
         return mk.call(:voice, m[1])
       end
       @say_id = nil
+      if line.match?(NOINTERACT) && (say = split_say(line.sub(NOINTERACT, "\\1\\2")))
+        say[1] += "{nw}"
+        st = mk.call(:say, say[1], say[0])
+        st.attrs = say[2]
+        return st
+      end
       if (say = split_say(line))
         st = mk.call(:say, say[1], say[0])
         st.attrs = say[2]

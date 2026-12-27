@@ -1079,6 +1079,9 @@
   advances dialogue. A game's own `save`/`load` screens (`FileAction`,
   `FilePage`, `FileTime`, `FileScreenshot`, ...) open from `ShowMenu` and on
   cancel at a line, with one quick and one automatic slot.
+  `Gallery`, `MusicRoom`, `Replay` (from the title's menus) and tooltips
+  (`tooltip`/`GetTooltip()`, `Tooltip`, `hovered`) work, unlocked by the
+  images, sounds and labels the player has met.
   The game's own `main_menu` (`Start()`/`Start("label")`, `ShowMenu("load")`,
   `Continue()`/`FileLoad(name)`, `Quit()`) and
   `choice` screens replace the built-in title and menu window when every

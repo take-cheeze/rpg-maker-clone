@@ -34,6 +34,7 @@ load File.join(mrblib, 'statement.rb')
 load File.join(mrblib, 'pylib.rb')
 load File.join(mrblib, 'stdlib.rb')
 load File.join(mrblib, 'saves.rb')
+load File.join(mrblib, 'gallery.rb')
 load File.join(mrblib, 'model.rb')
 load File.join(mrblib, 'displayable.rb')
 
@@ -6347,6 +6348,153 @@ Dir.mktmpdir do |tmp|
   if errors.empty?
     puts "== a game's save and load screens"
     puts "  ok: File* actions and functions, pages, pictures, JSON, prompts, renpy.save/list_slots/can_load, loads from game and title"
+  else
+    errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# The title's extras: a gallery, a music room and replays that unlock by what
+# was seen, and tooltips.
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game/images")
+  %w[red green blue thumb lock].each { |n| File.binwrite("#{tmp}/game/images/#{n}.png", "x") }
+  %w[m1 m2].each { |n| File.binwrite("#{tmp}/game/#{n}.ogg", "x") }
+  File.write("#{tmp}/game/script.rpy", <<~'RPY')
+    default who = "game"
+    default tt = Tooltip("none")
+    init python:
+        g = Gallery()
+        g.locked_button = "lock"
+        g.navigation = True
+        g.button("one")
+        g.unlock_image("red", show_extra=3)
+        g.image("green")
+        g.unlock("green")
+        g.button("two")
+        g.unlock_image("blue")
+        mr = MusicRoom()
+        mr.add("m1.ogg", always_unlocked=True)
+        mr.add("m2.ogg")
+    screen main_menu():
+        vbox:
+            textbutton "Start" action Start()
+            textbutton "Gallery" action ShowMenu("gallery")
+            textbutton "Music" action ShowMenu("music")
+            textbutton "Replays" action ShowMenu("replays")
+    screen gallery():
+        add g.make_button("one", "thumb")
+        add g.make_button("two", "thumb")
+        text g.get_fraction(None)
+        textbutton "Back" action Return()
+    screen music():
+        textbutton "One" action mr.Play("m1.ogg") tooltip "first"
+        textbutton "Two" action mr.Play("m2.ogg") tooltip "second"
+        textbutton "Next" action mr.Next() hovered tt.Action("next!")
+        textbutton "Loop" action mr.ToggleLoop()
+        textbutton "Back" action Return()
+        text "[tt.value]"
+        text "about [GetTooltip()]"
+    screen replays():
+        textbutton "A" action Replay("a", scope={"who": "replay"})
+        textbutton "B" action Replay("b")
+    label start:
+        scene red
+        play music "m2.ogg"
+        call a
+        return
+    label a:
+        "I am [who]"
+        $ renpy.end_replay()
+        "after"
+        return
+    label b:
+        "b"
+        return
+  RPY
+  errors = []
+  want = ->(what, got, expected) { errors.push "#{what}: #{got.inspect}" unless got == expected }
+  proj = Renpy::Project.new(tmp)
+  vn = RenpyVN.allocate
+  { project: proj, stmts: proj.stmts, pc: proj.labels["start"] }.each { |k, v| vn.instance_variable_set("@#{k}", v) }
+  view = lambda do
+    menu = vn.instance_variable_get(:@scene).instance_variable_get(:@prefs)
+    show = menu.nil? ? nil : menu.instance_variable_get(:@gallery)
+    (show || menu || vn.instance_variable_get(:@scene)).instance_variable_get(:@view)
+  end
+  texts = -> { view.call.items.map(&:text) }
+  key = lambda do |k|
+    RGSS::Input.key = k
+    vn.instance_variable_get(:@scene).update
+    RGSS::Input.key = nil
+    Renpy::PyLib.title_tick
+  end
+  # Puts the cursor on the button whose text or action has `row`.
+  lit = lambda do |row|
+    v = view.call
+    v.instance_variable_set(:@index, v.active.index(v.active.find { |i| "#{v.items[i].text} #{v.items[i].action}".include?(row) }))
+    2.times { key.call(nil) }
+  end
+  pick = lambda do |row|
+    lit.call(row)
+    key.call(RGSS::Input::C)
+  end
+  locked = nil
+  quietly do
+    vn.send(:build_menu_scene)
+    pick.call("Gallery")
+    locked = [texts.call.include?("0/3"), view.call.active.size]
+    pick.call("Back")
+    pick.call("Start")
+    2.times { key.call(RGSS::Input::C) }
+  end
+  want.call("nothing seen yet", locked, [true, 1])
+  shown = []
+  log = quietly do
+    pick.call("Gallery")
+    shown.push(texts.call.include?("1/3"))
+    pick.call("_btn_action")
+    shown.push(texts.call.include?("red"))
+    pick.call("next")
+    shown.push(texts.call.include?("Image 2 of 2 locked."))
+    pick.call("return")
+    shown.push(texts.call.include?("Back"))
+    pick.call("Back")
+  end
+  want.call("the gallery", shown, [true] * 4)
+  want.call("its images", log.scan(/^\[RENPY-GALLERY\].*/), ["[RENPY-GALLERY] image 1 of 2", "[RENPY-GALLERY] image 2 of 2 (locked)"])
+  tips = []
+  log = quietly do
+    pick.call("Music")
+    lit.call("Two")
+    tips.push(texts.call.last(2))
+    key.call(RGSS::Input::C)
+    lit.call("Next")
+    tips.push(texts.call.last(2))
+    key.call(RGSS::Input::C)
+    pick.call("Loop")
+    pick.call("Back")
+  end
+  want.call("tooltips", tips, [["none", "about second"], ["next!", "about None"]])
+  want.call("the music room", log.scan(/^\[RENPY-AUDIO\] (?:play|queue).*/),
+            ["[RENPY-AUDIO] play music -> m2.ogg, m1.ogg (playlist of 2, looped)", "[RENPY-AUDIO] play music -> m1.ogg, m2.ogg (playlist of 2, looped)",
+             "[RENPY-AUDIO] queue music -> m2.ogg (after the current track)"])
+  before = File.read("#{tmp}/save/1.rpysave")
+  replays = []
+  log = quietly do
+    pick.call("Replays")
+    replays.push(view.call.active.size)
+    pick.call("Replay(\"a\"")
+    key.call(RGSS::Input::C)
+    replays.push(texts.call)
+  end
+  want.call("a replay", [log.include?("[RENPY-DIALOGUE] I am replay"), log.include?("[RENPY-DIALOGUE] after"), replays], [true, false, [1, %w[A B]]])
+  want.call("a replay saves nothing", File.read("#{tmp}/save/1.rpysave"), before)
+  tl = Renpy::Script.parse("label start:\n    e \"Hi\" nointeract\ntranslate de x_1:\n    e \"Na?\" nointeract\n", "t.rpy")
+  want.call("nointeract", [tl.stmts[1].text, tl.translations["de"]["x_1"].map { |st| [st.kind, st.text] }, tl.unknowns], ["Hi{nw}", [[:say, "Na?"]], []])
+  if errors.empty?
+    puts "== the extras menu"
+    puts "  ok: Gallery, MusicRoom, Replay, Tooltip and GetTooltip, hovered, what was seen, sounds at the title"
   else
     errors.each { |m| warn "  FAIL #{m}" }
     exit 1
