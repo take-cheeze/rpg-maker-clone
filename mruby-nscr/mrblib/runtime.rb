@@ -16,7 +16,14 @@ class NScripter
     RGSS::Graphics.resize_screen(@script.width, @script.height)
     RGSS::Graphics.frame_rate = FRAME_RATE
     RGSS.window_title = File.basename(@dir)
-    RGSS::Font.default_path ||= RGSS.default_font_path
+    # a game's own default.ttf draws its text: a translation may keep its
+    # accented letters in it
+    own = File.join(@dir, "default.ttf")
+    if File.exist?(own)
+      RGSS::Font.default_path = own
+    else
+      RGSS::Font.default_path ||= RGSS.default_font_path
+    end
     @archives = archives = NScr::Archive.open_all(@dir, @script.key_table)
     archives.each do |a|
       $stderr.puts "[NSCR-ARCHIVE] #{File.basename(a.path)}: #{a.entries.size} entries"
@@ -373,12 +380,13 @@ class NScripter
   end
 
   def trapped?(clicked)
-    @interp.trap? && (@auto || clicked || confirm?)
+    @interp.trap?(skipping?) && (@auto || clicked || confirm?)
   end
 
   def spring_trap
     $stderr.puts "[NSCR-TRAP]"
-    @interp.spring_trap
+    @interp.spring_trap(skipping?)
+    @skip = false
     @screen.show_now
     @wait = nil
   end

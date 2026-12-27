@@ -46,7 +46,7 @@ module NScr
       btndown clickvoice defaultfont
       defbgmvol defmp3vol defsevol defvoicevol deletemenu effectcut
       erasetextbtn erasetextwindow filelog globalon insertmenu intlimit
-      kidokumode kidokuskip killmenu labellog linepage linkcolor lookbackbutton
+      kidokumode kidokuskip killmenu labellog language linepage linkcolor lookbackbutton
       lookbackcolor lookbackflush lookbackvoice maxkaisoupage menu_full
       menu_window menuselectcolor menuselectvoice menusetwindow mode_ext
       mode_saya mode_wave_demo mousecursor nsa nsadir ofscpy play
@@ -291,7 +291,11 @@ module NScr
           next
         end
         # a loadgame leaves the wait it restored in @held
-        wait = @in_text ? run_text : step
+        begin
+          wait = @in_text ? run_text : step
+        rescue Error => e
+          raise Error, "line #{@line + 1}: #{e.message}"
+        end
         @held = wait unless wait.nil?
       end
       [:yield]
@@ -390,13 +394,15 @@ module NScr
     end
 
     # Whether a click during a delay or an effect jumps away (`trap`).
-    def trap?
-      !@trap.nil?
+    # `trap2` catches clicks only while the player is skipping.
+    def trap?(skipping = false)
+      !@trap.nil? || (skipping && !@trap2.nil?)
     end
 
-    def spring_trap
-      label = @trap
+    def spring_trap(skipping = false)
+      label = skipping && !@trap2.nil? ? @trap2 : @trap
       @trap = nil
+      @trap2 = nil
       @after_click = nil
       @in_text = false
       @pending.clear
@@ -747,7 +753,9 @@ module NScr
     end
 
     def array_get(no, idx)
-      @arrays[no][1][array_slot(no, idx)]
+      # first, as it is what refuses an array that was never dimensioned
+      slot = array_slot(no, idx)
+      @arrays[no][1][slot]
     end
 
     def str_expr
@@ -770,6 +778,8 @@ module NScr
         @pos += 1 while @pos < @len && @src.getbyte(@pos) != b
         s = @src.byteslice(from, @pos - from)
         @pos += 1 if @pos < @len
+        # ONScripter-EN's mark for single-byte text, not part of it
+        s = s.byteslice(1, s.bytesize - 1) if b == QUOTE && s.getbyte(0) == BACKQUOTE
         return s
       end
       if b == DOLLAR
@@ -1415,7 +1425,13 @@ module NScr
       when "btnwait2"
         return cmd_btnwait
       when "trap"
-        cmd_trap
+        @trap = trap_target
+      when "lr_trap"
+        @trap = trap_target
+      when "trap2"
+        @trap2 = trap_target
+      when "lr_trap2"
+        @trap2 = trap_target
       when "bclear"
         @bsp = {}
         @bdef = []
@@ -1900,6 +1916,7 @@ module NScr
       @btns = {}
       @btn_image = nil
       @trap = nil
+      @trap2 = nil
       @scene_bg = nil
       @scene_ld = {}
       @scene_sprites = {}
@@ -2019,6 +2036,8 @@ module NScr
         wait = place_pending
         return wait unless wait.nil? && @in_text
         break if @pos >= @len
+        wrap_word if english_line?
+        break if @pos >= @len
         b = @src.getbyte(@pos)
         if b == AT
           @pos += 1
@@ -2035,7 +2054,7 @@ module NScr
         elsif b == HASH && hex6_at?(@pos + 1)
           @color = @src.byteslice(@pos, 7).downcase
           @pos += 7
-        elsif b == PERCENT || b == QUESTION
+        elsif (b == PERCENT || b == QUESTION) && text_variable?
           text_number
         elsif b == DOLLAR
           @pos += 1
@@ -2061,6 +2080,34 @@ module NScr
       @in_text = false
       next_line
       nil
+    end
+
+    # A translation's line, written after a backquote, breaks between words.
+    def english_line?
+      i = 0
+      i += 1 while i < @len && (@src.getbyte(i) == SPACE || @src.getbyte(i) == TAB)
+      @src.getbyte(i) == BACKQUOTE
+    end
+
+    # At the start of a word that would cross the edge, starts the next row; a
+    # space that would is dropped.
+    def wrap_word
+      edge = @cols * 2
+      if @src.getbyte(@pos) == SPACE
+        @pos += 1 if @tx >= edge
+        return
+      end
+      return if @tx == 0 || (@pos > 0 && @src.getbyte(@pos - 1) != SPACE)
+      i = @pos
+      width = 0
+      while i < @len
+        b = @src.getbyte(i)
+        break if b == SPACE || b == AT || b == BACKSLASH
+        n = NScr.utf8_len(b)
+        width += NScr.cell_width(@src.byteslice(i, n))
+        i += n
+      end
+      newline_text if @tx + width > edge && width <= edge
     end
 
     def next_char
@@ -2106,6 +2153,19 @@ module NScr
     end
 
     # A variable's value in the text, in full-width digits as NScripter shows it.
+    # English text asks questions and names percentages: `%` and `?` there are
+    # variables only when one, or an array element, is written after them.
+    def text_variable?
+      array = @src.getbyte(@pos) == QUESTION
+      i = @pos + 1
+      i += 1 while i < @len && @src.getbyte(i) == PERCENT
+      from = i
+      i += 1 while i < @len && Script.ident_byte?(@src.getbyte(i))
+      return false if i == from
+      return false unless digit?(@src.getbyte(from)) || @numalias.key?(@src.byteslice(from, i - from).downcase)
+      !array || @src.getbyte(i) == LBRACKET
+    end
+
     def text_number
       v = num_factor
       @pending << "－" if v < 0
@@ -2649,7 +2709,7 @@ module NScr
         title: title, note: @save_note, time: [now.year, now.month, now.day, now.hour, now.min], line: lua ? @lua_from[0] : @line, pos: lua ? @lua_from[1] : @pos, stack: @stack, arrays: @arrays,
         nums: @nums.select { |no, _| no < border }, strs: @strs.select { |no, _| no < border },
         window: [@win_x, @win_y, @cols, @rows, @fw, @fh, @sx, @sy], color: @color, tx: @tx, ty: @ty,
-        clickstr: @clickstr.keys, clickstr_lines: @clickstr_lines, spbtns: @spbtns, trap: @trap,
+        clickstr: @clickstr.keys, clickstr_lines: @clickstr_lines, spbtns: @spbtns, trap: @trap, trap2: @trap2,
         btn_image: @btn_image, btns: @btns, bsp: @bsp, bdef: @bdef, bexec_target: @bexec_target,
         bcursor: @bcursor, btrans: @btrans, bexec_ms: @bexec_ms,
         text_wait: @text_wait, csel: @csel,
@@ -2698,6 +2758,7 @@ module NScr
       @text_wait = d[:text_wait]
       @csel = d[:csel] || []
       @trap = d[:trap]
+      @trap2 = d[:trap2]
       @in_text = d[:in_text]
       @pending = d[:pending]
       @after_click = d[:after_click]
@@ -2789,14 +2850,11 @@ module NScr
       [:button, @spbtns.to_a, @btn_image, areas]
     end
 
-    def cmd_trap
+    def trap_target
       skip_ws
-      if word_at?("off")
-        @pos += 3
-        @trap = nil
-      else
-        @trap = label_arg
-      end
+      return label_arg unless word_at?("off")
+      @pos += 3
+      nil
     end
 
     def cmd_dwave(looped)
