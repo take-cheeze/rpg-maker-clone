@@ -79,7 +79,7 @@ closed_srcs += %w[wolf data_wolf data vars save_data interpreter runtime].map { 
 closed_srcs += %w[script atl stage expr archive rpyc runtime transition screen style controls audio image statement pylib model displayable]
                .map { |name| "#{ROOT}/mruby-renpy/mrblib/#{name}.rb" } + ["#{ROOT}/mruby-renpy/mrblib_mrbbc/native_py_off.rb"]
 # NScripter: Ruby only, in mrbgem.rake's load order
-closed_srcs += %w[nscr archive save plugin interpreter runtime menu].map { |f| "#{ROOT}/mruby-nscr/mrblib/#{f}.rb" }
+closed_srcs += %w[nscr archive save plugin interpreter lua runtime menu].map { |f| "#{ROOT}/mruby-nscr/mrblib/#{f}.rb" }
 # RPG Tsukuru Dante98 / Dante98 II: OpenDT's engines are native; this is their frame loop
 closed_srcs << "#{ROOT}/mruby-dante98/mrblib/dante98.rb"
 # the XP module: rgss_library.rb without the fill-ins for mruby (Errno, Module, Time, String, Dir): the runtime has its
@@ -104,7 +104,7 @@ xp_srcs = [enum_rb] + external + Dir["#{ROOT}/mruby-rgss/mrblib/*.rb"].sort +
 # each world's lowering is given the natives of the gems its engines start (the XP engine starts none of MV/MZ's or
 # WOLF's)
 xp_native_dirs = %w[3rd/mruby-stringio 3rd/mruby-marshal mruby-lcf mruby-rpg2k]
-native_dirs = xp_native_dirs + %w[mruby-mvjs mruby-wolf mruby-dante98]
+native_dirs = xp_native_dirs + %w[mruby-mvjs mruby-wolf mruby-dante98 mruby-nscr]
 # the desktop's own: the terminal displays stay (src/main.cxx offers them), the TTS is the real one (src/voicevox_tts.cxx
 # installs a backend), the PSP and M5Stack backends go
 gem_srcs_of = lambda do |dirs|
@@ -344,6 +344,7 @@ File.write(init, <<~C)
   void mrb_mruby_mvjs_gem_init(mrb_state *M);
   void mrb_mruby_wolf_gem_init(mrb_state *M);
   void mrb_mruby_dante98_gem_init(mrb_state *M);
+  void mrb_mruby_nscr_gem_init(mrb_state *M);
   /* the engine family this process runs: 1 the closed world, 2 the XP engine. The two number their methods alike, so
      only one may run (scripts/mrbbc/xp_world.cxx's mrbbc_user_call). */
   static int family;
@@ -381,6 +382,7 @@ File.write(init, <<~C)
     run_world(M);
   }
   void rpg_maker_init_nscr_gem(mrb_state *M) {
+    mrb_mruby_nscr_gem_init(M);
     run_world(M);
   }
   void rpg_maker_init_rpgxp_gem(mrb_state *M) {
@@ -403,6 +405,13 @@ defines += ["-DNFCAST_RB_TRAMPOLINES=#{WASM ? 2048 : 8192}", "-DNFCAST_RB_ROOT=#
             "-DXP_BLOCKS=#{count.call('b')}"]
 cxx_srcs += [File.join(ROOT, 'scripts/mrbbc/xp_world.cxx'), File.join(ROOT, 'scripts/mrbbc/lcf_modfn.cxx'), File.join(nfcast, 'nfcast_rb.cpp')]
 cxx_srcs += Dir[File.join(nfcast_js, '*.cpp')].sort
+# NScripter's Lua (mruby-nscr/src/nslua.cxx) is nfcxx's, without its compiling tiers
+nfcast_lua = File.join(NFCXX, 'lib/ast')
+includes += ["-I#{nfcast_lua}", "-I#{File.join(NFCXX, 'tools/lua54bc')}"]
+lua_srcs = %w[core ops parse nodes lib bytecode notier].map { |n| File.join(nfcast_lua, "nfcast_#{n}.cpp") }
+lua_srcs << File.join(NFCXX, 'tools/lua54bc/lua54_chunk.cpp')
+cxx_srcs += lua_srcs
+cxx20 = lua_srcs + [File.join(ROOT, 'mruby-nscr/src/nslua.cxx')]
 if WASM
   # the browser has no dlsym, and calls a pointer only with its callee's signature: the interpreter calls the runtime
   # through a table of it (nfcast_rb_static.hpp), written from mrbrt.h
@@ -435,7 +444,8 @@ world_opt = ENV.fetch('RPGMAKER_MRBBC_WORLD_OPT', WASM ? '-Os' : '-O1')
 cxx_srcs.uniq.each_with_index do |src, i|
   obj = File.join(work, "#{i}_#{File.basename(src)}.o")
   objects << obj
-  jobs << [*CXX, '-std=gnu++17', opt, '-w', *defines, *includes, '-c', src, '-o', obj]
+  std = cxx20.include?(src) ? '-std=gnu++20' : '-std=gnu++17'
+  jobs << [*CXX, std, opt, '-w', *defines, *includes, '-c', src, '-o', obj]
 end
 c_srcs.each_with_index do |src, i|
   obj = File.join(work, "c#{i}_#{File.basename(src)}.o")

@@ -931,6 +931,19 @@ assert "RGSS::Bitmap _warp_blt draws a part of a picture in perspective" do
   half._warp_blt(src, 1, 1, 2, 2, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0)
   assert_equal 255, at.call(half, 0, 0)[0]
   assert_equal [0, 0, 0, 0], at.call(half, 1, 0)
+  # Its edge pixels reach its edge: nothing outside is mixed in.
+  wide = RGSS::Bitmap.new(8, 2)
+  wide._warp_blt(src, 1, 1, 4, 2, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0)
+  assert_equal [[255, 0, 0, 255], [0, 255, 0, 128]], [at.call(wide, 0, 0), at.call(wide, 7, 1)]
+  # Nearest: whole pixels of the source, whatever the size.
+  big = RGSS::Bitmap.new(8, 4)
+  big._warp_blt(src, 1, 1, 4, 2, 0.5, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0, true)
+  assert_equal [[255, 0, 0, 255], [0, 255, 0, 128]], [at.call(big, 3, 3), at.call(big, 4, 0)]
+  big._warp_blt(src, 1, 1, 4, 2, 4.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0, true)
+  assert_equal [[0, 255, 0, 128], [0, 0, 0, 0]], [at.call(big, 0, 0), at.call(big, 1, 0)]
+  # A depth row of x - 3: the pixels whose middle is 2 to 4 across.
+  big._warp_blt(src, 0, 0, 1, 1, 0.1, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 1.0, 0.5, 2.0, true, 1.0, 0.0, -3.0)
+  assert_equal [0, 0, 255, 255, 0, 0], (0...6).map { |x| at.call(big, x, 1)[3] }
 end
 
 assert "RGSS::Bitmap _mesh_blt draws triangles by their depth" do
@@ -1507,6 +1520,44 @@ assert "RGSS._pgothic_widths gives the fallback font MS PGothic's widths" do
   end
 end
 
+assert "RGSS::Font::SHINONOME and explicit Font#path / font arg override default_path" do
+  assert_equal "builtin:shinonome", RGSS::Font::SHINONOME
+  path = RGSS.default_font_path
+  if path
+    saved = RGSS::Font.default_path
+    begin
+      RGSS::Font.default_path = path
+      b = RGSS::Bitmap.new(64, 64)
+
+      # Explicit shinonome placeholder ignores Font.default_path.
+      shin = RGSS::Font.new
+      shin.path = RGSS::Font::SHINONOME
+      shin.size = 12
+      s12 = b.text_size("Hi", shin).height
+      shin.size = 40
+      s40 = b.text_size("Hi", shin).height
+      assert_equal s12, s40
+
+      # Explicit TTF path on a Font object works even when default_path is SHINONOME.
+      RGSS::Font.default_path = RGSS::Font::SHINONOME
+      ttf = RGSS::Font.new
+      ttf.path = path
+      ttf.size = 12
+      t12 = b.text_size("Hi", ttf).height
+      ttf.size = 40
+      t40 = b.text_size("Hi", ttf).height
+      assert_true t40 > t12
+
+      # Passing an explicit Font to draw_text (both forms) works without mutating bitmap.font.
+      orig_font = b.font
+      assert_equal b, b.draw_text(0, 0, 64, 40, "Hi", 0, ttf)
+      assert_equal b, b.draw_text(RGSS::Rect.new(0, 0, 64, 40), "Hi", 1, shin)
+      assert_equal orig_font, b.font
+    ensure
+      RGSS::Font.default_path = saved
+    end
+  end
+end
 assert "RGSS::Bitmap#draw_text honours every Font attribute without error" do
   b = RGSS::Bitmap.new(80, 24)
   b.font.bold = true
@@ -1523,7 +1574,7 @@ end
 # mruby-rgss/src/lib.cxx), so a subclass's reader override is not called.
 class FontReadTracker < RGSS::Font
   attr_reader :seen
-  %i[name size bold italic outline shadow color out_color].each do |m|
+  %i[name path size bold italic outline shadow color out_color].each do |m|
     define_method(m) { (@seen ||= []) << m; instance_variable_get(:"@#{m}") }
   end
 end

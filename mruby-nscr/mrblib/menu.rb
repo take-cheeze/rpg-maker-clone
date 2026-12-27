@@ -42,7 +42,8 @@ class NScripter
       @index = 0
       @heading = title.empty? ? [] : [title]
       @heading += text.split("\n")
-      @rows = [[labels[0], true], [labels[1], false]]
+      @rows = [[labels[0], true]]
+      @rows << [labels[1], false] if labels.size > 1
       @sprite.visible = true
       draw
     end
@@ -214,6 +215,86 @@ class NScripter
         font.color = Screen.color(colour)
         b.draw_text(0, top + i * row_height, @w, row_height, row[0], 1)
       end
+    end
+  end
+
+  # The box of a `textfield` or `input` (wait, see NScr::Interpreter#run).
+  # Enter ends it.
+  class Field
+    BLINK = 30
+
+    attr_reader :text
+
+    def initialize(viewport, wait, width, height)
+      _kind, @text, @title, rect, font, @limit = wait
+      # as a Windows font has it, the width is a half-width character's
+      @fw, @fh = font.nil? ? [12, 24] : font
+      @fh = 1 if @fh < 1
+      # `input` has no place of its own
+      rect = [width / 4, height / 2 - @fh, width * 3 / 4, height / 2 + 4] if rect.nil?
+      @w = [rect[2] - rect[0], 4].max
+      @h = [rect[3] - rect[1], 4].max
+      @top = @title.nil? ? 0 : @fh + 8
+      @sprite = RGSS::Sprite.new(viewport)
+      @sprite.z = TEXT_Z + 100
+      @sprite.x = rect[0]
+      @sprite.y = rect[1] - @top
+      @sprite.bitmap = RGSS::Bitmap.new(@w, @h + @top)
+      @frames = 0
+      draw
+    end
+
+    # One frame, with what was typed in it; true once Enter ended the text.
+    def update(typed)
+      NScr.utf8_chars(typed).each do |c|
+        return true if c == "\n"
+        chars = NScr.utf8_chars(@text)
+        if c == "\b"
+          @text = chars[0, chars.size - 1].join unless chars.empty?
+        elsif @limit <= 0 || chars.size < @limit
+          @text += c
+        end
+      end
+      @frames = typed.empty? ? @frames + 1 : 0
+      draw if @frames % BLINK == 0
+      false
+    end
+
+    def dispose
+      @sprite.bitmap.dispose
+      @sprite.dispose
+    end
+
+    private
+
+    def draw
+      out = @sprite.bitmap
+      out.fill_rect(0, 0, @w, @h + @top, RGSS::Color.new(0, 0, 0, 255))
+      out.fill_rect(1, @top + 1, @w - 2, @h - 2, RGSS::Color.new(255, 255, 255, 255))
+      out.font.size = @fh
+      out.font.bold = false
+      unless @title.nil?
+        out.font.color = RGSS::Color.new(255, 255, 255, 255)
+        out.draw_text(4, 0, @w - 4, @top, @title)
+      end
+      # the end of a text longer than the box stays in sight
+      chars = NScr.utf8_chars(@text)
+      room = [(@w - 6) / [@fw, 1].max, 1].max
+      from = chars.size
+      used = 0
+      while from > 0 && used + NScr.cell_width(chars[from - 1]) <= room
+        from -= 1
+        used += NScr.cell_width(chars[from])
+      end
+      out.font.color = RGSS::Color.new(0, 0, 0, 255)
+      x = 2
+      y = @top + (@h - @fh) / 2
+      while from < chars.size
+        out.draw_text(x, y, @fw * 2, @fh, chars[from])
+        x += NScr.cell_width(chars[from]) * @fw
+        from += 1
+      end
+      out.fill_rect(x, @top + 3, 1, @h - 6, out.font.color) if (@frames / BLINK).even?
     end
   end
 end

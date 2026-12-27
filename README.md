@@ -889,6 +889,9 @@
 - In a button wait the wheel, the keys a script asks for (`getenter`,
   `getcursor`, ..) and its time limit (`btntime`) answer too; at a click wait
   the wheel turned up opens the pages already read.
+- `textfield` and `input` take typed text; Enter ends them.
+- A game's `system.lua` (NSLua) runs, without its direct drawing functions
+  (`NSD...`).
 - Auto mode (`automode`) starts from the game's menu; any input ends it.
 - Plugin DLLs (`exec_dll`, `setlayer`, DLL effects) run in an external host that
   you turn on, or are answered from a `dll.txt` ([docs/nscr-dll.md](docs/nscr-dll.md)).
@@ -1152,20 +1155,22 @@
   stage: node transforms, textures and base colours, drawn in software with a
   depth buffer. `renpy.texture` shows the bare texture; the game's own model
   shaders do not run, and a plain light stands in. Animations, skins, morph targets,
-  sparse accessors and Draco or meshopt compression are not supported, and
-  models do not work inside screens. A
+  sparse accessors and Draco or meshopt compression are not supported. A
   `Transform(...)` object used as an image takes the 3D
-  properties too, drawn on its own: it does not see the layer's camera, what
-  leaves its box is cut, and `additive` and `blend` count only on the outermost one.
+  properties and `nearest` too, seen by the layer's camera; as in Ren'Py, one tilted with no
+  `perspective` around it shows only where it meets the screen's plane. Its
+  `additive` and `blend` count only on the outermost one.
   ATL also takes `xysize`, `maxsize`, `fit`, `corner1`/`corner2`,
   `xtile`/`ytile`, `xpan`/`ypan`, `fps`, `additive`, `blend` ("normal", "add",
-  "multiply", "min", "max") and `nearest`, which a tilted image ignores.
-  Splines (`knot`) work; `clockwise` and `circles` do not. Several transforms
-  in one `at` clause wrap each other.
+  "multiply", "min", "max") and `nearest`.
+  Splines (`knot`) and circular motion (`clockwise`, `counterclockwise`,
+  `circles`, `anchorangle`/`anchorradius` around `anchoraround`) work. Several
+  transforms in one `at` clause wrap each other.
   In a screen, `at` takes any of this on a displayable or the whole screen,
   also as an `at transform:` block, with `on show`/`hide`/`hover`/`idle`; the
-  mouse hits a button where it is drawn. The 3D stage, `contains` and
-  displayable steps are not drawn there.
+  mouse hits a button where it is drawn. A transform with `perspective` is a
+  camera for what is inside it: without one a tilted picture shows only the line
+  where it crosses the screen, as in Ren'Py, and a model nothing.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn and fade the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.

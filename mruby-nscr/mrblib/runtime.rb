@@ -17,7 +17,7 @@ class NScripter
     RGSS::Graphics.frame_rate = FRAME_RATE
     RGSS.window_title = File.basename(@dir)
     RGSS::Font.default_path ||= RGSS.default_font_path
-    archives = NScr::Archive.open_all(@dir, @script.key_table)
+    @archives = archives = NScr::Archive.open_all(@dir, @script.key_table)
     archives.each do |a|
       $stderr.puts "[NSCR-ARCHIVE] #{File.basename(a.path)}: #{a.entries.size} entries"
     end
@@ -36,10 +36,17 @@ class NScripter
     @wait_until = 0
     @choice = 0
     @mouse_was_down = false
+    @right_was_down = false
+    # what NSGetClick answers next: left up, right up, wheel, left down, right down
+    @clicks = [false, false, 0, false, false]
+    @lua = false
     @done = false
     @hits = {}
+    # the text field being typed into
+    @field = nil
     @button_from = 0
     @auto_from = 0
+    start_lua
   end
 
   def start
@@ -58,7 +65,72 @@ class NScripter
     RGSS::Graphics.update
   end
 
+  # ---- what the NS.. functions of Lua ask (NScr::Interpreter#start_lua) ----
+
+  # A file of the game's folder or its archives, or nil.
+  def read_file(name)
+    path = NScr.find_file(@dir, name)
+    return File.open(path, "rb") { |f| f.read } unless path.nil?
+    @archives.each { |a| return a.read(name) unless a.entry(name).nil? }
+    nil
+  end
+
+  # [archive, offset, size]; a loose file has only its name.
+  def file_info(name)
+    return [name, 0, 0] unless NScr.find_file(@dir, name).nil?
+    @archives.each do |a|
+      e = a.entry(name)
+      return [File.basename(a.path), e.offset, e.size] unless e.nil?
+    end
+    nil
+  end
+
+  def take_clicks
+    out = @clicks
+    @clicks = [false, false, 0, false, false]
+    out
+  end
+
+  # Those KEY_CODES has no name for.
+  LUA_KEYS = { "CTRL" => 17, "ENTER" => 13 }.freeze
+
+  def key_down?(name)
+    name = name.upcase
+    vk = LUA_KEYS[name] || KEY_CODES[name]
+    vk = VK_F1 + name[1, 2].to_i - 1 if vk.nil? && name.size > 1 && name.start_with?("F")
+    vk = name.getbyte(0) if vk.nil? && name.bytesize == 1
+    !vk.nil? && vk_down?(vk)
+  end
+
+  # Once what the script did to the sprite is done.
+  def sprite_size(no, second)
+    apply_ops
+    @screen.sprite_size(no, second)
+  end
+
   private
+
+  # Runs the game's system.lua, if it has one.
+  def start_lua
+    return if read_file("system.lua").nil?
+    $stderr.puts "[NSCR-LUA] system.lua"
+    @lua = true
+    begin
+      @interp.start_lua(NSLua, self)
+    rescue NScr::Error => e
+      $stderr.puts "[NSCR] system.lua: #{e.message}"
+    end
+  end
+
+  def note_clicks(down)
+    right = vk_down?(2)
+    @clicks[0] = true if @mouse_was_down && !down
+    @clicks[1] = true if @right_was_down && !right
+    @clicks[2] += RGSS::Input.scroll_y
+    @clicks[3] = true if down && !@mouse_was_down
+    @clicks[4] = true if right && !@right_was_down
+    @right_was_down = right
+  end
 
   def now_ms
     @frames * 1000 / FRAME_RATE
@@ -66,11 +138,14 @@ class NScripter
 
   def update
     @frames += 1
+    # the first Input.update is when a backend says whether it has typed text
+    return if @frames == 1
     @interp.clock_ms = now_ms
     @interp.skipping = skipping?
     @screen.update
     down = RGSS::Input.mouse_pressed?
     clicked = down && !@mouse_was_down
+    note_clicks(down) if @lua
     @mouse_was_down = down
     @interp.mouse_down = down
     @interp.release_key unless @interp.last_key.empty? || held?(@interp.last_key, down)
@@ -78,10 +153,15 @@ class NScripter
     @interp.mouse_y = RGSS::Input.mouse_y || 0
     cancel = cancel?
     return update_menu(clicked, cancel) if @menu.open?
+    return update_field unless @field.nil?
     # any input takes auto mode off, and does what it does besides
     @interp.auto = false if @interp.auto && (clicked || cancel || confirm?)
     begin_wait if @wait.nil?
-    return if @wait.nil? || @menu.open?
+    return if @wait.nil? || @menu.open? || !@field.nil?
+    if @lua
+      @interp.lua_animate
+      apply_ops
+    end
     if cancel && @wait[0] == :click && @wait[2]
       @interp.ret_int = 0
       answer
@@ -124,6 +204,7 @@ class NScripter
     when :bexec
       update_bexec(clicked, cancel)
     when :end
+      @interp.lua_notify("end")
       $stderr.puts "[NSCR-END]"
       @done = true
     else
@@ -239,6 +320,28 @@ class NScripter
     @wait = nil
   end
 
+  # Without a backend that delivers text the field could never be left.
+  def begin_field
+    @skip = false
+    @screen.show_now
+    $stderr.puts "[NSCR-INPUT] #{@wait[1]}"
+    if !@auto && RGSS::Input.text_host?
+      @field = Field.new(@screen.viewport, @wait, @script.width, @script.height)
+      return
+    end
+    $stderr.puts "[NSCR] no typed text here; the field keeps its text" unless @auto
+    @interp.answer_text(@wait[1])
+    @wait = nil
+  end
+
+  def update_field
+    return unless @field.update(RGSS::Input.text)
+    @interp.answer_text(@field.text)
+    @field.dispose
+    @field = nil
+    @wait = nil
+  end
+
   def trapped?(clicked)
     @interp.trap? && (@auto || clicked || confirm?)
   end
@@ -280,8 +383,11 @@ class NScripter
         @interp.answer_dialog(false)
         @wait = nil
       else
-        @menu.ask(@wait[1], @wait[2], @wait[3] ? %w[OK キャンセル] : %w[はい いいえ])
+        labels = @wait[3] ? %w[OK キャンセル] : %w[はい いいえ]
+        @menu.ask(@wait[1], @wait[2], @wait[3] == :ok ? %w[OK] : labels)
       end
+    when :textfield
+      begin_field
     when :select
       @skip = false
       rows = @wait[1]
@@ -339,7 +445,11 @@ class NScripter
     return mouse_down if name == "LCLICK"
     vk = KEY_CODES[name]
     vk = name.getbyte(0) if vk.nil? && name.bytesize == 1
-    return false if vk.nil? || !RGSS.respond_to?(:_vkey)
+    !vk.nil? && vk_down?(vk)
+  end
+
+  def vk_down?(vk)
+    return false unless RGSS.respond_to?(:_vkey)
     bits = RGSS._vkey(vk, false)
     !bits.nil? && bits >= 0 && (bits & 1) != 0
   end
@@ -1424,6 +1534,14 @@ class NScripter
       sprite.visible = visible
       @sprites[no] = [sprite, cells]
       $stderr.puts "[NSCR-LSP] #{no} #{spec} #{image.width / cells}x#{image.height} at #{x},#{y}"
+    end
+
+    # [width, height, cells], or nil without such a sprite.
+    def sprite_size(no, second)
+      sprite = second ? @sprites2[no] : (@sprites[no] || [nil])[0]
+      return nil if sprite.nil?
+      rect = sprite.src_rect
+      [rect.width, rect.height, sprite.bitmap.width / rect.width]
     end
 
     # v: [spec, x, y, scale x, scale y, angle, alpha, blend, shown] of lsp2.

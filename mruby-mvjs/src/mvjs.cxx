@@ -44,6 +44,7 @@
 #include "mvgl.hxx"
 #include "mvhost.hxx"
 #include "rgss_bitmap.hxx"
+#include "rgss_pixel_rows.hxx"
 
 namespace {
 
@@ -882,23 +883,7 @@ mrb_value present_rgba_onto_bitmap(mrb_state* mrb,
     const int row = bottom_up ? ch - 1 - y : y;
     const uint8_t* s = src + static_cast<size_t>(row) * cw * 4;
     uint8_t* d = dst + static_cast<size_t>(y) * bw * 4;
-    // Two pixels to a word: GCC's -O2 does not vectorize a loop by the pixel.
-    const uint64_t low = 0x000000ff000000ffull;
-    int x = 0;
-    for (; x + 2 <= w; x += 2) {
-      uint64_t p;
-      std::memcpy(&p, s + static_cast<size_t>(x) * 4, 8);
-      p = (p & ~(low | low << 16)) | (p >> 16 & low) | (p & low) << 16;
-      std::memcpy(d + static_cast<size_t>(x) * 4, &p, 8);
-    }
-    if (x < w) {
-      s += static_cast<size_t>(x) * 4;
-      d += static_cast<size_t>(x) * 4;
-      d[0] = s[2];  // B
-      d[1] = s[1];  // G
-      d[2] = s[0];  // R
-      d[3] = s[3];  // A
-    }
+    rgss::swap_red_blue(d, s, w);
   }
   rgss::bitmap_mark_dirty(mrb, bmp);
   return mrb_true_value();

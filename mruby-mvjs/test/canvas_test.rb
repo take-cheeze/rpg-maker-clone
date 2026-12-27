@@ -490,6 +490,26 @@ assert 'MV canvas measureText: a font shorthand without "GameFont" always uses '
   )
 end
 
+assert 'MV canvas __mv_fontRegister binds named FontFace families' do
+  assert_equal false, MV::JS.eval("__mv_fontRegister('rmmz-missing', 'url(/no/such/font.ttf)')")
+  path = RGSS.default_font_path
+  if path
+    ok = MV::JS.eval("__mv_fontRegister('rmmz-numberfont', 'url(#{path})')")
+    assert_equal true, ok
+    w_named = MV::JS.eval(
+      "var c=document.createElement('canvas').getContext('2d'); " \
+      "c.font='40px rmmz-numberfont, sans-serif'; c.measureText('12345').width"
+    )
+    assert_true w_named > 0 && w_named != 100.0,
+                "expected registered rmmz-numberfont to measure with real metrics (got #{w_named})"
+    # Generic unregistered families still use the rough estimate.
+    assert_equal 100.0, MV::JS.eval(
+      "var c=document.createElement('canvas').getContext('2d'); " \
+      "c.font='40px sans-serif'; c.measureText('12345').width"
+    )
+  end
+end
+
 assert 'MV canvas gradientFillRect interpolates colours across the rect' do
   # A horizontal red -> blue gradient over a 4px-wide rect (as MV's
   # Bitmap.gradientFillRect drives for gauges). The left edge should be

@@ -1195,6 +1195,35 @@ assert "Renpy::ATL places by angle and radius around a point" do
   assert_equal [50, 0], back.sprite[0, 2]
 end
 
+assert "Renpy::ATL moves in circles" do
+  assert_equal [:interp, "linear", 2.0, [["xpos", 5]], "linear 2.0 xpos 5 clockwise circles 3", [], ["clockwise", 3]],
+               Renpy::ATL.parse_line("linear 2.0 xpos 5 clockwise circles 3")
+  assert_nil Renpy::ATL.parse_line("linear 2.0 clockwise circles")
+  # The places Ren'Py 8.5.2 gives at a tenth of a second.
+  at = lambda do |lines, times|
+    instrs, bad = Renpy::ATL.parse(lines.each_with_index.map { |l, i| [i + 1, 4, l] })
+    assert_equal [], bad
+    pl = Renpy::ATL.new(instrs, "e", 1280, 720, 100, 60)
+    now = 0.0
+    times.map do |t|
+      pl.advance(t - now)
+      now = t
+      pd = pl.placed(100, 60, true)
+      [pd["xpos"], pd["ypos"], Renpy::ATL.in_box(pd["xanchor"], 100), Renpy::ATL.in_box(pd["yanchor"], 60)].map { |v| v.round }
+    end
+  end
+  assert_equal [[1280, 0, 50, 30], [752, 1036, 52, 29], [0, -1280, 38, 30], [1280, 0, 50, 0]],
+               at.call(["xalign 1.0 yalign 0.0", "anchor (0.5, 0.5)", "linear 2.0 yalign 0.0 clockwise circles 3"], [0.0, 0.1, 0.5, 2.0])
+  # An angle alone goes the short way round, counterclockwise the other.
+  short = ["anchor (0, 0) around (640, 360) angle 30 radius 100", "linear 1.0 angle 350"]
+  assert_equal [[657, 262, 0, 0], [623, 262, 0, 0]], at.call(short, [0.5, 1.0])
+  long = ["anchor (0, 0) around (640, 360) angle 350 radius 100", "linear 1.0 angle 30 counterclockwise"]
+  assert_equal [[623, 458, 0, 0], [690, 273, 0, 0]], at.call(long, [0.5, 1.0])
+  # An anchor in pixels round a point that is a fraction.
+  assert_equal [[640, 360, 150, 30], [640, 360, 50, 130]],
+               at.call(["pos (640, 360) anchorradius 100 anchorangle 90", "linear 1.0 anchorangle 180"], [0.0, 1.0])
+end
+
 assert "Renpy::ATL reads function, contains and in-line displayables" do
   assert_equal [:function, "mod.slide"], Renpy::ATL.parse_line("function mod.slide")
   assert_equal [:child, "a.png"], Renpy::ATL.parse_line('contains "a.png"')
@@ -1952,6 +1981,42 @@ assert "A whole screen takes a transform, and the players outlive a layout" do
   g.settle
   assert_equal 30, g.x
   assert_equal [30, 5], [lay.call[0].tf.x, lay.call[0].x]
+end
+
+assert "A screen's 3D transforms stand under a camera that keeps its own place" do
+  src = "screen s():\n    text \"ab\" at Transform(yrotate=90), Transform(perspective=(100, 600, 3000), xpos=5, rotate=9), " \
+        "Transform(xpos=40)\n"
+  tilt = element_items(src, {})[0][0].tf
+  cam = tilt.parent
+  assert_equal [false, true, false], [tilt, cam, cam.parent].map { |g| g.camera? }
+  assert_equal [0, 40], [cam.x, cam.parent.x]
+  # `rotate` turns a camera's view, not its box.
+  assert_equal [20, 28], [cam.w, cam.h]
+  # Edge on: both ends of the picture are over its middle, 10 px apart in depth.
+  st = Renpy::Stage
+  m = tilt.stand([100, 600, 3000], {})[0]
+  a = st.point(st.plane(m, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), 0, 14).map { |v| v.round(3) }
+  assert_equal [10.0, 14.0, 1.0], a
+  assert_equal 10.0, m[11].abs.round(3)
+end
+
+assert "contains blocks and displayable steps take the place of a screen's child" do
+  src = "transform two:\n    contains:\n        \"#f00\"\n        xysize (30, 20)\n        xpos 7\n    contains:\n" \
+        "        \"cat\"\n        zoom 0.5\ntransform later:\n    \"cat\"\n    pause 1.0\n    \"dog\"\n" \
+        "screen s():\n    text \"old\" at two\n    text \"old\" at later\n"
+  sc = Renpy::Script.parse(src)
+  ctx = { measure: SCREEN_CTX[:measure], image: ->(n) { { "cat" => [10, 12], "dog" => [40, 50],  }[n] },
+          store: {}, screens: sc.screens, timers: [], keys: [], transforms: sc.transforms, scroll: {} }
+  lay = -> { Renpy.screen_layout(sc.screens["s"], Renpy::ScreenScope.new({}, {}, {}), ctx, 1280, 720) }
+  a, b, c = lay.call
+  assert_equal [:cdd, "cat", "cat"], [a.kind, b.text, c.text]
+  assert_equal [7, 30, 20], [a.tf.x, a.tf.w, a.tf.h]
+  assert_equal [5, 6], [b.tf.w, b.tf.h]
+  assert_equal [1280, 720], [a.tf.parent.w, a.tf.parent.h]
+  assert_equal [10, 12], [c.tf.w, c.tf.h]
+  c.tf.player.advance(1.1)
+  c = lay.call[2]
+  assert_equal ["dog", 40, 50], [c.text, c.tf.w, c.tf.h]
 end
 
 assert "screen text wraps to its room through ctx[:wrap]" do
@@ -2780,6 +2845,15 @@ assert "Renpy::ATL#resize tiles the child at its new size" do
   assert_equal [120, 40, [[0, 0], [60, 0]]], pl.layout
 end
 
+assert "Renpy::ATL reads a warper's properties from a block" do
+  lines = [[1, 4, "linear 1.0 zoom 2.0:"], [2, 8, "xpos 100 ypos 50"], [3, 8, "pass"], [4, 8, "alpha 0.5"], [5, 4, "ease 0.5:"], [6, 8, "xpos 0"],
+           [7, 4, "repeat"]]
+  flat = [[1, 4, "linear 1.0 zoom 2.0 xpos 100 ypos 50 alpha 0.5"], [5, 4, "ease 0.5 xpos 0"], [7, 4, "repeat"]]
+  assert_equal Renpy::ATL.parse(flat), Renpy::ATL.parse(lines)
+  assert_equal [], Renpy::ATL.parse(lines)[1]
+  assert_equal [[1, "linear 1.0 bogus 3"]], Renpy::ATL.parse([[1, 4, "linear 1.0:"], [2, 8, "bogus 3"]])[1]
+end
+
 assert "Renpy::Nest gives the stage the inner culling and all of the zoom" do
   nest = Renpy::Nest.new(["zoom 2.0", 'gl_cull_face "cw" zoom 0.5', 'gl_cull_face "ccw"'].map do |t|
     Renpy::ATL.new(Renpy::ATL.parse([[1, 4, t]])[0], "e", 1280, 720, 200, 100)
@@ -2848,11 +2922,38 @@ assert "Renpy::Nest puts one transform around another" do
   assert_equal false, n.advance(0.6).hiding?
 end
 
+assert "Renpy::Nest draws a contains child through the transforms around it" do
+  pl = lambda do |text, w = 200, h = 100, from = "topleft"|
+    Renpy::ATL.new(Renpy::ATL.parse(text.split("\n").each_with_index.map { |l, i| [i + 1, l[/\A */].size, l.strip] })[0], "e", 1280, 720, w, h, from)
+  end
+  at = lambda do |kid|
+    last = kid.passes(200, 100).last
+    [[0, 0], [last[:w], last[:h]]].flat_map { |x, y| Renpy::Stage.point(Renpy::Stage.plane(last[:m], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), x, y)[0, 2] }.map { |v| v.round(3) }
+  end
+  # The child stands in a box as big as the screen, which its parent moves.
+  outer = Renpy::Nest.new([pl.call("contains:\n  \"a\"", 200, 100, "default"), pl.call("zoom 0.5 alpha 0.5 additive 0.5")]).advance(0.0)
+  kid = Renpy::Nest.new([pl.call("pos (100, 60) alpha 0.5")], outer).advance(0.0)
+  assert_equal [370.0, 390.0, 470.0, 440.0], at.call(kid)
+  assert_equal [0.25, 0.5], [kid.alpha, kid.additive]
+  # A cut is a part of that box, also by a transform further out.
+  cut = Renpy::Nest.new([pl.call("contains:\n  \"a\""), pl.call("crop (0.0, 0.0, 0.125, 0.5)")]).advance(0.0)
+  assert_equal [100.0, 60.0, 160.0, 160.0], at.call(Renpy::Nest.new([pl.call("pos (100, 60)")], cut).advance(0.0))
+  # xysize is also the size the box has, and here what it is drawn at.
+  sized = Renpy::Nest.new([pl.call("contains:\n  \"a\""), pl.call("zoom 0.5"), pl.call("xysize (300, 200)")]).advance(0.0)
+  assert_equal [300, 200], sized.room
+  small = Renpy::ATL.new([[:set, [["xpos", 0.5]]]], "e", *sized.room, 200, 100, "topleft")
+  assert_equal [150.0, 0.0, 350.0, 100.0], at.call(Renpy::Nest.new([small], sized).advance(0.0))
+  # Boxes in boxes.
+  twice = Renpy::Nest.new([pl.call("zoom 0.5")], Renpy::Nest.new([pl.call("zoom 0.5 xpos 100")]).advance(0.0))
+  assert_equal [100.0, 0.0, 150.0, 25.0], at.call(Renpy::Nest.new([pl.call("pass")], twice.advance(0.0)).advance(0.0))
+end
+
 assert "Renpy::ATL runs a property through its knots" do
   play = lambda do |text, t|
     ins, bad = Renpy::ATL.parse([[1, 4, text]])
     assert_equal [], bad
-    Renpy::ATL.new(ins, "e", 1000, 1000, 0, 0, "topleft").advance(0.0).advance(t).box_origin(0, 0)
+    pd = Renpy::ATL.new(ins, "e", 1000, 1000, 0, 0, "topleft").advance(0.0).advance(t).placed(0, 0, true)
+    [pd["xpos"], pd["ypos"]]
   end
   assert_equal [100.0, 0.0], play.call("linear 1.0 xpos 200", 0.5)
   assert_equal [150.0, 50.0], play.call("linear 1.0 pos (200, 0) knot (200, 100)", 0.5)
@@ -3579,18 +3680,51 @@ assert "A Transform object shapes its child as ATL does, and stands it in 3D" do
   assert_equal [[-5, 0], [15, 0]], r.call("pan")[:blits].map { |b| b[1..] }
   assert_equal [-2.0, 1.0], r.call("flip")[:zoom]
   # Leaning back halves the height about the middle, with no camera.
-  m, = r.call("lie")[:warp]
+  map = lambda { |n| Renpy::Stage.plane(r.call(n)[:stand][0], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]) }
+  m = map.call("lie")
   assert_equal [[20.0, 2.5, 1.0], [20.0, 7.5, 1.0]], [0, 10].map { |y| Renpy::Stage.point(m, 20, y).map { |v| v.round(3) } }
   assert_equal [true, [nil, 0.5], [10, 0.0], nil], [r.call("lie")[:add], *%w[lie dark off].map { |n| lib.blending(st[n]) }]
-  assert_equal [true, false], [r.call("away")[:warp].nil?, r.call("seen")[:warp].nil?]
-  assert_equal [5.0, 0.0, 1.0], Renpy::Stage.point(r.call("off")[:warp][0], 0, 0)
+  assert_equal [true, false], %w[away seen].map { |n| Renpy::Stage.culled?(r.call(n)[:cull], map.call(n)) }
+  assert_equal [5.0, 0.0, 1.0], Renpy::Stage.point(map.call("off"), 0, 0)
   # A camera half the distance nearer sees twice the size; its place is its view's.
-  x, y, w = Renpy::Stage.point(r.call("cam")[:warp][0], 13, 5)
+  x, y, w = Renpy::Stage.point(map.call("cam"), 13, 5)
   assert_equal [10.0, 5.0, 0.5], [(x / w).round(3), (y / w).round(3), w.round(3)]
   assert_equal [0, 0, 0, 0, 0, 0], lib.placement(st["cam"])
   r.call("slow", 0.3)
   assert_equal 25, st["slow"].data[:props]["xoffset"]
   assert_equal :python, Renpy.displayable_spec(nil, 'Transform("a.png", fit="contain")', 0)[0]
+end
+
+assert "A Transform object inside others is drawn through all their matrices" do
+  st = widget_store(<<~PY)
+    a = Solid("#f00", xsize=20, ysize=10)
+    lean = Transform(a, zpos=5, xoffset=0)
+    box = Fixed(Transform(a, matrixtransform=OffsetMatrix(-30, 0, 7)), xysize=(40, 40))
+    big = Transform(box, zoom=2.0)
+    left = Transform(box, xzoom=-1.0)
+    turn = Transform(box, rotate=90)
+    near = Transform(a, nearest=True)
+    far = Transform(near, nearest=False)
+    flat = Transform(a, zoom=2.0)
+  PY
+  painter = RenpyVN::Painter
+  r = lambda { |n| Renpy::PyLib.render(st[n], 100, 80, 0.0, st) }
+  assert_equal [true, true, false, false], %w[big lean near flat].map { |n| painter.stands?(r.call(n)) }
+  assert_equal [true, true, true, false], %w[big near far flat].map { |n| painter.space?(r.call(n)) }
+  assert_equal [true, false], %w[near far].map { |n| r.call(n).data[:nearest] }
+  span = lambda do |n|
+    pts = painter.spread(r.call(n), Renpy::Stage::IDENTITY)
+    [0, 1].flat_map { |i| pts.map { |q| (q[i] / q[2]).round }.minmax }
+  end
+  # Nothing is cut at a box: the moved picture is left of its Fixed.
+  assert_equal [-30, -10, 0, 10], span.call("box")
+  assert_equal [-60, -20, 0, 20], span.call("big")
+  assert_equal [110, 130, 0, 10], span.call("left")
+  m = Renpy::Stage.mul(Renpy::Stage.rotate(0, 45, 0), Renpy::Stage.offset(-10, 0, 0))
+  q = Renpy::Stage.heights(m, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+  inv = Renpy::Stage.inverse(Renpy::Stage.plane(m, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]))
+  # Turned by 45 degrees a picture is as far off the plane as from the middle.
+  assert_equal [-3.0, 0.0, 0.0], Renpy::Stage.depth_row(q, inv).map { |v| (v * 3).round(6) + 0.0 }
 end
 
 assert "image x = MyWidget() and show expression name a displayable" do

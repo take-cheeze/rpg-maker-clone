@@ -817,3 +817,240 @@ end
 assert "NScr.cell_width counts half-width katakana as one cell" do
   assert_equal [1, 2, 1], [NScr.cell_width("a"), NScr.cell_width("あ"), NScr.cell_width("ｱ")]
 end
+
+assert "textfield and input wait for typed text" do
+  src = NSCR_GAME + "mov $10,\"1\"\ntextfield $10,340,500,460,522,11,22,0\nif $10==\"137\" mov %1,1\n" \
+                    "input $2,\"name\",\"abc\",10,0\ninput $3,\"t\",5,1\ntextfield %1,1,2,3,4,5,6,0\nend\n"
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  assert_equal [:textfield, "1", nil, [340, 500, 460, 522], [11, 22], 0], interp.run
+  interp.answer_text("137")
+  assert_equal [:textfield, "abc", "name", nil, nil, 10], interp.run
+  interp.answer_text("x")
+  assert_equal [:textfield, "", "t", nil, nil, 5], interp.run
+  interp.answer_text("")
+  assert_equal [:end], interp.run
+  assert_equal [1, "137", "x", ""], [interp.num(1), interp.str(10), interp.str(2), interp.str(3)]
+end
+
+# Stands in for the Lua engine: its functions are procs, which call NS..
+# functions with #ns.
+class NScrFakeLua
+  def initialize(functions)
+    @functions = functions
+    @block = nil
+  end
+
+  def _lua_open(_names, &block)
+    @block = block
+  end
+
+  def _lua_run(_source, _name)
+    nil
+  end
+
+  def _lua_call(name, args)
+    function = @functions[name]
+    return nil if function.nil?
+    begin
+      [true, function.call(self, args)]
+    rescue RuntimeError => e
+      [false, e.message]
+    end
+  end
+
+  def ns(name, *args)
+    out = @block.call(name, args)
+    raise out if out.is_a?(String)
+    out[0]
+  end
+end
+
+class NScrLuaHost
+  def initialize(files)
+    @files = files
+  end
+
+  def read_file(name)
+    @files[name]
+  end
+
+  def file_info(_name)
+    nil
+  end
+
+  def key_down?(name)
+    name == "SPACE"
+  end
+
+  def take_clicks
+    [true, false, 0, false, false]
+  end
+
+  def sprite_size(no, _second)
+    no == 1 ? [10, 20, 2] : nil
+  end
+end
+
+def nscr_lua(src, functions)
+  interp = NScr::Interpreter.new(NScr::Script.new(src))
+  interp.start_lua(NScrFakeLua.new(functions), NScrLuaHost.new({ "system.lua" => "" }))
+  interp
+end
+
+assert "luasub commands read their arguments and set variables" do
+  src = "*define\nluasub addup\ngame\n*start\nmov %1,5:addup %2,%1+1,\"ab\",*lab:inc %3\nend\n*lab\n"
+  seen = []
+  functions = { "NSCOM_addup" => lambda { |lua, _args|
+    ref = lua.ns("NSPopIntRef")
+    lua.ns("NSPopComma")
+    sum = lua.ns("NSPopInt")
+    seen << lua.ns("NSCheckComma")
+    lua.ns("NSPopComma")
+    seen << lua.ns("NSPopStr")
+    lua.ns("NSPopComma")
+    seen << lua.ns("NSPopLabel") << lua.ns("NSCheckComma")
+    lua.ns("NSSetIntValue", ref, sum * 2)
+  } }
+  interp = nscr_lua(src, functions)
+  assert_equal [:end], interp.run
+  assert_equal [12, 1], [interp.num(2), interp.num(3)]
+  assert_equal [true, "ab", "*lab", false], seen
+end
+
+assert "a Lua function waits inside NSExec, NSSleep and NSDoEvents" do
+  src = "*define\nluasub go\ngame\n*start\ngo:mov %9,1\nend\n"
+  functions = { "NSCOM_go" => lambda { |lua, _args|
+    lua.ns("NSExec", "mov %1,1:wait 30:mov %1,2")
+    lua.ns("NSSleep", 40)
+    lua.ns("NSDoEvents")
+    lua.ns("NSDoEvents")
+    lua.ns("NSExec", "if %1==3 mov %2,1")
+    lua.ns("NSExec", "if %1==2 mov %3,1")
+    lua.ns("NSSetIntValue", 4, lua.ns("NSYesNoBox", "q", "t") ? 7 : 8)
+  } }
+  interp = nscr_lua(src, functions)
+  assert_equal [:delay, 30], interp.run[0, 2]
+  assert_equal 1, interp.num(1)
+  interp.resume
+  assert_equal [:delay, 40], interp.run[0, 2]
+  assert_equal 2, interp.num(1)
+  interp.resume
+  assert_equal [:yield], interp.run
+  assert_equal [:dialog, "q", "t", false], interp.run
+  interp.answer_dialog(true)
+  assert_equal [:end], interp.run
+  assert_equal [0, 1, 7, 1], [interp.num(2), interp.num(3), interp.num(4), interp.num(9)]
+end
+
+assert "NSGoto, NSGosub and a gosub in NSExec move the script" do
+  src = "*define\nluasub far\nluasub near\nluasub exec\ndefsub three\ngame\n*start\nnear 1:inc %1\n" \
+        "exec 1:inc %1\nfar:inc %8\nend\n*sub\nadd %2,10\nreturn\n*three\ngetparam %4\nreturn\n" \
+        "*over\nmov %3,1\nend\n"
+  functions = {
+    "NSCOM_far" => lambda { |lua, _args| lua.ns("NSGoto", "*over") },
+    "NSCOM_near" => lambda { |lua, _args| lua.ns("NSGosub", "*sub") },
+    "NSCOM_exec" => lambda { |lua, _args|
+      lua.ns("NSPopInt")
+      lua.ns("NSExec", "three 6")
+    }
+  }
+  interp = nscr_lua(src, functions)
+  assert_equal [:end], interp.run
+  assert_equal [2, 10, 1, 6, 0], [1, 2, 3, 4, 8].map { |no| interp.num(no) }
+end
+
+assert "luacall text and tag take the text lines over" do
+  src = "*define\nluacall tag\nluacall text\ngame\n*start\nmov %1,7\n[name]あ%1\n`plain@\nmov %2,1\nend\n"
+  seen = []
+  functions = { "NSCALL_tag" => lambda { |_lua, args| seen << args[0] },
+                "NSCALL_text" => lambda { |_lua, args| seen << args[0] } }
+  interp = nscr_lua(src, functions)
+  assert_equal [:end], interp.run
+  assert_equal ["name", "あ７", "", "plain@"], seen.map { |t| LCF.cp932_to_utf8(t) }
+  assert_equal 1, interp.num(2)
+end
+
+assert "a Lua error is reported and the script goes on" do
+  functions = { "NSCOM_bad" => lambda { |lua, _args| lua.ns("NSPopInt") } }
+  interp = nscr_lua("*define\nluasub bad\nluasub none\ngame\n*start\nbad \"x\":mov %1,1\nnone\nmov %2,1\nend\n",
+                    functions)
+  assert_equal [:end], interp.run
+  assert_equal [1, 1], [interp.num(1), interp.num(2)]
+  assert_equal 2, interp.errors.size
+end
+
+assert "a reset ends the Lua function that waits" do
+  ended = []
+  functions = { "NSCOM_go" => lambda { |lua, _args|
+    begin
+      lua.ns("NSSleep", 10)
+      ended << :slept
+    ensure
+      ended << :gone
+    end
+  }, "NSCALL_reset" => lambda { |_lua, _args| ended << :reset } }
+  interp = nscr_lua("*define\nluasub go\nluacall reset\ngame\n*start\nif %1==0 mov %1,1:go\nend\n", functions)
+  assert_equal :delay, interp.run[0]
+  interp.reset!
+  assert_equal %i[reset gone reset], ended
+  assert_equal :delay, interp.run[0]
+end
+
+assert "a save during a Lua wait runs its command again" do
+  functions = { "NSCOM_go" => lambda { |lua, _args| lua.ns("NSSleep", lua.ns("NSPopInt")) } }
+  interp = nscr_lua("*define\nluasub go\ngame\n*start\nmov %1,3:go 25:inc %1\nend\n", functions)
+  interp.store = NscrTestStore.new
+  assert_equal [:delay, 25], interp.run[0, 2]
+  interp.save_slot(1)
+  interp.resume
+  assert_equal [:end], interp.run
+  interp.load_slot(1)
+  assert_equal [:delay, 25], interp.run[0, 2]
+  interp.resume
+  assert_equal [:end], interp.run
+  assert_equal 4, interp.num(1)
+end
+
+assert "NScr::Interpreter.lua_source keeps a backslash that ends a character" do
+  # 0x95 0x5c is one character; the doubled one was escaped by its author
+  assert_equal "a=\"\x95\x5c\x5c\"\\n".b, NScr::Interpreter.lua_source("a=\"\x95\x5c\"\\n".b)
+  assert_equal "\"\x95\x5c\x5c\"".b, NScr::Interpreter.lua_source("\"\x95\x5c\x5c\"".b)
+end
+
+assert "NSSpline goes through its points" do
+  spline = NScr::Interpreter.spline([0, 10, 30], [0, 100, 50])
+  assert_equal [0, 100, 50], [0.0, 10.0, 30.0].map { |x| NScr::Interpreter.spline_at(spline, x).round }
+end
+
+# The host checks (scripts/nscr/interpreter_check.rb) have no Lua engine.
+if defined?(NSLua)
+  assert "NSLua runs Lua 5.1" do
+    calls = []
+    NSLua._lua_open(%w[NSA NSB]) do |name, args|
+      calls << [name, args]
+      name == "NSA" ? [args[0] + 1, "s", true, nil] : "refused"
+    end
+    source = "function f(a, ...) local n, s = NSA(a) return n, s, arg.n, 7 / 2, {1, 2} end\n" \
+             "function g() return pcall(NSB) end\nfunction h() error('no', 0) end\nlocal continue = 1\n"
+    assert_equal nil, NSLua._lua_run(source, "t.lua")
+    assert_equal [true, 5, "s", 2, 3.5, [1, 2]], NSLua._lua_call("f", [4, "x", nil])
+    assert_equal [["NSA", [4]]], calls
+    assert_equal [true, false], NSLua._lua_call("g", [])[0, 2]
+    assert_equal [false, "no"], NSLua._lua_call("h", [])
+    assert_equal nil, NSLua._lua_call("nothing", [])
+    assert_true NSLua._lua_run("x = = 1", "t.lua").include?("t.lua:1:")
+  end
+
+  assert "a script's system.lua waits from inside Lua" do
+    lua = "NSLuaAnimationInterval(20)\nfunction NSCOM_go()\n local r = NSPopIntRef()\n for i = 1, 3 do\n" \
+          "  NSExec('wait '..(i * 10))\n  NSSetIntValue(r, NSGetIntValue(r) + i)\n end\nend\n"
+    interp = NScr::Interpreter.new(NScr::Script.new("*define\nluasub go\ngame\n*start\ngo %1\nmov %2,1\nend\n"))
+    interp.start_lua(NSLua, NScrLuaHost.new({ "system.lua" => lua }))
+    [10, 20, 30].each do |ms|
+      assert_equal [:delay, ms], interp.run[0, 2]
+      interp.resume
+    end
+    assert_equal [:end], interp.run
+    assert_equal [6, 1], [interp.num(1), interp.num(2)]
+  end
+end
