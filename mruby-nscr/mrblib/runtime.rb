@@ -661,6 +661,8 @@ class NScripter
       @char_ms = TEXT_SPEED
       @default_ms = TEXT_SPEED
       @bgm_volume = 100
+      @bgm_down = false
+      @bgm_ducked = false
       @sounds = Sounds.new
       @btn_hover = RGSS::Sprite.new(@viewport)
       @btn_hover.z = SPRITE_Z + 1
@@ -807,8 +809,21 @@ class NScripter
       out
     end
 
+    # bgmdownmode: the music is at half while the voice channel plays.
+    def duck_bgm
+      voice = @bgm_down && @sounds.playing?(Sounds::VOICE) ? true : false
+      return if voice == @bgm_ducked
+      @bgm_ducked = voice
+      RGSS::Audio.bgm_volume(heard_bgm_volume)
+    end
+
+    def heard_bgm_volume
+      @bgm_ducked ? @bgm_volume / 2 : @bgm_volume
+    end
+
     def update
       @sounds.update
+      duck_bgm
       step_quake unless @quake.nil?
       step_layers unless @layers.empty?
       step_plugin_effect if @plugin_effect
@@ -921,17 +936,34 @@ class NScripter
       when :bgm
         $stderr.puts "[NSCR-BGM] #{op[1]}"
         path = asset_path(op[1])
-        op[2] ? RGSS::Audio.bgm_play(path, @bgm_volume) : RGSS::Audio.me_play(path, @bgm_volume)
-      when :bgm_stop
+        volume = heard_bgm_volume
+        # an ME would bring the BGM before it back when it ends
         RGSS::Audio.bgm_stop
-        RGSS::Audio.me_stop
+        if op[2]
+          RGSS::Audio.bgm_play(path, volume, 100, 0, op[3])
+        else
+          RGSS::Audio.me_play(path, volume, 100, op[3])
+        end
+      when :bgm_stop
+        # fades an ME too: both play on the one music stream
+        op[1] > 0 ? RGSS::Audio.bgm_fade(op[1]) : RGSS::Audio.bgm_stop
       when :se
-        @sounds.play(op[1], asset_path(op[2]), op[3], op[4])
+        if op[5]
+          @sounds.play_then_loop(op[1], asset_path(op[2]), op[5], op[4])
+        else
+          @sounds.play(op[1], asset_path(op[2]), op[3], op[4])
+        end
+      when :loopbgm
+        @sounds.loopbgm(asset_path(op[1]), asset_path(op[2]))
+      when :loopbgm_stop
+        @sounds.stop_loopbgm
+      when :bgmdownmode
+        @bgm_down = op[1]
       when :volume
         case op[1]
         when :bgm
           @bgm_volume = op[2]
-          RGSS::Audio.bgm_volume(op[2])
+          RGSS::Audio.bgm_volume(heard_bgm_volume)
         when :voice
           @sounds.voice_volume = op[2]
         else

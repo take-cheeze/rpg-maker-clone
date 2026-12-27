@@ -43,13 +43,13 @@ module NScr
     # arguments are skipped.
     NOOPS = %w[
       abssetcursor arc autoclick automode autosaveoff autosaveon bdown
-      bgmdownmode bgmfadein bgmfadeout btndown clickvoice defaultfont
+      btndown clickvoice defaultfont
       defbgmvol defmp3vol defsevol defvoicevol deletemenu effectcut
       erasetextbtn erasetextwindow filelog globalon insertmenu intlimit
       kidokumode kidokuskip killmenu labellog linepage linkcolor lookbackbutton
       lookbackcolor lookbackflush lookbackvoice maxkaisoupage menu_full
       menu_window menuselectcolor menuselectvoice menusetwindow mode_ext
-      mode_saya mode_wave_demo mousecursor mp3fadeout nsa nsadir ofscpy play
+      mode_saya mode_wave_demo mousecursor nsa nsadir ofscpy play
       playonce r_trap resetmenu roff rubyoff rubyon savedir saveoff saveon
       savepoint selectcolor selectvoice setcursor shadedistance spfont
       textspeeddefault versionstr windowback windoweffect
@@ -215,6 +215,9 @@ module NScr
       @scene_bgm = nil
       @scene_wave = nil
       @scene_window = nil
+      # ms, for each BGM start and stop to come
+      @bgm_fade_in = 0
+      @bgm_fade_out = 0
       @scene_transmode = nil
       @scene_underline = nil
       @color = "#ffffff"
@@ -1295,7 +1298,23 @@ module NScr
       when "mp3stop"
         stop_bgm
       when "playstop"
-        stop_bgm
+        stop_bgm(0)
+      when "bgmdownmode"
+        @ops << [:bgmdownmode, num_expr != 0]
+      when "loopbgm"
+        intro = str_expr
+        comma!
+        @ops << [:loopbgm, intro, str_expr]
+      when "loopbgmstop"
+        @ops << [:loopbgm_stop]
+      when "bgmfadein"
+        @bgm_fade_in = num_expr
+      when "mp3fadein"
+        @bgm_fade_in = num_expr
+      when "bgmfadeout"
+        @bgm_fade_out = num_expr
+      when "mp3fadeout"
+        @bgm_fade_out = num_expr
       when "wave"
         play_wave(false)
       when "waveloop"
@@ -1889,7 +1908,7 @@ module NScr
       @scene_wave = nil
       @scene_monocro = nil
       @scene_nega = 0
-      @ops << [:reset]
+      @ops << [:reset] << [:loopbgm_stop] << [:bgmdownmode, false]
       new_page
       lua_notify("reset")
       jump_label("start")
@@ -2571,12 +2590,12 @@ module NScr
 
     def play_bgm(looped)
       @scene_bgm = [str_expr, looped]
-      @ops << [:bgm, @scene_bgm[0], looped]
+      @ops << [:bgm, @scene_bgm[0], looped, @bgm_fade_in]
     end
 
-    def stop_bgm
+    def stop_bgm(fade_ms = @bgm_fade_out)
       @scene_bgm = nil
-      @ops << [:bgm_stop]
+      @ops << [:bgm_stop, fade_ms]
     end
 
     # rmenu "label",kind,...
@@ -2715,7 +2734,7 @@ module NScr
 
     # The ops that draw the scene and the page from nothing.
     def rebuild_screen
-      @ops << [:reset] << [:bgm_stop] << [:se_stop, -1] << [:clear]
+      @ops << [:reset] << [:bgm_stop, 0] << [:se_stop, -1] << [:clear]
       @ops << [:transmode, @scene_transmode] unless @scene_transmode.nil?
       @ops << [:underline, @scene_underline] unless @scene_underline.nil?
       @ops << [:monocro, @scene_monocro] unless @scene_monocro.nil?
@@ -2728,7 +2747,7 @@ module NScr
         @ops << [:cell, no, s[5]] if s[5] != 0
       end
       @scene_sprites2.each { |no, s| @ops << [:lsp2, no] + s }
-      @ops << [:bgm, @scene_bgm[0], @scene_bgm[1]] unless @scene_bgm.nil?
+      @ops << [:bgm, @scene_bgm[0], @scene_bgm[1], 0] unless @scene_bgm.nil?
       @ops << [:se, WAVE_CHANNEL, @scene_wave, true] unless @scene_wave.nil?
       @page.each { |ch| @ops << [:char, ch[0], ch[1], ch[2], ch[3]] }
       @ops << [:effect, 1, 0, nil]
@@ -2810,9 +2829,10 @@ module NScr
     end
 
     # keeps: whether the channel keeps the volume it was given before.
-    def play_loaded(channel, looped, keeps = false)
+    def play_loaded(channel, looped, keeps = false, loop_from_ms = nil)
       file = @sounds[channel]
       raise Error, "sound channel #{channel} has no file" if file.nil?
+      return @ops << [:se, channel, file, looped, true, loop_from_ms] unless loop_from_ms.nil?
       @ops << (keeps ? [:se, channel, file, looped, true] : [:se, channel, file, looped])
     end
 
