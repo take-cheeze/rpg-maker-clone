@@ -1122,7 +1122,7 @@
   style`, `__()` and `[v!t]`. The line on screen is said again in the new
   language. `image` takes colours /
   `Solid`, `Composite`, `Transform` (zoom, alpha, align, crop, rotate),
-  `im.Scale` and `im.Flip`, `image x:` frame animations and `layeredimage`
+  `im.Scale` and `im.Flip`, `image x:` ATL (frames and steps) and `layeredimage`
   (`always`, groups, `default`, `auto`, `if_*`/`when`, `if` layers; a layer's
   `pos`/`xpos`/`ypos`, offsets, `zoom`/`xzoom`/`yzoom` and `alpha` apply, its
   other properties are logged); `Character(image=)` shows its `side`

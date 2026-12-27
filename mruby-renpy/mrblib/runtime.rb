@@ -425,7 +425,6 @@ class RenpyVN
       tick_cutscene unless @cutscene.nil?
       tick_hiding unless @hiding.nil? || @hiding.empty?
       tick_widgets unless @widgets.nil? || @widgets.empty?
-      tick_anims
       tick_reveal if revealing?
       sync_ctc
       tick_audio
@@ -1120,6 +1119,10 @@ class RenpyVN
         "config.searchpath" => [],
         "config.savedir" => "saves",
         "config.keymap" => {},
+        "config.lint_ignore_redefine" => [],
+        "config.lint_stats_callbacks" => [],
+        "config.renpy_base" => @project.dir,
+        "renpy.session" => Renpy::PyLib.session,
         "__renpy_statements" => {}
       }
       @constants = {
@@ -1127,7 +1130,11 @@ class RenpyVN
         "config.statement_callbacks" => true,
         "config.searchpath" => true,
         "config.savedir" => true,
-        "config.keymap" => true
+        "config.keymap" => true,
+        "config.lint_ignore_redefine" => true,
+        "config.lint_stats_callbacks" => true,
+        "config.renpy_base" => true,
+        "renpy.session" => true
       }
       Renpy.scan_audio(@project).each do |name, file|
         @store["audio.#{name}"] = file
@@ -2482,6 +2489,10 @@ class RenpyVN
 
     def set_background(desc)
       name, _tag = shown_parts(desc.to_s)
+      if @project.transforms.key?("image #{name}")
+        blank_background
+        return show_sprite(desc)
+      end
       $stderr.puts "[RENPY] scene: #{desc}"
       @widgets.delete(:bg) unless @widgets.nil?
       if name.empty?
@@ -2536,7 +2547,9 @@ class RenpyVN
         drop_hiding(tag)
         # A re-show with no `at` or block keeps a running ATL going, as
         # Ren'Py keeps the transform's state across an image change.
-        keep = @atl.key?(tag) && atl_key.nil? && Renpy.show_at(desc.to_s).empty?
+        # An image's own ATL starts and ends with it.
+        keep = @atl.key?(tag) && atl_key.nil? && Renpy.show_at(desc.to_s).empty? &&
+               own_steps(rel).nil? && own_steps(@shown_rel[tag]).nil?
         if !shown || (!keep && hold_outgoing(tag, spr, @atl[tag], "replaced"))
           z = shown ? spr.z : 10 + @shown.size
           spr = RGSS::Sprite.new(@viewport)
@@ -2546,12 +2559,13 @@ class RenpyVN
         layer_order(desc.to_s, spr)
         spr.bitmap = art
         note_shown(tag, name, rel, spec, spr)
+        old_rel = @shown_rel[tag]
         @shown_rel[tag] = rel
         prev = @shown_at[tag]
         # A built-in position named inside an ATL transform or a show block
         # is where that ATL starts.
         base = Renpy.show_at(desc.to_s).take_while { |n| Renpy::TRANSFORMS.key?(n) }.last
-        kept = keep || !shown ? [] : kept_state(prev, @atl[tag], was)
+        kept = keep || !shown ? [] : kept_state(prev, @atl[tag], was, own_steps(old_rel))
         @shown_at[tag] = pick_transform(desc.to_s, prev, atl_key)
         unless keep
           base.nil? ? @shown_from.delete(tag) : @shown_from[tag] = base
@@ -2611,10 +2625,15 @@ class RenpyVN
     end
 
     # What the transforms a tag is shown under now hand to the next ones, the
-    # outermost first (ATL#kept).
-    def kept_state(at, player, bmp)
-      return player.kept if player.is_a?(Renpy::Nest)
-      return [player.kept(Renpy::Nest.around(nil, player, bmp.width, bmp.height))] unless player.nil?
+    # outermost first (ATL#kept). own: the innermost is the image's, which
+    # keeps its state to itself.
+    def kept_state(at, player, bmp, own)
+      if player.is_a?(Renpy::Nest)
+        return own.nil? ? player.kept : player.kept[0...-1]
+      end
+      if own.nil? && !player.nil?
+        return [player.kept(Renpy::Nest.around(nil, player, bmp.width, bmp.height))]
+      end
       Renpy::TRANSFORMS.key?(at) ? [Renpy::ATL.kept_place(at, RGSS::Graphics.width, RGSS::Graphics.height)] : []
     end
 
@@ -2622,6 +2641,12 @@ class RenpyVN
     # started from the built-in position named inside it.
     def start_kept(tag, player)
       layers = player.is_a?(Renpy::Nest) ? player.players : [player]
+      own = !own_steps(@shown_rel[tag]).nil?
+      if own && layers.size == 1
+        layers[0].take(Renpy::ATL.kept_place(@shown_from[tag] || "default", RGSS::Graphics.width, RGSS::Graphics.height), true)
+        return player
+      end
+      layers = layers[1..] if own
       (@shown_kept[tag] || []).each_with_index { |k, i| layers[-1 - i].take(k) if i < layers.size }
       from = @shown_from[tag]
       layers[0].take(Renpy::ATL.kept_place(from, RGSS::Graphics.width, RGSS::Graphics.height), true) if Renpy::TRANSFORMS.key?(from)
@@ -2638,10 +2663,15 @@ class RenpyVN
       h = RGSS::Graphics.height
       @atl.delete(tag)
       drop_kids(spr)
+      own = own_steps(@shown_rel[tag])
       # A built-in position leaves the rest as the transform before it set it.
-      if !Renpy::TRANSFORMS.key?(t) || (@shown_kept[tag] || []).any? { |k| !Renpy::ATL.only_place?(k) }
+      if !own.nil? || !Renpy::TRANSFORMS.key?(t) || (@shown_kept[tag] || []).any? { |k| !Renpy::ATL.only_place?(k) }
         label = t.include?(":") ? "#{tag} (show block)" : "#{tag} #{t}"
         names = @project.transforms.key?(t) ? [t] : Renpy.transform_names(t)
+        unless own.nil?
+          names = [own] + (t == "default" ? [] : names)
+          $stderr.puts "[RENPY-ANIM] #{own[6..]}: #{@project.transforms[own].count { |i| i[0] == :child }} frames"
+        end
         if names.size > 1
           player = start_kept(tag, nest_player(tag, names, w, h, b, event))
           player.base_rotate(@turned[tag][0], @turned[tag][1]) unless (@turned || {})[tag].nil?
@@ -2650,7 +2680,7 @@ class RenpyVN
           $stderr.puts "[RENPY-AT] #{tag} #{t} #{spr.x},#{spr.y}"
           return
         end
-        player = start_kept(tag, Renpy::ATL.new(layer_instrs(t), label, w, h, b.width, b.height, "topleft", event))
+        player = start_kept(tag, Renpy::ATL.new(layer_instrs(names[0]), label, w, h, b.width, b.height, "topleft", event))
         player.base_rotate(@turned[tag][0], @turned[tag][1]) unless (@turned || {})[tag].nil?
         @atl[tag] = player
         apply_atl(spr, player.advance(0.0))

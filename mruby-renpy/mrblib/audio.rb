@@ -702,12 +702,16 @@ class RenpyVN
 
     public
 
+    # The channels 0 to 7 of old games that have a name.
+    NUMBERED = { "0" => "sound", "2" => "voice", "7" => "music" }.freeze
+
     # What the call answers.
     def audio_request(mod, fn, pos, kw)
       names = (mod == "sound" ? SOUND_PARAMS[fn] : nil) || AUDIO_PARAMS[fn]
       a = kw.dup
       pos.each_with_index { |v, i| a[names[i]] = v unless names[i].nil? }
-      channel = a["channel"] || (mod == "sound" ? "sound" : "music")
+      channel = (a["channel"] || (mod == "sound" ? "sound" : "music")).to_s
+      channel = NUMBERED[channel] || channel
       case fn
       when "play", "queue"
         v = a["filenames"] || a["filename"]

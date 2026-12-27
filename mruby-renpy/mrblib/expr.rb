@@ -3173,7 +3173,7 @@ module Renpy
     end
     flags = conv.to_s.split("")
     flags.each do |f|
-      $stderr.puts "[RENPY] interpolate: [#{expr}!#{conv}]: unknown flag #{f}; ignored" unless INTERP_FLAGS.include?(f)
+      $stderr.puts "[RENPY] interpolate: [#{expr}!#{conv}]: unknown flag #{f}; ignored" unless f == "!" || INTERP_FLAGS.include?(f)
     end
     v = Expr.value(code, store)
     if flags.include?("r")

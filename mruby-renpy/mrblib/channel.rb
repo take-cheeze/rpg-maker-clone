@@ -60,6 +60,8 @@ module Renpy
   # for one Ren'Py does not know.
   def self.channel_info(name)
     return registered_channels[name] if registered_channels.key?(name)
+    # 0 to 7, for games from before channels had names.
+    return ["sfx", false, "", ""] if name.match?(/\A[0-7]\z/)
     CHANNELS.key?(name) ? CHANNELS[name] + ["", ""] : nil
   end
 

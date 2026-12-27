@@ -184,6 +184,12 @@ module Renpy
 
     HOST_PLATFORM = platform_flags(Object.const_defined?(:RUBY_PLATFORM) ? RUBY_PLATFORM : "linux").freeze
 
+    # renpy.session: kept until the program ends.
+    def self.session
+      @session = {} if @session.nil?
+      @session
+    end
+
     # [found, value] of a name nothing else defines.
     def self.lookup(name, store)
       name = ALIASES[name] || name
@@ -199,7 +205,6 @@ module Renpy
       return [true, "Ren'Py #{RENPY_VERSION.join('.')}"] if name == "renpy.version_string"
       return [true, Renpy.language] if name == "_preferences.language" || name == "preferences.language"
       return Expr.resolve(name[1..], store) if name.start_with?("_preferences.")
-      return [true, @session ||= {}] if name == "renpy.session"
       dot = name.index(".")
       return [false, nil] if dot.nil?
       mod = name[0, dot]

@@ -627,7 +627,6 @@ class RenpyVN
     def note_shown(tag, name, rel, spec, spr)
       @shown_names ||= {}
       @shown_names[tag] = [name, rel]
-      start_anim(tag, spec, spr)
       note_turned(tag, spec, spr)
       note_widget(tag, spec, spr)
     end
@@ -843,33 +842,12 @@ class RenpyVN
       end
     end
 
-    def start_anim(tag, spec, spr)
-      @anims ||= {}
-      @anims.delete(tag)
-      return unless spec[0] == :atl
-      b = spr.bitmap
-      player = Renpy::ATL.new(spec[2], "#{spec[1]} (image)", RGSS::Graphics.width, RGSS::Graphics.height, b.width, b.height)
-      steps = spec[2].any? { |i| i[0] == :set || i[0] == :interp }
-      n = spec[2].count { |i| i[0] == :child }
-      $stderr.puts "[RENPY-ANIM] #{spec[1]}: #{n} frames#{steps ? '; its property steps are not applied' : ''}"
-      player.advance(0.0)
-      # The first frame is the bitmap show_sprite drew.
-      player.take_child
-      @anims[tag] = [player, spr]
-    end
-
-    def tick_anims
-      return if @anims.nil? || @anims.empty?
-      @anims.keys.each do |tag|
-        player, spr = @anims[tag]
-        unless @shown[tag].equal?(spr)
-          @anims.delete(tag)
-          next
-        end
-        player.advance(Renpy::ATL::FRAME) unless player.done?
-        src = player.take_child
-        swap_child(spr, src, tag, player.children) unless src.nil?
-      end
+    # The transform an `image x:` block is, the innermost its picture is
+    # under; nil for any other image.
+    def own_steps(rel)
+      return nil unless rel.to_s.start_with?("image:")
+      key = "image #{rel[6..]}"
+      @project.transforms.key?(key) ? key : nil
     end
 
     # The player of an image under several transforms (pick_transform's list).

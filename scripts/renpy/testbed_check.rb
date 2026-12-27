@@ -538,7 +538,11 @@ module RGSS
   class Viewport < Stub; end
   class Sprite < Stub
     attr_accessor :x, :y, :z, :bitmap, :mirror
-    attr_writer :blend_type, :visible, :zoom_x, :zoom_y
+    attr_writer :opacity, :blend_type, :visible, :zoom_x, :zoom_y
+
+    def opacity
+      @opacity || 255
+    end
 
     def zoom_x
       @zoom_x || 1.0
@@ -721,6 +725,10 @@ Dir.mktmpdir do |tmp|
     "config.searchpath" => [],
     "config.savedir" => "saves",
     "config.keymap" => {},
+    "config.lint_ignore_redefine" => [],
+    "config.lint_stats_callbacks" => [],
+    "config.renpy_base" => tmp,
+    "renpy.session" => {},
     "max" => 3, "cap" => 7, "n" => 3, "tag" => "c", "log" => [7], "bonus" => 10
   }
   flow_errors.push "restored store #{got.inspect}" unless got == want_store
@@ -3061,7 +3069,7 @@ Dir.mktmpdir do |tmp|
    "[RENPY-ATTR] eileen temporary attributes end -> eileen sad", "[RENPY-WITH] dissolve 30 frames",
    "[RENPY-IMAGE] hero: layers game/a.png + game/b.png", "[RENPY-ATTR] hero -> hero angry",
    "[RENPY-IMAGE] hero angry: layers game/a.png + game/c.png", "[RENPY-AT] hero nudge(0.0) 0,720",
-   "[RENPY-ANIM] blink: 2 frames", "[RENPY-ANIM] blink frame 2: b.png"].each do |line|
+   "[RENPY-ANIM] blink: 2 frames", "[RENPY-ANIM] transform frame 2: b.png"].each do |line|
     attr_errors.push "log lacks #{line}" unless log.include?(line)
   end
   attr_errors.push "temporary attributes not put back" unless log.scan("[RENPY-SHOW] eileen sad -> game/b.png").size == 2
@@ -6233,6 +6241,67 @@ Dir.mktmpdir do |tmp|
     puts "  ok: dialogue blocks by identifier, strings, names, Language() and renpy.change_language()"
   else
     tl_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# An image's own ATL: its steps under the show's transforms, over a
+# replacement, as a scene and after a rollback.
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game")
+  %w[a b].each { |n| File.write("#{tmp}/game/#{n}.png", "") }
+  File.write("#{tmp}/game/script.rpy", <<~'RPY')
+    image spin:
+        "a.png"
+        alpha .5
+        linear .1 xoffset 40
+    image spin still = "b.png"
+    image frames:
+        "a.png"
+        pause .1
+        "b.png"
+        pause .1
+        repeat
+    transform dim:
+        alpha .5
+    label start:
+        scene spin
+        show spin as l at left
+        show spin as d at dim
+        show frames
+        "one"
+        $ renpy.session["seen"] = renpy.session.get("seen", 0) + 1
+        show spin still as d
+        "two"
+        return
+  RPY
+  errors = []
+  want = ->(what, got, expected) { errors.push "#{what}: #{got.inspect}" unless got == expected }
+  scene = nil
+  log = quietly do
+    proj = Renpy::Project.new(tmp)
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+  end
+  shown = scene.instance_variable_get(:@shown)
+  want.call("shown", shown.keys, %w[spin l d frames])
+  half = shown["spin"].opacity
+  want.call("a step's alpha", [127, 128].include?(half), true)
+  x = %w[spin l].map { |t| shown[t].x }
+  log += quietly { 12.times { scene.update } }
+  want.call("moved", %w[spin l].map { |t| shown[t].x }, x.map { |v| v + 40 })
+  want.call("frames", log.include?("[RENPY-ANIM] transform frame 2: b.png"), true)
+  quietly do
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+  end
+  shown = scene.instance_variable_get(:@shown)
+  want.call("a plain image after it", (shown["d"].opacity - half).abs <= 1, true)
+  if errors.empty?
+    puts "== an image's own ATL"
+    puts "  ok: its steps under left and a transform, as a scene; frames; not carried to the next image"
+  else
+    errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end
