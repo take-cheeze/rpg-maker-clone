@@ -6225,6 +6225,141 @@ Dir.mktmpdir do |tmp|
   end
 end
 
+# Ren'Py's own actions as values and on buttons, screens over the running
+# game (their clicks, keys, bars, modal and transient ones), and the game's
+# menu screens.
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~'RPY')
+    default n = 0
+    default d = {"k": 2}
+    default calls = []
+    init python:
+        def note(*args): calls.append(list(args))
+        def leave(): renpy.jump("left")
+        def pair(): return [SetVariable("n", 9), Function(note, "pair")]
+    screen acts():
+        vbox:
+            textbutton "fn" action Function(note, 1, 2)
+            textbutton "many" action [Notify("n is [n]"), CycleVariable("n", [0, 4]), IncrementDict(d, "k", 3)]
+            textbutton "pair" action pair()
+            textbutton "ask" action Confirm("Sure?", Function(note, "yes"), Function(note, "no"))
+            textbutton "off" action Confirm("Sure?", None)
+            textbutton "done" action Function(renpy.end_interaction, "bye")
+    screen hud(who):
+        zorder 3
+        textbutton "sub" action Call("sub", 7) align (1.0, 0.0)
+        textbutton "go" action Function(leave) align (1.0, 0.3)
+        textbutton "tip" action ShowTransient("tip") align (1.0, 0.6)
+        textbutton "about" action ShowMenu("about") align (1.0, 0.9)
+        key "K_x" action SetVariable("n", 77)
+    screen tip():
+        text "tip"
+    screen box():
+        modal True
+        bar value DictValue(d, "k", 10) area (0, 100, 200, 20)
+        textbutton "shut" action Hide("box") align (0.5, 0.0)
+    screen pick(base):
+        textbutton "one" action Return(base + 1)
+    screen about():
+        textbutton "help" action ShowMenu("help")
+    screen help():
+        textbutton "back" action Return()
+    label start:
+        call screen acts
+        "back [_return] [n]"
+        $ got = renpy.call_screen("pick", 4)
+        "got [got]"
+        show screen hud("eve")
+        "line"
+        "after"
+        show screen box
+        "boxed"
+        "free"
+        return
+    label sub(k):
+        "sub [k]"
+        return
+    label left:
+        $ seen = [renpy.get_screen("hud") is not None, renpy.has_label("sub"), renpy.has_screen("zz"), store.n]
+        "left"
+        return
+  RPY
+  errors = []
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  frame = lambda do |key = nil, mouse = nil, down = false|
+    RGSS::Input.mouse_x, RGSS::Input.mouse_y = mouse unless mouse.nil?
+    RGSS::Input.mouse_down = down
+    RenpyVN::Pointer.poll
+    RGSS::Input.key = key
+    scene.update
+    RGSS::Input.key = nil
+    RGSS::Input.text = ""
+  end
+  at = lambda do |x, y|
+    quietly do
+      frame.call(nil, [x, y])
+      frame.call(nil, [x, y], true)
+      frame.call(nil, [x, y])
+    end
+  end
+  click = lambda do |text|
+    prefs = scene.instance_variable_get(:@prefs)
+    views = [prefs.nil? ? nil : prefs.instance_variable_get(:@view), scene.instance_variable_get(:@screen_call)] +
+            scene.instance_variable_get(:@screens_shown).values
+    it = views.compact.flat_map { |v| v.items }.find { |i| i.text == text && !i.action.nil? }
+    it.nil? ? "no button #{text}" : at.call(it.x + it.w / 2, it.y + it.h / 2)
+  end
+  ok = -> { quietly { frame.call(RGSS::Input::C) } }
+  var = ->(name) { scene.instance_variable_get(:@store)[name] }
+  want = ->(what, cond, log) { errors.push "#{what}: #{log.inspect}" unless cond }
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  want.call("disabled confirm", log.include?('Confirm("Sure?", None): get_sensitive() is false'), log)
+  log = click.call("fn")
+  want.call("Function", var.call("calls") == [[1, 2]], log)
+  log = click.call("many")
+  want.call("Notify, CycleVariable, IncrementDict", log.include?("show notify") && var.call("n") == 4 && var.call("d") == { "k" => 5 }, log)
+  log = click.call("pair")
+  want.call("an action list from a function", var.call("n") == 9 && var.call("calls").last == ["pair"], log)
+  log = click.call("ask") + quietly { frame.call(RGSS::Input::LEFT) } + ok.call
+  want.call("Confirm yes", log.include?('prompt: "Sure?"') && var.call("calls").last == ["yes"], log)
+  log = click.call("ask") + quietly { frame.call(RGSS::Input::B) }
+  want.call("Confirm no", var.call("calls").last == ["no"], log)
+  log = click.call("done")
+  want.call("end_interaction", log.include?("[RENPY-DIALOGUE] back bye 9"), log)
+  log = ok.call + click.call("one")
+  want.call("renpy.call_screen", log.include?("[RENPY-DIALOGUE] got 5"), log)
+  log = ok.call + click.call("tip")
+  want.call("ShowTransient", scene.instance_variable_get(:@screens_shown).key?("tip"), log)
+  RGSS::Input.text = "x"
+  log = quietly { frame.call }
+  want.call("key of a shown screen", var.call("n") == 77, log)
+  log = click.call("about") + click.call("help") + click.call("back")
+  want.call("menu screens", log.include?("menu screen about") && log.include?("menu screen help") && log.include?("[RENPY-PREFS] closed"), log)
+  log = click.call("sub")
+  want.call("Call from a shown screen", log.include?("[RENPY-DIALOGUE] sub 7") && !scene.instance_variable_get(:@screens_shown).key?("tip"), log)
+  log = ok.call
+  want.call("Call returns after the line", log.include?("[RENPY-DIALOGUE] after"), log)
+  ok.call
+  log = ok.call + at.call(100, 110)
+  want.call("a modal screen keeps the line and moves its bar", !log.include?("free") && var.call("d") == { "k" => 5 }, log)
+  log = at.call(180, 110) + click.call("shut") + ok.call
+  want.call("DictValue bar", var.call("d") == { "k" => 9 } && log.include?("[RENPY-DIALOGUE] free"), log)
+  st = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, 0, -> {}, st) }
+  want.call("shown screens in a save", scene.instance_variable_get(:@screens_shown).keys == ["hud"], log)
+  log = click.call("go")
+  want.call("renpy.jump from an action", log.include?("[RENPY-DIALOGUE] left") && var.call("seen") == [true, true, false, 77], log)
+  if errors.empty?
+    puts "== actions and screens over the game"
+    puts "  ok: Function, Notify, Confirm, Cycle*/Increment*, Call, Jump, keys, bars, modal, transient and menu screens, saves"
+  else
+    errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
 dirs = ARGV.dup
 if dirs.empty?
   Dir.glob("data/*/game").select { |g| Dir.glob("#{g}/*.rpy").any? }.each do |g|

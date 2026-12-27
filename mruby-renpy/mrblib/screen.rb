@@ -2497,7 +2497,9 @@ class RenpyVN
       Renpy.screen_actions(src).all? do |name, args|
         next false if args.nil? || !ACTIONS.include?(name)
         next Renpy.pref_name?(Renpy.literal_of(args[0].to_s)) if name == "Preference"
-        name != "ShowMenu" || %w[load preferences].include?(Renpy.literal_of(args[0].to_s))
+        next true if name != "ShowMenu"
+        to = Renpy.literal_of(args[0].to_s)
+        to == "load" || Renpy.menu_screen?(to)
       end
     end
 
@@ -2557,9 +2559,10 @@ class RenpyVN
         when "Continue", "FileLoad"
           return if load_named(name, args, it.scope)
         when "ShowMenu"
-          if Renpy.literal_of(args[0].to_s) == "preferences"
+          to = Renpy.literal_of(args[0].to_s)
+          if to != "load"
             @prefs = PrefsMenu.new(@project, @store, lambda { |src| ScreenMenuScene.checked?(@store, src) },
-                                   lambda { |n, v| Renpy.title_change(@project, @store, n, v) })
+                                   lambda { |n, v| Renpy.title_change(@project, @store, n, v) }, nil, to)
           else
             @picker = SlotPicker.new(@project, (1..Renpy::SAVE_SLOTS).to_a, "Load")
           end
@@ -2662,7 +2665,9 @@ class RenpyVN
       Renpy.screen_actions(src).all? do |name, args|
         next false if args.nil? || !Renpy::StdLib::NATIVE.include?(name)
         next Renpy.pref_name?(Renpy.literal_of(args[0].to_s)) if name == "Preference"
-        name != "ShowMenu" || %w[save history preferences].include?(Renpy.show_menu_screen(args))
+        next true if name != "ShowMenu"
+        to = Renpy.show_menu_screen(args)
+        to == "save" || to == "history" || Renpy.menu_screen?(to)
       end
     end
 
@@ -2702,7 +2707,9 @@ class RenpyVN
       @screens_shown.keys.each { |n| hide_screen(n) if n != name && @project.screens[n].root.props["tag"] == tag } unless tag.nil?
       old = @screens_shown[name]
       old.dispose unless old.nil?
-      @screens_shown[name] = ScreenView.new(@project, sc, @store, false, values || Renpy.screen_arg_values(args, @store),
+      values ||= Renpy.screen_arg_values(args, @store)
+      (@screen_args ||= {})[name] = values
+      @screens_shown[name] = ScreenView.new(@project, sc, @store, false, values,
                                             lambda { |src| PlayScene.runs?(src) }, old)
       @screens_shown[name].checked = lambda { |src| action_checked?(src) }
       bars = @screens_shown[name].items.count { |it| it.kind == :bar }

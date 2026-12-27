@@ -42,6 +42,15 @@ module Renpy
     literal_of(args[0].to_s)
   end
 
+  # Whether ShowMenu(name) opens a screen of the game's own this player
+  # draws; saves, loads and the history have built-in ones.
+  def self.menu_screen?(name)
+    return true if name == "preferences"
+    project = PyLib.project
+    return false if project.nil? || %w[save load history].include?(name) || !project.screens.key?(name)
+    screen_problems(project.screens[name], project.screens).empty?
+  end
+
   # Folds one `style name [is parent] [prop value ...]:` statement (header
   # rest plus body lines) into styles. Returns what it could not apply.
   def self.style_statement(styles, name, rest, body)
@@ -1178,8 +1187,10 @@ class RenpyVN
       when "ShowMenu"
         case Renpy.show_menu_screen(args)
         when "history" then open_history
-        when "preferences" then open_preferences
-        else return false
+        else
+          name = Renpy.show_menu_screen(args)
+          return false unless Renpy.menu_screen?(name)
+          open_preferences(name)
         end
       else
         return false unless Renpy::VOICE_ACTIONS.include?(name)

@@ -1691,7 +1691,7 @@ module Renpy
         case k
         when "pc" then state["pc"] = v
         when "call" then state["call"].push(v.to_i)
-        when "bg", "chans" then state[k] = v
+        when "bg", "chans", "screens" then state[k] = v
         when "music", "mfile", "mqueue" then (state[k] ||= []).push(v)
         when "shown"
           tag, rel = v.split(":", 2)

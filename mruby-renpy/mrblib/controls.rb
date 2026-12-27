@@ -169,7 +169,7 @@ class RenpyVN
       @rollback.push({ "pc" => @pc, "call" => @call_stack.dup, "bg" => @bg_rel, "shown" => @shown_rel.to_a,
                        "at" => @shown_at.to_a, "from" => @shown_from.to_a, "kept" => @shown_kept.to_a, "vars" => vars, "live" => true, "nvl" => @nvl_lines.dup, "nvl_on" => @nvl_on,
                        "last_say" => @last_say, "history" => @history_count, "scope" => scope_entries,
-                       "music" => music_state, "chans" => channel_state, "voice" => @voice_next, "screens" => @screens_shown.keys,
+                       "music" => music_state, "chans" => channel_state, "voice" => @voice_next, "screens" => screen_state,
                        "layers" => layer_rows })
       @rollback.shift while @rollback.size > ROLLBACK_MAX
       @auto_wait = nil
@@ -282,11 +282,18 @@ class RenpyVN
       advance
     end
 
-    # Shown screens back to the snapshot's names; a re-shown screen starts
-    # over from the restored store.
-    def restore_screens(names)
+    # The shown screens as [name, positional, keyword] rows; a notice is
+    # gone by the time it would come back.
+    def screen_state
+      @screens_shown.keys.reject { |n| n == "notify" }.map { |n| [n] + ((@screen_args || {})[n] || [[], {}]) }
+    end
+
+    # Shown screens back to such rows; a re-shown screen starts over from
+    # the restored store.
+    def restore_screens(rows)
+      names = rows.map { |r| r[0] }
       (@screens_shown.keys - names).each { |name| hide_screen(name) }
-      (names - @screens_shown.keys).each { |name| show_screen(name) }
+      rows.each { |name, pos, kw| show_screen(name, nil, [pos, kw]) unless @screens_shown.key?(name) }
     end
 
     # Label-parameter scopes (bind_params) as [frame, name, repr] rows; a
@@ -1348,11 +1355,12 @@ module Renpy
 end
 
 class RenpyVN
-  # The preferences screen: the game's `screen preferences` when the subset
-  # draws it and it changes a preference here, else a built-in one. Modal;
-  # Return() or cancel closes it.
+  # A game menu screen (about, help ..), or the preferences one: the game's
+  # when the subset draws it and it changes a preference here, else a
+  # built-in one. Modal; Return() or cancel closes it, ShowMenu() goes to
+  # another.
   class PrefsMenu
-    ACTIONS = (%w[Preference Return Hide NullAction Language] + Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
+    ACTIONS = (%w[Preference Return Hide NullAction Language ShowMenu] + Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
     Z = 250
     # Return leads, so the cursor starts on it and a confirm leaves as
     # cancel does.
@@ -1389,6 +1397,7 @@ class RenpyVN
     def self.runs?(src)
       Renpy.screen_actions(src).all? do |name, args|
         next false if args.nil? || !ACTIONS.include?(name)
+        next Renpy.menu_screen?(Renpy.show_menu_screen(args)) if name == "ShowMenu"
         name != "Preference" || Renpy.pref_name?(Renpy.literal_of(args[0].to_s))
       end
     end
@@ -1399,12 +1408,24 @@ class RenpyVN
 
     # checked: action source -> selected?; on_change(name, value) applies
     # one Preference action; on_voice(name, args, scope) a voice action (nil:
-    # the title's, Renpy.title_voice_action).
-    def initialize(project, store, checked, on_change, on_voice = nil)
+    # the title's, Renpy.title_voice_action), and MainMenu and Quit, which
+    # close it first.
+    def initialize(project, store, checked, on_change, on_voice = nil, name = "preferences")
       @project = project
       @store = store
       @on_change = on_change
       @on_voice = on_voice
+      @checked = checked
+      open(name)
+    end
+
+    def open(name)
+      if name != "preferences"
+        @view = make_view(@project.screens[name], @checked)
+        $stderr.puts "[RENPY-SCREEN] menu screen #{name}"
+        return
+      end
+      checked = @checked
       @view = game_view(checked)
       from = "the game's screen"
       if @view.nil?
@@ -1432,14 +1453,25 @@ class RenpyVN
           done = true
         when "NullAction"
           nil
+        when "ShowMenu"
+          @view.dispose
+          open(Renpy.show_menu_screen(args))
+          return nil
+        when "MainMenu", "Quit"
+          close
+          @on_voice.call(name, args, it.scope)
+          return :close
         when "SetVoiceMute", "ToggleVoiceMute", "VoiceReplay", "PlayCharacterVoice"
           if @on_voice.nil?
             Renpy.title_voice_action(@project, @store, name, args, it.scope)
           else
             @on_voice.call(name, args, it.scope)
           end
-        else
+        when *Renpy::Action::DATA
           Renpy::Action.run(name, args, it.scope, @store, @view.locals)
+        else
+          r = Renpy::PyLib.run_action(name, args, it.scope)
+          done = true if !r.nil? && r[0] == :return
         end
       end
       return close if done
@@ -1460,10 +1492,17 @@ class RenpyVN
     end
 
     def make_view(sc, checked)
-      v = ScreenView.new(@project, sc, @store, true, nil, lambda { |src| PrefsMenu.runs?(src) })
+      v = ScreenView.new(@project, sc, @store, true, nil, lambda { |src| runs?(src) })
       v.z = Z
       v.checked = checked
+      v.refresh(@store)
       v
+    end
+
+    def runs?(src)
+      name, args = Renpy.screen_actions(src)[0]
+      return !@on_voice.nil? && !args.nil? if name == "MainMenu" || name == "Quit"
+      PrefsMenu.runs?(src)
     end
 
     # The game's screen, or nil (logged) when it is missing, not drawable
@@ -1553,11 +1592,19 @@ class RenpyVN
       t.is_a?(Renpy::Stmt) ? t : s
     end
 
-    def open_preferences
+    def open_preferences(name = "preferences")
       return unless @prefs.nil?
       @prefs = PrefsMenu.new(@project, @store, lambda { |src| action_checked?(src) },
-                             lambda { |name, v| change_preference(name, v) },
-                             lambda { |name, args, scope| run_voice_action(name, args, scope) })
+                             lambda { |pref, v| change_preference(pref, v) },
+                             lambda { |act, args, scope| menu_screen_action(act, args, scope) }, name)
+    end
+
+    def menu_screen_action(act, args, scope)
+      case act
+      when "MainMenu" then main_menu_action(args, scope)
+      when "Quit" then quit_action(args, scope)
+      else run_voice_action(act, args, scope)
+      end
     end
 
     def update_prefs

@@ -1043,6 +1043,7 @@ class RenpyVN
         vars.each { |name, v| f.puts "var=#{name}:#{Renpy::Expr.dump(v, refs)}" }
         Renpy.save_music_lines(music_state).each { |l| f.puts l }
         f.puts "chans=#{Renpy::Expr.dump(channel_state)}"
+        f.puts "screens=#{Renpy::Expr.dump(screen_state, refs)}" unless @screens_shown.empty?
       end
       Renpy.save_persistent(@project.dir, @store)
       $stderr.puts "[RENPY-SAVE] slot=#{slot} pc=#{@pc}"
@@ -1100,6 +1101,8 @@ class RenpyVN
       end
       restore_audio(state)
       restore_layers(state["layers"] || [])
+      # A live snapshot's come back once its line is up again (roll_back).
+      restore_screens(state["screens"].is_a?(String) ? Renpy::Expr.load(state["screens"], @store, loaded) : []) unless state["live"]
       $stderr.puts "[RENPY-RESTORE] pc=#{@pc} shown=#{@shown.keys.size} vars=#{state['vars'].size}"
     end
 

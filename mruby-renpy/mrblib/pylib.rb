@@ -1376,6 +1376,7 @@ module Renpy
       return false if src.nil?
       name = src.to_s.strip[/\A[A-Za-z_][\w.]*/]
       found, f = name.nil? ? [false, nil] : Expr.resolve(name, scope)
+      found, f = [true, StdLib.value(name)] if !found && !name.nil? && StdLib.key?(name)
       return false unless found && (f.is_a?(PyClass) || f.is_a?(PyInstance))
       obj = Expr.value(src, scope)
       return false unless subclass?(obj, "BarValue")
