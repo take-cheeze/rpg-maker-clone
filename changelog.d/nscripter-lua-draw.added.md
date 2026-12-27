@@ -1,0 +1,1 @@
+- NScripter's Lua has its direct drawing functions (`NSDLoad`, `NSDSp`, `NSDPresent`, `NSDTransition`, ...).

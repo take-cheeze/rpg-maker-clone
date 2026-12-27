@@ -188,6 +188,9 @@ module NScr
       @lua_polled = 0
       @lua_sounds = {}
       @lua_splines = {}
+      # NSDDLL's [dll, function] pairs, and whether Lua has drawn by itself
+      @lua_procs = []
+      @lua_drew = false
       # callbacks for when the stopped function is gone
       @lua_due = []
       @statement_pos = 0
@@ -257,7 +260,8 @@ module NScr
     #                      answer with #answer_text
     #   [:system, kind]    a `systemcall` screen: "save", "load", "lookback", ..
     #   [:delay, ms, skippable]
-    #   [:effect]          the [:effect, ...] op just queued has to finish
+    #   [:effect]          the [:effect, ...] op just queued has to finish; with
+    #                      a true after it, a click ends it
     #   [:yield]           the step budget ran out; call again next frame
     #   [:end]
     # Every wait but :select, :button, :bexec, :dialog, :textfield, :yield and :end is answered with #resume.
