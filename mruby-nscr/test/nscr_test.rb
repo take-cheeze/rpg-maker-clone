@@ -1106,6 +1106,72 @@ if defined?(NSLua)
   end
 end
 
+assert "NSCALL_close may ask, and says whether the game ends" do
+  functions = { "NSCALL_close" => lambda { |lua, _args| lua.ns("NSYesNoBox", "really?", "") } }
+  interp = nscr_lua("*define\nluacall close\ngame\n*start\nyesnobox %1,\"hi\",\"\":wait 500\nmov %2,1\nend\n", functions)
+  assert_equal [:dialog, "hi"], interp.run[0, 2]
+  assert_equal [:hold_close], interp.ops[0]
+  interp.close_window
+  assert_equal [:dialog, "really?"], interp.run[0, 2]
+  # a second press while it asks
+  interp.close_window
+  interp.answer_dialog(false)
+  assert_equal [:dialog, "hi"], interp.run[0, 2]
+  interp.answer_dialog(true)
+  assert_equal [:delay, 500], interp.run[0, 2]
+  interp.close_window
+  assert_equal [:dialog, "really?"], interp.run[0, 2]
+  interp.answer_dialog(true)
+  assert_equal [:end], interp.run
+  assert_equal [1, 0], [interp.num(1), interp.num(2)]
+end
+
+assert "NSCALL_close interrupts a waiting Lua function, and a broken one ends the game" do
+  steps = []
+  functions = {
+    "NSCOM_go" => lambda { |lua, _args|
+      lua.ns("NSExec", "wait 100")
+      steps << 1
+      lua.ns("NSExec", "wait 200")
+      steps << 2
+      nil
+    },
+    "NSCALL_close" => lambda { |lua, _args|
+      lua.ns("NSExec", "wait 7")
+      raise "broken" if steps.size == 2
+      false
+    }
+  }
+  interp = nscr_lua("*define\nluasub go\nluacall close\ngame\n*start\ngo\nwait 300\nend\n", functions)
+  assert_equal [:delay, 100], interp.run[0, 2]
+  interp.close_window
+  assert_equal [:delay, 7], interp.run[0, 2]
+  interp.resume
+  assert_equal [:delay, 100], interp.run[0, 2]
+  interp.resume
+  assert_equal [:delay, 200], interp.run[0, 2]
+  interp.resume
+  assert_equal [:delay, 300], interp.run[0, 2]
+  interp.close_window
+  assert_equal [:delay, 7], interp.run[0, 2]
+  interp.resume
+  assert_equal [:end], interp.run
+  assert_equal 1, interp.errors.size
+end
+
+assert "a reset inside NSCALL_close unwinds what it interrupted" do
+  functions = { "NSCOM_go" => lambda { |lua, _args| lua.ns("NSExec", "wait 100:mov %1,9") },
+                "NSCALL_close" => lambda { |lua, _args| lua.ns("NSSystemCall", "reset") } }
+  interp = nscr_lua("*define\nluasub go\nluacall close\ngame\n*start\ninc %200:go\nend\n", functions)
+  assert_equal [:delay, 100], interp.run[0, 2]
+  interp.close_window
+  assert_equal [:delay, 100], interp.run[0, 2]
+  assert_equal [2, 0], [interp.num(200), interp.num(1)]
+  interp.resume
+  assert_equal [:end], interp.run
+  assert_equal 9, interp.num(1)
+end
+
 if defined?(NSDraw)
   # The red bytes of each row of buffer `no`.
   def nsdraw_rows(no)
