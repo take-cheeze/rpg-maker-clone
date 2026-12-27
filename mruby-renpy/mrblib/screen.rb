@@ -80,15 +80,17 @@ module Renpy
   SCREEN_CONTAINERS = { "vbox" => :vbox, "hbox" => :hbox, "frame" => :frame,
                         "window" => :window, "fixed" => :fixed, "grid" => :grid,
                         "side" => :side, "viewport" => :viewport, "vpgrid" => :vpgrid,
-                        "button" => :button, "imagemap" => :imagemap }.freeze
+                        "button" => :button, "imagemap" => :imagemap, "drag" => :drag, "draggroup" => :draggroup,
+                        "nearrect" => :nearrect }.freeze
   # Positional arguments a container takes before its properties.
   SCREEN_CONTAINER_ARGS = { "grid" => 2, "side" => 1 }.freeze
   # `label` is a text in a window of its own (Renpy.screen_label_box).
   SCREEN_LEAVES = { "text" => :text, "label" => :label, "textbutton" => :textbutton,
                     "null" => :null, "add" => :add, "imagebutton" => :imagebutton,
                     "bar" => :bar, "vbar" => :vbar, "scrollbar" => :scrollbar, "vscrollbar" => :vscrollbar,
-                    "input" => :input, "hotspot" => :hotspot, "hotbar" => :hotbar }.freeze
-  SCREEN_NO_ARG = %i[null imagebutton bar vbar scrollbar vscrollbar input].freeze
+                    "input" => :input, "hotspot" => :hotspot, "hotbar" => :hotbar,
+                    "mousearea" => :mousearea, "dismiss" => :dismiss }.freeze
+  SCREEN_NO_ARG = %i[null imagebutton bar vbar scrollbar vscrollbar input mousearea dismiss].freeze
   # Two-word statements that would otherwise read as `property value`.
   SCREEN_STATEMENTS = %w[use has key on timer default transclude python for].freeze
   # `use` nesting past this is a cycle; the deeper use is logged and dropped.
@@ -146,8 +148,8 @@ module Renpy
         end
         parent.children.push(ScreenNode.new(:python, code, {}, [], ln))
         next
-      elsif (m = body.match(/\A(if|elif)\s+(.+)\z/m))
-        node = ScreenNode.new(m[1] == "if" ? :if : :elif, m[2], {}, [], ln)
+      elsif (m = body.match(/\A(if|elif|showif)\s+(.+)\z/m))
+        node = ScreenNode.new(m[1].to_sym, m[2], {}, [], ln)
       elsif body == "else"
         node = ScreenNode.new(:else, nil, {}, [], ln)
       elsif (m = body.match(/\Afor\s+(.+?)\s+in\s+(.+)\z/m)) && opens
@@ -594,6 +596,7 @@ module Renpy
   def self.screen_layout(screen, scope, ctx, w, h)
     ctx[:tf_count] = {}
     ctx[:tf_used] = {}
+    ctx[:nth] = {}
     pairs = screen_expand(screen.root.children, scope, ctx, [])
     box = screen_place_all(pairs, ctx, w, h, w, h)
     root = screen_at(screen.root, scope, ctx)
@@ -622,7 +625,16 @@ module Renpy
   # of the displayables.
   def self.screen_expand(children, scope, ctx, out)
     taken = false
+    shows = false
     children.each do |ch|
+      if ch.kind == :showif || (shows && (ch.kind == :elif || ch.kind == :else))
+        shows = true
+        on = (ch.kind == :showif || !taken) && (ch.kind == :else || Expr.truthy?(Expr.value(ch.arg, scope)))
+        taken = ch.kind == :showif ? on : taken || on
+        screen_showif(ch, on, scope, ctx, out)
+        next
+      end
+      shows = false
       case ch.kind
       when :if
         taken = Expr.truthy?(Expr.value(ch.arg, scope))
@@ -788,6 +800,16 @@ module Renpy
     when :hotspot, :hotbar
       screen_note(ctx, "#{node.kind} (line #{node.line_no}): outside an imagemap; not drawn")
       box = ScreenBox.new(0, 0, [])
+    when :drag
+      return screen_lay_drag(node, scope, ctx, aw, ah)
+    when :draggroup
+      return screen_lay_draggroup(node, scope, ctx, aw, ah)
+    when :nearrect
+      return screen_lay_nearrect(node, scope, ctx, aw, ah)
+    when :mousearea, :dismiss
+      # All of the room there is: neither draws anything.
+      act = node.kind == :dismiss ? screen_action_of(node, scope) : nil
+      box = ScreenBox.new(aw, ah, [ScreenItem.new(node.kind, 0, 0, aw, ah, "", act, scope, node.props, nil)])
     when :bar, :vbar, :scrollbar, :vscrollbar
       box = screen_bar_box(node, scope, ctx, aw, ah)
     when :input
@@ -807,17 +829,20 @@ module Renpy
   end
 
   # Children placed by their own position properties in a cw x ch area;
-  # the box is w x h.
-  def self.screen_place_all(pairs, ctx, cw, ch, w, h)
+  # the box is w x h. reach: its place is how far they go, [x, y].
+  def self.screen_place_all(pairs, ctx, cw, ch, w, h, reach = false)
     items = []
+    far = [0, 0]
     pairs.each do |n, s|
       b = screen_measure(n, s, ctx, cw, ch)
       x = screen_place(screen_placing(n, b), s, "x", b.w, cw)
       y = screen_place(screen_placing(n, b), s, "y", b.h, ch)
+      x, y = screen_drag_place(n, s, b, x, y) if n.kind == :drag
       screen_slot(b, cw, ch, x, y)
       screen_shift(b, x, y, items)
+      far = [[far[0], x + b.w].max, [far[1], y + b.h].max]
     end
-    ScreenBox.new(w, h, items)
+    ScreenBox.new(w, h, items, reach ? far : nil)
   end
 
   def self.screen_shift(box, x, y, items)
@@ -1144,30 +1169,30 @@ module Renpy
       edge = nil
     end
     draggable = node.props.key?("draggable") && Expr.truthy?(Expr.value(node.props["draggable"], scope))
-    # mousewheel True / "change" scrolls vertically; "horizontal" has no
-    # horizontal scroll to drive.
+    # The axis mousewheel scrolls: True and "change" are vertical.
     wheel = node.props.key?("mousewheel") ? Expr.value(node.props["mousewheel"], scope) : false
-    wheel = wheel.is_a?(String) ? !wheel.start_with?("horizontal") : Expr.truthy?(wheel)
+    wheel = Expr.truthy?(wheel) ? (wheel.to_s.start_with?("horizontal") ? "x" : "y") : nil
     content = if node.kind == :vpgrid
                 screen_vpgrid_box(node, scope, ctx, w, h)
               else
-                screen_place_all(screen_expand(node.children, scope, ctx, []), ctx, w, h, w, h)
+                room = node.props.key?("child_size") ? Expr.value(node.props["child_size"], scope) : [nil, nil]
+                rw = room[0].nil? ? w : screen_px(room[0], w)
+                rh = room[1].nil? ? h : screen_px(room[1], h)
+                screen_place_all(screen_expand(node.children, scope, ctx, []), ctx, rw, rh, w, h, true)
               end
-    ch = 0
-    content.items.map { |it| screen_unit(it) }.each { |u| ch = u.y + u.h if u.y + u.h > ch }
+    cw, ch = content.place || [0, 0]
+    content.items.map { |it| screen_unit(it) }.each do |u|
+      ch = u.y + u.h if u.y + u.h > ch
+      cw = u.x + u.w if u.x + u.w > cw
+    end
     key = "#{node.kind}:#{node.line_no}"
     scroll = ctx[:scroll] || {}
     max = ch > h ? ch - h : 0
-    off = scroll[key]
-    if off.nil?
-      init = node.props.key?("yinitial") ? Expr.value(node.props["yinitial"], scope) : 0
-      off = screen_px(init, max)
-    end
-    off = max if off > max
-    off = 0 if off < 0
-    scroll[key] = off
+    xmax = cw > w ? cw - w : 0
+    off = screen_scrolled(node, scope, scroll, key, "yinitial", max)
+    xoff = screen_scrolled(node, scope, scroll, "x #{key}", "xinitial", xmax)
     bars = node.props.key?("scrollbars") ? (Renpy.literal_of(node.props["scrollbars"]) || node.props["scrollbars"]) : ""
-    ex = { key: key, off: off, max: max, scrollbars: bars, wheel: wheel, draggable: draggable, edge: edge }
+    ex = { key: key, off: off, max: max, xoff: xoff, xmax: xmax, scrollbars: bars, wheel: wheel, draggable: draggable, edge: edge }
     items = [ScreenItem.new(:viewport, 0, 0, w, h, nil, nil, scope, node.props, nil, nil, ex, nil)]
     last = nil
     content.items.each do |it|
@@ -1176,18 +1201,29 @@ module Renpy
       u = screen_unit(it)
       next if u.equal?(last)
       last = u
+      u.x -= xoff
       u.y -= off
       unless it.tf.nil?
         # A turned picture may leave its box, so only the viewport cuts it.
         c = u.clip
-        u.clip = c.nil? ? [0, 0, w, h] : screen_clip([c[0], c[1] - off, c[2], c[3]], [0, 0, w, h])
+        u.clip = c.nil? ? [0, 0, w, h] : screen_clip([c[0] - xoff, c[1] - off, c[2], c[3]], [0, 0, w, h])
         u.slot = nil
         next
       end
-      c = it.clip.nil? ? [it.x, it.y, it.w, it.h] : [it.clip[0], it.clip[1] - off, it.clip[2], it.clip[3]]
+      c = it.clip.nil? ? [it.x, it.y, it.w, it.h] : [it.clip[0] - xoff, it.clip[1] - off, it.clip[2], it.clip[3]]
       it.clip = screen_clip(c, [0, 0, w, h])
     end
     ScreenBox.new(w, h, items)
+  end
+
+  # How far a viewport is scrolled along an axis: scroll[key], at first init.
+  def self.screen_scrolled(node, scope, scroll, key, init, max)
+    off = scroll[key]
+    off = screen_px(node.props.key?(init) ? Expr.value(node.props[init], scope) : 0, max) if off.nil?
+    off = [[off, max].min, 0].max
+    # Most viewports have nothing to scroll across.
+    scroll[key] = off if max > 0 || init == "yinitial"
+    off
   end
 
   # Rect a cut to rect b; no overlap gives a zero-sized rect.
@@ -1616,6 +1652,8 @@ class RenpyVN
   class ScreenView
     ROW_H = 28
     Z = 150
+    # What the pointer alone can end a screen by.
+    POINTED = %i[drag mousearea dismiss].freeze
     # Frames between two `periodic` calls.
     PERIOD = (0.1 / Renpy::ATL::FRAME).round
 
@@ -1670,6 +1708,14 @@ class RenpyVN
       # Frames since the focused input's last edit (RenpyVN.caret_shown?).
       @caret_t = 0
       @ons = []
+      # Drags, the one held and the one lit; mouse areas the pointer is in;
+      # what each `showif` was; the first item a `dismiss` leaves active.
+      @drags = old.nil? ? {} : old.drags
+      @held = nil
+      @drag_lit = nil
+      @areas = {}
+      @showifs = {}
+      @floor = 0
       # Python actions with a `periodic`, and what the lit button told
       # `hovered` and the tooltip.
       @periodics = []
@@ -1679,8 +1725,11 @@ class RenpyVN
       Renpy.screen_problems(screen, project.screens).each { |p| note("ignored #{p}") }
       pos, kw = values.nil? ? [[], {}] : values
       @locals = Renpy.screen_bind(screen, pos, kw, store)
+      Renpy::PyLib.views.push(self)
       refresh(store)
     end
+
+    attr_reader :drags, :floor
 
     # Starts every value-less input at text (renpy.input's default).
     def seed_inputs(text)
@@ -1694,7 +1743,7 @@ class RenpyVN
     # Item indices of the buttons a pick can land on.
     def active
       out = []
-      @items.each_with_index { |it, i| out.push(i) if live?(it) }
+      @items.each_with_index { |it, i| out.push(i) if i >= @floor && live?(it) }
       out
     end
 
@@ -1707,7 +1756,7 @@ class RenpyVN
     end
 
     def timed?
-      !@timers.empty? || cdd?
+      !@timers.empty? || cdd? || @items.any? { |it| POINTED.include?(it.kind) }
     end
 
     # The Python values the screen holds: its parameters and `default`s,
@@ -1787,9 +1836,14 @@ class RenpyVN
       return nil unless @modal
       typed = type_text(RGSS::Input.text)
       return typed if typed.is_a?(Renpy::ScreenItem)
-      return nil if typed || drag_viewport || wheel(RGSS::Input.scroll_y)
+      return nil if typed
+      r = drag_input
+      return r.is_a?(Renpy::ScreenItem) ? r : nil unless r.nil?
+      return nil if drag_viewport || wheel(RGSS::Input.scroll_y)
       hit = key_item
       return hit unless hit.nil?
+      gone = dismiss_item
+      return gone unless gone.nil?
       act = active
       return nil if act.empty?
       picked = pointer_update(act)
@@ -1844,6 +1898,8 @@ class RenpyVN
       return ended unless ended.nil?
       step_periodics
       fired = step_lit
+      fired = step_drags if fired.nil?
+      refresh(@store) if showif_over?
       @timers.each_with_index do |pair, k|
         n, s = pair
         key = "#{n.line_no}:#{k}"
@@ -1885,6 +1941,7 @@ class RenpyVN
       it = i.nil? ? nil : @items[i]
       was = @told
       fired = nil
+      Renpy::PyLib.lit_rect = shown_rect(it) unless it.nil?
       if was.nil? ? !it.nil? : (it.nil? || was[0] != i || was[1].action != it.action)
         @told = it.nil? ? nil : [i, it]
         unless was.nil?
@@ -1905,7 +1962,9 @@ class RenpyVN
       src = it.nil? ? nil : it.props["tooltip"]
       v = src.nil? ? nil : Renpy::Expr.value(src, it.scope)
       Renpy::PyLib.tooltip = v
-      Renpy::PyLib.last_tooltip = v unless v.nil?
+      return if v.nil?
+      Renpy::PyLib.last_tooltip = v
+      Renpy::PyLib.focus_rects["tooltip"] = shown_rect(it)
     end
 
     # Moves each animating bar (Renpy.screen_animated_bar) a frame on and
@@ -1937,8 +1996,11 @@ class RenpyVN
       @items = Renpy.screen_layout(@screen, scope, ctx, RGSS::Graphics.width, RGSS::Graphics.height)
       @reads_tip = Renpy::PyLib.tooltip_read
       Renpy::PyLib.periodics = @periodics = []
-      @edge_views = @items.select { |it| it.kind == :viewport && it.extra[:edge] && it.extra[:max] > 0 }.reverse
+      @edge_views = @items.select { |it| it.kind == :viewport && it.extra[:edge] && it.extra[:max] + it.extra[:xmax] > 0 }.reverse
       index_groups(ctx)
+      # Buttons under a `dismiss` wait until it is gone.
+      floor = @items.rindex { |it| it.kind == :dismiss && (!it.props.key?("modal") || modal_frame?(it)) }
+      @floor = floor.nil? ? 0 : floor + 1
       @timers = ctx[:timers]
       @keys = ctx[:keys]
       @ons = ctx[:ons]
@@ -2009,10 +2071,10 @@ class RenpyVN
     def wheel(dy)
       return false if dy.zero?
       vp = @items.find do |o|
-        o.kind == :viewport && o.extra[:wheel] && o.extra[:max] > 0 && over?(o)
+        o.kind == :viewport && !o.extra[:wheel].nil? && o.extra[o.extra[:wheel] == "x" ? :xmax : :max] > 0 && over?(o)
       end
       return false if vp.nil?
-      scroll_to(vp, vp.extra[:off] - dy * ROW_H)
+      vp.extra[:wheel] == "x" ? scroll_by(vp, -dy * ROW_H, 0) : scroll_by(vp, 0, -dy * ROW_H)
     end
 
     def drag_viewport
@@ -2025,23 +2087,26 @@ class RenpyVN
         @items.reverse_each do |it|
           next unless over?(it)
           if it.kind == :viewport
-            next unless it.extra[:draggable] && it.extra[:max] > 0
-            @viewport_drag = [it.extra[:key], pointer_at(it)[1] + it.extra[:off]]
+            next unless it.extra[:draggable] && it.extra[:max] + it.extra[:xmax] > 0
+            x, y = pointer_at(it)
+            @viewport_drag = [it.extra[:key], y + it.extra[:off], x + it.extra[:xoff]]
             return true
           end
           return false if it.kind == :bar ? bar_adjustable?(it) : live?(it)
         end
       end
       return false if @viewport_drag.nil?
-      key, origin = @viewport_drag
+      key, origin, left = @viewport_drag
       vp = @items.find { |it| it.kind == :viewport && it.extra[:key] == key && it.extra[:draggable] }
       return false if vp.nil?
-      scroll_to(vp, (origin - pointer_at(vp)[1]).round)
+      x, y = pointer_at(vp)
+      scroll_to(vp, (origin - y).round, (left - x).round)
       true
     end
 
     def dispose
       tell_tooltip(nil) unless @told.nil? || @told[1].props["tooltip"].nil?
+      Renpy::PyLib.views.delete(self)
       drop_sprites
       @groups = nil
       @scratch.dispose unless @scratch.nil?
@@ -2110,6 +2175,8 @@ class RenpyVN
       ctx[:carets] = @carets
       ctx[:anims] = @anims
       ctx[:tfs] = @tfs
+      ctx[:drags] = @drags
+      ctx[:showifs] = @showifs
       ctx[:ons] = []
       ctx[:notes] = []
       ctx[:wrap] = lambda { |s, size, w| wrap(s, size, w) }
@@ -2170,7 +2237,7 @@ class RenpyVN
       return false unless @modal
       return bar_adjustable?(it) if it.kind == :bar
       ex = it.extra
-      return false unless ex[:max] > 0
+      return false unless ex[:max] > 0 || ex[:xmax] > 0
       @items.none? { |o| o.vp == ex[:key] && (o.kind == :button || o.kind == :imagebutton) && !o.action.nil? }
     end
 
@@ -2215,42 +2282,60 @@ class RenpyVN
         return
       end
       ex = vp.extra
-      distance, speed = ex[:edge]
-      y = pointer_at(vp)[1] - vp.y
-      bottom = vp.h - 1 - y
-      near = y < bottom ? y : bottom
-      if near >= distance || y == bottom
+      x, y = pointer_at(vp)
+      pull = [edge_pull(x - vp.x, vp.w, *ex[:edge]), edge_pull(y - vp.y, vp.h, *ex[:edge])]
+      if pull == [0.0, 0.0]
         @edge_key = nil
         return
       end
       # Keep subpixel motion between frames even when the layout hasn't moved.
-      @edge_fraction = 0.0 if @edge_key != ex[:key]
+      @edge_fraction = [0.0, 0.0] if @edge_key != ex[:key]
       @edge_key = ex[:key]
-      delta = (1.0 - near.to_f / distance) * speed * Renpy::ATL::FRAME
-      @edge_fraction += y < bottom ? -delta : delta
-      pixels = @edge_fraction.to_i
-      @edge_fraction -= pixels
-      scroll_to(vp, ex[:off] + pixels) unless pixels.zero?
+      by = pull.each_with_index.map do |d, i|
+        @edge_fraction[i] += d
+        n = @edge_fraction[i].to_i
+        @edge_fraction[i] -= n
+        n
+      end
+      scroll_by(vp, *by)
     end
 
-    def scroll_to(vp, off)
+    # What a frame at this distance from an edge scrolls by.
+    def edge_pull(at, size, distance, speed)
+      far = size - 1 - at
+      near = at < far ? at : far
+      return 0.0 if near >= distance || at == far
+      d = (1.0 - near.to_f / distance) * speed * Renpy::ATL::FRAME
+      at < far ? -d : d
+    end
+
+    public
+
+    def scroll_by(vp, dx, dy)
+      scroll_to(vp, vp.extra[:off] + dy, vp.extra[:xoff] + dx)
+    end
+
+    private
+
+    def scroll_to(vp, off, xoff = vp.extra[:xoff])
       ex = vp.extra
-      off = 0 if off < 0
-      off = ex[:max] if off > ex[:max]
-      return false if off == ex[:off]
+      off = [[off, ex[:max]].min, 0].max
+      xoff = [[xoff, ex[:xmax]].min, 0].max
+      return false if off == ex[:off] && xoff == ex[:xoff]
       @scroll[ex[:key]] = off
+      @scroll["x #{ex[:key]}"] = xoff unless xoff == ex[:xoff]
       refresh(@store)
       true
     end
 
-    # Up/down scroll the focused viewport a row while it can go that way.
+    # The arrows scroll the focused viewport a row while it can go that way.
     def scroll_focused(vp)
       ex = vp.extra
       dir = 0
       dir = -1 if held?(RGSS::Input::UP) && ex[:off] > 0
       dir = 1 if held?(RGSS::Input::DOWN) && ex[:off] < ex[:max]
-      return false if dir.zero?
-      scroll_to(vp, ex[:off] + dir * ROW_H)
+      return scroll_by(vp, bar_key * ROW_H, 0) if dir.zero?
+      scroll_by(vp, 0, dir * ROW_H)
     end
 
     # Scrolls the viewport holding the cursor's item so it shows, then
@@ -2264,11 +2349,11 @@ class RenpyVN
         off = vp.extra[:off]
         off -= vp.y - it.y if it.y < vp.y
         off += it.y + it.h - vp.y - vp.h if it.y + it.h > vp.y + vp.h
-        if off != vp.extra[:off]
-          @scroll[vp.extra[:key]] = off
-          refresh(@store)
-          return
-        end
+        xoff = vp.extra[:xoff]
+        # One wider than the viewport is left where it starts.
+        xoff -= vp.x - it.x if it.x < vp.x
+        xoff += it.x + it.w - vp.x - vp.w if it.w <= vp.w && it.x + it.w > vp.x + vp.w
+        return if scroll_to(vp, off, xoff)
       end
       draw
     end
@@ -2307,10 +2392,16 @@ class RenpyVN
         frac = 1.0 if frac > 1
         return draw_hotbar(c, it, x, y, frac, selected) unless ex[:map].nil?
         draw_bar(c, it, x, y, frac, selected)
-      elsif ex[:max] > 0 && %w[vertical both True].include?(ex[:scrollbars])
-        th = it.h * it.h / (it.h + ex[:max])
-        ty = (it.h - th) * ex[:off] / ex[:max]
-        draw_vscrollbar(c, it, x, y, th, ty, selected)
+      else
+        if ex[:max] > 0 && %w[vertical both True].include?(ex[:scrollbars])
+          th = it.h * it.h / (it.h + ex[:max])
+          ty = (it.h - th) * ex[:off] / ex[:max]
+          draw_vscrollbar(c, it, x, y, th, ty, selected)
+        end
+        if ex[:xmax] > 0 && %w[horizontal both].include?(ex[:scrollbars])
+          tw = it.w * it.w / (it.w + ex[:xmax])
+          draw_hscrollbar(c, it, x, y, tw, (it.w - tw) * ex[:xoff] / ex[:xmax], selected)
+        end
       end
       outline(c, x, y, it.w, it.h, RGSS::Color.new(255, 255, 255, 200)) if selected && !hover_look?(it)
     end
@@ -2956,8 +3047,8 @@ class RenpyVN
     def scroll_or_adjust_screens
       return false if @screens_shown.empty? || !@prefs.nil? || !@history_win.nil?
       @screens_shown.values.each do |v|
-        return true if v.drag_viewport
-        r = v.bar_input
+        r = v.drag_input
+        r = v.drag_viewport ? :held : v.bar_input if r.nil?
         next if r.nil?
         if r.is_a?(Renpy::ScreenItem)
           ending = run_screen_item(r, v)
@@ -3794,6 +3885,8 @@ module Renpy
     elsif rec[:player].children.zero? && rec[:player].img_size != [w, h]
       rec[:player].resize(w, h)
     end
+    ev = (ctx[:tf_events] ||= {}).delete(key)
+    rec[:player].event(ev) unless ev.nil?
     rec
   end
 
@@ -3848,11 +3941,16 @@ class RenpyVN
 
     # Whether item it is drawn under the pointer.
     def over?(it)
-      return Pointer.over?(local_rect(it)) if it.tf.nil?
+      return Pointer.over?(local_rect(it)) && !masked_out?(it) if it.tf.nil?
       p = pointer_at(it, true)
       return false if p.nil?
       x, y, w, h = local_rect(it)
-      p[0] >= x && p[1] >= y && p[0] < x + w && p[1] < y + h
+      p[0] >= x && p[1] >= y && p[0] < x + w && p[1] < y + h && !masked_out?(it)
+    end
+
+    # Whether a `showif` finished the hide it was kept for.
+    def showif_over?
+      @showifs.any? { |_, st| st[:on] == :leaving && st[:keys].none? { |k| @tfs.key?(k) && @tfs[k][:player].hiding? } }
     end
 
     # The box item it is seen in on screen, [x, y, w, h].

@@ -35,6 +35,7 @@ load File.join(mrblib, 'pylib.rb')
 load File.join(mrblib, 'stdlib.rb')
 load File.join(mrblib, 'saves.rb')
 load File.join(mrblib, 'gallery.rb')
+load File.join(mrblib, 'drag.rb')
 load File.join(mrblib, 'model.rb')
 load File.join(mrblib, 'displayable.rb')
 
@@ -3922,7 +3923,7 @@ Dir.mktmpdir do |tmp|
    '[RENPY-SCREEN] main_menu pick "Start"', "[RENPY-SCREEN] action Start()"].each do |want_line|
     screen_errors.push "main_menu log lacks #{want_line}" unless log.include?(want_line)
   end
-  { "    drag:\n" => "main_menu: not drawable (main_menu: drag (line 10)); built-in title",
+  { "    areapicker:\n" => "main_menu: not drawable (main_menu: areapicker (line 10)); built-in title",
     "" => nil }.each do |extra, want_line|
     File.write("#{tmp}/game/screens.rpy", menu_src.sub("Start()", "NullAction()") + extra)
     got = :unset
@@ -6528,6 +6529,170 @@ Dir.mktmpdir do |tmp|
   if errors.empty?
     puts "== the extras menu"
     puts "  ok: Gallery, MusicRoom, Replay, Tooltip and GetTooltip, hovered, what was seen, sounds at the title"
+  else
+    errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# What a screen does with the pointer: drags, mouse areas, `nearrect` over a
+# `dismiss`, viewports that scroll across, focus masks; and `showif`.
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~'RPY')
+    init python:
+        log = []
+        def say(x):
+            renpy.log(x)
+        def dragged(drags, drop):
+            say("dragged %s on %s at %d,%d" % (drags[0].drag_name, drop.drag_name if drop else None, drags[0].x, drags[0].y))
+            if drop and drop.drag_name == "bin":
+                return drags[0].drag_name
+            drags[0].snap(0, 0, .1)
+        def dropped(drop, drags):
+            say("dropped %s" % drop.drag_name)
+        def clicked(d):
+            say("clicked " + d.drag_name)
+    default on = False
+    default zone = "out"
+    transform fader:
+        on appear:
+            alpha .5
+        on show:
+            alpha 0.0
+            linear .1 alpha 1.0
+        on hide:
+            linear .2 alpha 0.0
+    screen board():
+        draggroup:
+            drag:
+                drag_name "card"
+                xpos 10 ypos 10
+                dragged dragged clicked clicked
+                idle_child Solid("#f00", xysize=(40, 40))
+                hover_child Solid("#0f0", xysize=(40, 40))
+            drag:
+                drag_name "bin"
+                draggable False
+                dropped dropped
+                pos (200, 100)
+                text "bin" xysize (80, 80)
+    screen misc():
+        showif on:
+            text "shown" at fader
+        else:
+            text "off"
+        textbutton "toggle" ypos 100 action ToggleVariable("on")
+        mousearea:
+            area (300, 0, 100, 100)
+            hovered SetVariable("zone", "in")
+            unhovered SetVariable("zone", "out")
+        text "[zone]" ypos 140
+        textbutton "drop" pos (50, 200) action CaptureFocus("dd")
+        textbutton "end" ypos 240 action Return(1)
+        viewport:
+            id "vp"
+            area (0, 300, 100, 50)
+            draggable True
+            scrollbars "both"
+            fixed:
+                xysize (400, 300)
+                text "map"
+        textbutton "right" pos (200, 300) action Scroll("vp", "horizontal increase", 100)
+        textbutton "down" pos (300, 300) action Scroll("vp", "vertical increase", "page")
+        if GetFocusRect("dd"):
+            dismiss action ClearFocus("dd")
+            nearrect:
+                focus "dd"
+                frame:
+                    modal True
+                    textbutton "item" action [SetVariable("zone", "picked"), ClearFocus("dd")]
+    label start:
+        call screen board
+        "got [_return]"
+        call screen misc
+        "end"
+  RPY
+  errors = []
+  want = ->(what, got, expected) { errors.push "#{what}: #{got.inspect}, not #{expected.inspect}" unless got == expected }
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  view = -> { scene.instance_variable_get(:@screen_call) }
+  frame = lambda do |x, y, down, key = nil|
+    RGSS::Input.mouse_x = x
+    RGSS::Input.mouse_y = y
+    RGSS::Input.mouse_down = down
+    RGSS::Input.key = key
+    RenpyVN::Pointer.poll
+    scene.update
+    RGSS::Input.mouse_down = false
+    RGSS::Input.key = nil
+  end
+  drag = lambda do |a, b, c, d|
+    frame.call(a, b, false)
+    3.times { |i| frame.call(a + (c - a) * i / 2, b + (d - b) * i / 2, true) }
+    3.times { frame.call(c, d, false) }
+  end
+  at = ->(text) { view.call.items.find { |i| i.text == text } }
+  click = lambda do |text|
+    it = at.call(text)
+    [false, true, false].each { |down| frame.call(it.x + 1, it.y + 1, down) }
+  end
+  log = quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    drag.call(20, 20, 20, 20)
+    drag.call(20, 20, 120, 300)
+  end
+  card = view.call.items.find { |i| i.kind == :drag && i.extra[:drag][:obj].attrs["drag_name"] == "card" }
+  want.call("a drag under way home", [card.x, card.y].min.between?(0, 190), true)
+  log += quietly do
+    10.times { frame.call(600, 400, false) }
+    drag.call(5, 5, 215, 115)
+  end
+  want.call("what drags call", log.scan(/^\[RENPY-LOG\] (.*)/).flatten, ["clicked card", "dragged card on None at 110,290", "dragged card on bin at 210,110"])
+  want.call("a dragged result", log.include?("[RENPY-DIALOGUE] got card"), true)
+  seen = []
+  quietly do
+    20.times { frame.call(600, 400, false, RGSS::Input::C) if view.call.nil? }
+    seen.push(at.call("off").nil?)
+    click.call("toggle")
+    seen.push(at.call("shown").nil?, at.call("off").nil?)
+    click.call("toggle")
+    seen.push(at.call("shown").nil?)
+    20.times { frame.call(600, 400, false) }
+    seen.push(at.call("shown").nil?)
+  end
+  want.call("showif", seen, [false, false, true, false, true])
+  got = []
+  quietly do
+    [350, 600].each do |x|
+      2.times { frame.call(x, 50, false) }
+      got.push(Renpy::PyRef.store["zone"])
+    end
+    click.call("drop")
+    item = at.call("item")
+    got.push([item.x, item.y], view.call.active.map { |i| view.call.items[i].text })
+    click.call("item")
+    got.push(Renpy::PyRef.store["zone"], at.call("item").nil?)
+    click.call("drop")
+    [false, true, false].each { |down| frame.call(600, 500, down) }
+    got.push(at.call("item").nil?)
+  end
+  under = at.call("drop")
+  want.call("mousearea, nearrect and dismiss", got, ["in", "out", [under.x, under.y + under.h], ["item"], "picked", true, true])
+  spots = []
+  map = ->(*) { [at.call("map").x, at.call("map").y] }
+  quietly do
+    click.call("right")
+    click.call("down")
+    spots.push(map.call)
+    drag.call(50, 320, 20, 310)
+    spots.push(map.call)
+  end
+  want.call("a viewport scrolled across", spots, [[-100, 250], [-130, 240]])
+  if errors.empty?
+    puts "== the pointer in screens"
+    puts "  ok: drag and draggroup, mousearea, dismiss, nearrect with captured focus, showif, Scroll and horizontal viewports"
   else
     errors.each { |m| warn "  FAIL #{m}" }
     exit 1

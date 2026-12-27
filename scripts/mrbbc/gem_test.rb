@@ -69,7 +69,7 @@ WORLDS = {
   'mruby-wolf' => rgss + gem_rb('mruby-wolf', *%w[wolf data_wolf data vars save_data interpreter runtime]),
   'mruby-nscr' => rgss + gem_rb('mruby-nscr', *%w[nscr archive save plugin interpreter lua runtime draw menu]),
   'mruby-renpy' => rgss + gem_rb('mruby-renpy', *%w[script atl stage expr archive rpyc runtime transition screen style
-                                                  controls channel audio image layer statement pylib stdlib saves gallery model displayable]) +
+                                                  controls channel audio image layer statement pylib stdlib saves gallery drag model displayable]) +
     [File.join(ROOT, 'mruby-renpy/mrblib_mrbbc/native_py_off.rb')]
 }.freeze
 XP_GEMS = %w[mruby-rpgxp mruby-rpgvx].freeze

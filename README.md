@@ -1055,7 +1055,8 @@
   ..), singly, in lists or returned by a function; the file, gallery, music
   room, replay and tooltip ones do not, so `save` and `load` screens are the
   built-in ones.
-  `viewport`/`vpgrid` clip and scroll vertically (up/down, the wheel with `mousewheel`,
+  `drag`/`draggroup`, `mousearea`, `showif`, `nearrect` and `dismiss` work;
+  `viewport`/`vpgrid` clip and scroll both ways (arrow keys, the wheel with `mousewheel`,
   dragging non-interactive content with `draggable True`, or hovering near an edge
   with `edgescroll (distance, speed)` in pixels and pixels per second). `bar`/`vbar`
   draw their value (`AnimatedValue` moves to it over its delay; a `VariableValue`/`FieldValue`/`Preference` bar moves with left/right

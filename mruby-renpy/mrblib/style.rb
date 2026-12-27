@@ -281,8 +281,8 @@ module Renpy
     hit = style_hit(name, styles)
     used[hit] = true unless hit.nil?
     child = STYLE_CHILD[node.kind]
+    pre = node.prefix.nil? || node.prefix.empty? ? "" : "#{node.prefix}_"
     if node.kind == :viewport || node.kind == :vpgrid
-      pre = node.prefix.nil? || node.prefix.empty? ? "" : "#{node.prefix}_"
       child = ["", "vscrollbar_", "#{pre}vscrollbar"] if node.props.key?("scrollbars")
     end
     unless child.nil?
@@ -290,6 +290,9 @@ module Renpy
       style_props(tname, styles, store, cache).each { |k, v| props["#{child[1]}#{k}"] = v }
       thit = style_hit(tname, styles)
       used[thit] = true unless thit.nil?
+    end
+    if (node.kind == :viewport || node.kind == :vpgrid) && node.props.key?("scrollbars")
+      style_props("#{pre}scrollbar", styles, store, cache).each { |k, v| props["hscrollbar_#{k}"] = v }
     end
     props.each_key { |k| style_unknown(k) }
     node.props.each { |k, v| props[k] = v }
@@ -300,7 +303,7 @@ module Renpy
 
   # A style property the subset does not apply, logged once a run.
   def self.style_unknown(key)
-    k = key.sub(/\A(text|vscrollbar)_/, "")
+    k = key.sub(/\A(text|vscrollbar|hscrollbar)_/, "")
     return if STYLE_KNOWN.include?(k) || @style_noted.key?(k)
     @style_noted[k] = true
     $stderr.puts "[RENPY-STYLE] property #{k}: not applied"
@@ -757,6 +760,14 @@ class RenpyVN
       paint_prop(c, it, "vscrollbar_thumb", sx, y + ty, sw, th, selected) || drew
     end
 
+    # The horizontal one along the bottom, from its scrollbar style.
+    def draw_hscrollbar(c, it, x, y, tw, tx, selected)
+      sh = it.props.key?("hscrollbar_ysize") ? Renpy.screen_int(it.props["hscrollbar_ysize"], it.scope) : 6
+      sy = y + it.h - sh
+      paint_prop(c, it, "hscrollbar_base_bar", x, sy, it.w, sh, selected)
+      paint_prop(c, it, "hscrollbar_thumb", x + tx, sy, tw, sh, selected)
+    end
+
     # Runs the block with the item's font and outlines on c's font.
     def text_look(c, it)
       pre = it.kind == :button ? "text_" : ""
@@ -1149,10 +1160,13 @@ class RenpyVN
       pick_views.reverse_each do |v|
         on = v.active
         v.items.each_with_index do |it, i|
+          next if i < v.floor
           next unless (it.kind == :button || it.kind == :imagebutton) && !it.action.nil?
           next unless v.over?(it)
           return on.include?(i) ? overlay_run(v, it) : true
         end
+        gone = v.dismiss_item
+        return overlay_run(v, gone) unless gone.nil?
       end
       false
     end

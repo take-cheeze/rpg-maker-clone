@@ -167,7 +167,8 @@ module Renpy
     def self.bind_scene(project, hook)
       @seen_labels = nil
       @audio = @sounds = nil
-      @tooltip = @last_tooltip = nil
+      @tooltip = @last_tooltip = @lit_rect = @drag_group = nil
+      @focus_rects = {}
       @in_replay = nil
       @project = project
       Seen.bind(project.nil? ? nil : project.dir)

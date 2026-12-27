@@ -631,6 +631,7 @@ screen notify(message):
       @table = {}
       read_source(SOURCE)
       read_source(EXTRAS)
+      read_source(DRAGS)
       NATIVE.each { |n| read_source(NATIVE_SOURCE.gsub("NAME", n)) }
       @table
     end
@@ -673,7 +674,7 @@ screen notify(message):
                        is_selected is_sensitive _not_action can_load load unlink_save copy_save rename_save
                        list_slots list_saved_games newest_slot slot_mtime slot_json slot_screenshot _file_page _file_page_name
                        _file_time seen_image seen_audio mark_image_seen mark_image_unseen mark_audio_seen mark_audio_unseen
-                       _show_gallery _button _tooltip call_replay end_replay _config _layout _menu_name _save_name _can_save].map { |n| "renpy.#{n}" }.freeze
+                       _show_gallery _button _tooltip capture_focus clear_capture_focus get_focus_rect get_widget _scroll call_replay end_replay _config _layout _menu_name _save_name _can_save].map { |n| "renpy.#{n}" }.freeze
     # Calls the running scene answers (PlayScene#engine_call).
     SCENE_CALLS = %w[notify get_screen current_screen get_screen_variable set_screen_variable showing get_attributes
                      get_showing_tags get_skipping is_skipping in_rollback can_rollback block_rollback get_physical_size quit
@@ -735,6 +736,11 @@ screen notify(message):
         # Read while a screen is laid out: it is laid out again on a change.
         PyLib.tooltip_read = true
         Expr.truthy?(args[1]) ? PyLib.last_tooltip : PyLib.tooltip
+      when "renpy.capture_focus" then PyLib.capture_focus(args[0] || kw["name"] || "default")
+      when "renpy.clear_capture_focus" then PyLib.clear_focus(args.empty? ? kw.fetch("name", "default") : args[0])
+      when "renpy.get_focus_rect" then PyLib.focus_rects[args[0] || kw["name"] || "default"]
+      when "renpy.get_widget" then PyLib.widget(args[0] || kw["screen"], args[1] || kw["id"])
+      when "renpy._scroll" then PyLib.scroll(*args)
       when "renpy.call_replay"
         raise UnsupportedCall, "renpy.call_replay() works from the title's menus" unless PyLib.scene.nil?
         raise ScreenLeave.new(:replay, [args[0], args[1] || kw["scope"] || {}])
