@@ -4102,8 +4102,8 @@ class RenpyVN
 
     # g on dst, whose corner is at (ox, oy) of what g lies in.
     def put_group(dst, g, ox, oy)
-      note("additive or blend under a blur, tile or shader: covers instead") if g.player.blend_type != 0
-      return draw_plates(dst, plates_of(g), ox, oy) if g.deep?
+      blend = g.player.blend_type
+      return draw_plates(dst, plates_of(g), ox, oy, true) if g.deep?
       pic = group_picture(g)
       return if pic.nil?
       alpha = g.player.sprite[2]
@@ -4117,14 +4117,20 @@ class RenpyVN
       x, y, w, h = Renpy.screen_clip(seen, room)
       return if w <= 0 || h <= 0
       if still
-        dst.blt(x - ox, y - oy, pic, RGSS::Rect.new(x - seen[0], y - seen[1], w, h), alpha)
+        part = RGSS::Rect.new(x - seen[0], y - seen[1], w, h)
+        return dst.blt(x - ox, y - oy, pic, part, alpha) if blend == 0
+        tmp = RGSS::Bitmap.new(w, h)
+        tmp.blt(0, 0, pic, part)
+        dst._blend_blt(x - ox, y - oy, tmp, alpha, blend)
+        tmp.dispose
         return
       end
       tmp = RGSS::Bitmap.new(w, h)
       tmp._warp_blt(pic, 0, 0, pic.width, pic.height,
                     m[0], m[1], m[0] * x + m[1] * y + m[2], m[3], m[4], m[3] * x + m[4] * y + m[5],
                     0.0, 0.0, 1.0, 0.5, 2.0)
-      dst.blt(x - ox, y - oy, tmp, RGSS::Rect.new(0, 0, w, h), alpha)
+      dst._blend_blt(x - ox, y - oy, tmp, alpha, blend) if blend != 0
+      dst.blt(x - ox, y - oy, tmp, RGSS::Rect.new(0, 0, w, h), alpha) if blend == 0
       tmp.dispose
     end
   end
@@ -4351,43 +4357,80 @@ class RenpyVN
     end
 
     # The plates on dst, whose corner is at (ox, oy): those of one gl_depth
-    # together, any other alone.
-    def draw_plates(dst, list, ox, oy)
+    # together, any other alone. blended: by their own blending, which is
+    # otherwise the sprite's.
+    def draw_plates(dst, list, ox, oy, blended = false)
       batch = []
       (list + [nil]).each do |p|
         next batch.push(p) if !p.nil? && !batch.empty? && !p[:depth].nil? && p[:depth].equal?(batch[0][:depth])
-        draw_batch(dst, batch, ox, oy) unless batch.empty?
+        draw_batch(dst, batch, ox, oy, blended ? batch[0][:blend] : 0) unless batch.empty?
         batch = [p]
       end
     end
 
-    def draw_batch(dst, batch, ox, oy)
+    def draw_batch(dst, batch, ox, oy, blend = 0)
       room = [ox, oy, dst.width, dst.height]
       x, y, w, h = around(batch.map { |p| Renpy.screen_clip(plate_box(p, room), room) })
       return if w <= 0 || h <= 0
       first = batch[0]
-      return blt_plate(dst, first, x, y, w, h, ox, oy) if batch.size == 1 && still?(first)
+      return blt_plate(dst, first, x, y, w, h, ox, oy) if batch.size == 1 && blend == 0 && still?(first)
       # Colours and opacity go over the result where all share them.
       same = batch.all? { |p| p[:alpha] == first[:alpha] && p[:colors] == first[:colors] }
-      drop = []
-      list = batch.flat_map do |p|
-        next model_meshes(p, x, y) unless p[:model].nil?
-        pic = same ? p[:pic] : colored(p[:pic], p[:colors])
-        drop.push(pic) unless pic.equal?(p[:pic])
-        [flat_mesh(p, pic, x, y, same ? 1.0 : p[:alpha])]
-      end
-      near, far = first[:lens].nil? ? [1.0e-4, 1.0e6] : Renpy::Stage.range(first[:lens])
       tmp = RGSS::Bitmap.new(w, h)
       if batch.size == 1 && !first[:model].nil?
         Renpy::PyLib.painter.model_onto(tmp, first[:model], first[:place], [[], {}], x, y)
+      elsif batch.any? { |p| !p[:model].nil? && !Renpy::Model.plain?(p[:model][:shaders]) }
+        draw_shaded(tmp, batch, x, y, same)
       else
-        tmp._mesh_blt(list, near, far)
+        mesh_plates(tmp, batch, x, y, same)
       end
-      drop.each(&:dispose)
       out = same ? colored(tmp, first[:colors]) : tmp
-      dst.blt(x - ox, y - oy, out, RGSS::Rect.new(0, 0, w, h), same ? (first[:alpha] * 255).round : 255)
+      alpha = same ? (first[:alpha] * 255).round : 255
+      if blend == 0
+        dst.blt(x - ox, y - oy, out, RGSS::Rect.new(0, 0, w, h), alpha)
+      else
+        dst._blend_blt(x - ox, y - oy, out, alpha, blend)
+      end
       out.dispose unless out.equal?(tmp)
       tmp.dispose
+    end
+
+    # plates on out, whose corner is the screen's (x, y), with one depth
+    # buffer. same: their colours and opacity are left to the caller. keep:
+    # out keeps the depths Painter#model_onto gives.
+    def mesh_plates(out, plates, x, y, same, keep = false)
+      drop = []
+      list = plates.flat_map do |p|
+        next model_meshes(p, x, y) unless p[:model].nil?
+        pic = same ? p[:pic] : colored(p[:pic], p[:colors])
+        drop.push(pic) unless pic.equal?(p[:pic])
+        [flat_mesh(p, pic, x, y, same ? 1.0 : p[:alpha], keep ? seen_through(p[:place]) : facing(p[:m]))]
+      end
+      lens = plates[0][:lens]
+      near, far = lens.nil? ? [1.0e-4, 1.0e6] : Renpy::Stage.range(lens)
+      out._mesh_blt(list, near, far, keep)
+      drop.each(&:dispose)
+    end
+
+    # As mesh_plates where a model has a shader: that draws on a picture of
+    # its own, so each plate does, less what the ones before it hide.
+    def draw_shaded(out, plates, x, y, same)
+      all = RGSS::Rect.new(0, 0, out.width, out.height)
+      before = []
+      plates.each do |p|
+        own = RGSS::Bitmap.new(out.width, out.height)
+        if p[:model].nil?
+          mesh_plates(own, [p], x, y, true, true)
+        else
+          Renpy::PyLib.painter.model_onto(own, p[:model], p[:place], [[], {}], x, y, true)
+        end
+        own._depth_cut(x, y, [[own, x, y]] + before) unless before.empty?
+        seen = same ? own : colored(own, p[:colors])
+        out.blt(0, 0, seen, all, same ? 255 : (p[:alpha] * 255).round)
+        seen.dispose unless seen.equal?(own)
+        before.push([own, x, y])
+      end
+      before.each { |b| b[0].dispose }
     end
 
     # Bitmap#_mesh_blt takes the greater z for the nearer.
@@ -4400,17 +4443,20 @@ class RenpyVN
       return [] if painter.nil?
       m = Renpy::Stage.mul(Renpy::Stage.offset(-x, -y, 0), facing(p[:m]))
       plain = Renpy::Model.plain?(p[:model][:shaders])
-      note("shader #{p[:model][:shaders].join(', ')} of a model in gl_depth: a plain light stands in") unless plain
       place = p[:place]
       Renpy::Model.meshes(p[:model], m, Renpy::Stage.mul(place[:view], place[:model]), painter.model_base(p[:model]), plain)
     end
 
-    def flat_mesh(p, pic, x, y, alpha)
+    def seen_through(place)
+      Renpy::Stage.mul(place[:proj], Renpy::Stage.mul(place[:view], place[:model]))
+    end
+
+    def flat_mesh(p, pic, x, y, alpha, m)
       pts = plate_outline(p)
       pts = [[0.0, 0.0]] * 3 if pts.size < 3
       ax, ay = p[:at]
       list = lambda { |a, n| [a.pack("e*"), 0, 0, 5126, n, pts.size] }
-      [pic, [1.0, 1.0, 1.0, alpha], nil, false, 0, Renpy::Stage.mul(Renpy::Stage.offset(-x, -y, 0), facing(p[:m])), 2,
+      [pic, [1.0, 1.0, 1.0, alpha], nil, false, 0, Renpy::Stage.mul(Renpy::Stage.offset(-x, -y, 0), m), 2,
        list.call(pts.flat_map { |u, v| [u, v, 0.0] }, 3),
        list.call(pts.flat_map { |u, v| [(u - ax) / pic.width.to_f, (v - ay) / pic.height.to_f] }, 2), nil, nil]
     end

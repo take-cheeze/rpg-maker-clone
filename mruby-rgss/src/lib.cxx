@@ -2792,6 +2792,56 @@ mrb_value bmp_matrix_blt(mrb_state* M, V self) {
   return self;
 }
 
+// Bitmap#_blend_blt(x, y, src, opacity, type): draw all of `src` at (x, y) as
+// a sprite of that blend_type (spr_set_blend_type_native_body) does. Where
+// this bitmap is clear there is nothing to blend with, and `src` covers.
+mrb_value bmp_blend_blt(mrb_state* M, V self) {
+  Bitmap& dst = bmp_raw(M, self);
+  V src_v;
+  mrb_int left, top, opacity, type;
+  mrb_get_args(M, "iioii", &left, &top, &src_v, &opacity, &type);
+  Bitmap& src = DataType<Bitmap>::get(M, src_v);
+  const double share = type == 1 ? 1.0 : type > 255 ? (type - 256) / 255.0 : 0;
+  const double op = clamp_channel(static_cast<int>(opacity)) / 255.0;
+  dst.dirty = true;
+  settle_for_access(dst);
+  for (int32_t y = 0; y < src.height; ++y) {
+    for (int32_t x = 0; x < src.width; ++x) {
+      const mrb_int dx = left + x, dy = top + y;
+      if (dx < 0 || dy < 0 || dx >= dst.width || dy >= dst.height)
+        continue;
+      int s[4], d[4];
+      bmp_read(src, x, y, s[0], s[1], s[2], s[3]);
+      const double sa = s[3] / 255.0 * op;
+      if (sa <= 0)
+        continue;
+      bmp_read(dst, dx, dy, d[0], d[1], d[2], d[3]);
+      const double da = d[3] / 255.0;
+      const double oa = da + sa * (1 - da);
+      if (oa <= 0)
+        continue;
+      int out[3];
+      for (int i = 0; i < 3; ++i) {
+        const double c = s[i] * sa;
+        double mix;
+        if (type == 8)
+          mix = c * d[i] / 255.0 + d[i] * (1 - sa);
+        else if (type == 10)
+          mix = std::min<double>(c, d[i]);
+        else if (type == 11)
+          mix = std::max<double>(c, d[i]);
+        else
+          mix = std::min(255.0, c + d[i] * (1 - sa * (1 - share)));
+        out[i] = clamp_channel(
+            static_cast<int>((mix * da + c * (1 - da)) / oa + 0.5));
+      }
+      bmp_put(dst, dx, dy, out[0], out[1], out[2],
+              clamp_channel(static_cast<int>(oa * 255 + 0.5)));
+    }
+  }
+  return self;
+}
+
 // One box-blur pass over `n` premultiplied pixels `stride` apart.
 static void box_pass(const float* in, float* out, int n, int stride, int r) {
   for (int c = 0; c < 4; ++c) {
@@ -15058,6 +15108,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
       MRB_MT_ENTRY(bmp_tone_blt, MRB_SYM(tone_blt), MRB_ARGS_REQ(2))  //
 #if !defined(WIO_TERMINAL)
       MRB_MT_ENTRY(bmp_matrix_blt, MRB_SYM(_matrix_blt), MRB_ARGS_REQ(17))  //
+      MRB_MT_ENTRY(bmp_blend_blt, MRB_SYM(_blend_blt), MRB_ARGS_REQ(5))     //
       MRB_MT_ENTRY(bmp_blur_blt, MRB_SYM(_blur_blt), MRB_ARGS_REQ(2))       //
       MRB_MT_ENTRY(bmp_shader_blt, MRB_SYM(_shader_blt), MRB_ARGS_REQ(5))   //
       MRB_MT_ENTRY(bmp_warp_blt, MRB_SYM(_warp_blt), MRB_ARGS_ARG(16, 4))   //

@@ -1390,6 +1390,9 @@ module Renpy
       return python_spec(project, expr[0], depth) unless expr.nil?
       rel = find_image("#{project.dir}/game/images", "game/images", name.downcase)
       return [:file, rel] unless rel.nil?
+      # Not an image's name: a file or a colour, as `show expression` gives.
+      return [:file, File.join("game", name)] if IMAGE_EXTS.include?(File.extname(name).downcase)
+      return [:solid, name] if name.start_with?("#")
       return BUILTIN_IMAGES.key?(name) ? [:solid, BUILTIN_IMAGES[name]] : nil
     end
     spec = displayable_spec(project, src, depth)

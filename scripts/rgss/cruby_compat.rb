@@ -1117,6 +1117,37 @@ module RGSS
       self
     end
 
+    # src/lib.cxx's bmp_blend_blt.
+    def _blend_blt(left, top, src, opacity, type)
+      share = type == 1 ? 1.0 : type > 255 ? (type - 256) / 255.0 : 0.0
+      src.height.times do |y|
+        src.width.times do |x|
+          dx = left + x
+          dy = top + y
+          next if dx < 0 || dy < 0 || dx >= @width || dy >= @height
+          *s, a = src.bmp_read(x, y)
+          sa = a / 255.0 * opacity.clamp(0, 255) / 255.0
+          next if sa <= 0
+          *d, b = bmp_read(dx, dy)
+          da = b / 255.0
+          oa = da + sa * (1 - da)
+          next if oa <= 0
+          out = s.zip(d).map do |cs, cd|
+            c = cs * sa
+            mix = case type
+                  when 8 then c * cd / 255.0 + cd * (1 - sa)
+                  when 10 then [c, cd].min
+                  when 11 then [c, cd].max
+                  else [255.0, c + cd * (1 - sa * (1 - share))].min
+                  end
+            ((mix * da + c * (1 - da)) / oa + 0.5).to_i.clamp(0, 255)
+          end
+          bmp_put(dx, dy, *out, (oa * 255 + 0.5).to_i)
+        end
+      end
+      self
+    end
+
     # The batched form of #blt (see Bitmap#blt_quads in mruby-rgss/src/
     # lib.cxx): each [qdx, qdy, sx, sy, w, h] quad composites exactly as an
     # individual full-opacity #blt would. The CRuby harness has no native

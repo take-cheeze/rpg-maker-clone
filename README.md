@@ -1158,8 +1158,9 @@
   accessors and Draco or meshopt compression are not supported. A
   `Transform(...)` object used as an image takes the 3D
   properties and `nearest` too, seen by the layer's camera; as in Ren'Py, one tilted with no
-  `perspective` around it shows only where it meets the screen's plane. Its
-  `additive` and `blend` count only on the outermost one.
+  `perspective` around it shows only where it meets the screen's plane. Inside
+  another picture `additive` and `blend` work on what that picture shows there
+  and cover where it is clear.
   ATL also takes `xysize`, `maxsize`, `fit`, `corner1`/`corner2`,
   `xtile`/`ytile`, `xpan`/`ypan`, `fps`, `additive`, `blend` ("normal", "add",
   "multiply", "min", "max") and `nearest`.
@@ -1172,7 +1173,7 @@
   camera for what is inside it: without one a tilted picture shows only the line
   where it crosses the screen, as in Ren'Py, and a model nothing.
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
-  turn and fade the background and sprites, `show layer screens` the drawn
+  turn, fade, colour, shade, blur and blend the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.
   Other layers are logged.
   The desktop program built with FFmpeg plays video (RPG Maker 2000/2003's

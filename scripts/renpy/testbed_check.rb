@@ -22,6 +22,7 @@ load File.join(mrblib, 'expr.rb')
 load File.join(mrblib, 'archive.rb')
 load File.join(mrblib, 'rpyc.rb')
 load File.join(mrblib, 'image.rb')
+load File.join(mrblib, 'layer.rb')
 # screen.rb's parser runs at parse time; its PlayScene part is reopened
 # again by runtime.rb below.
 load File.join(mrblib, 'screen.rb')
@@ -532,6 +533,15 @@ module RGSS
   class Viewport < Stub; end
   class Sprite < Stub
     attr_accessor :x, :y, :z, :bitmap, :mirror
+    attr_writer :blend_type, :visible
+
+    def blend_type
+      @blend_type || 0
+    end
+
+    def visible
+      @visible != false
+    end
   end
   class Window < Stub; end
   class Bitmap < Stub; end
@@ -5854,6 +5864,71 @@ Dir.mktmpdir do |tmp|
   else
     errs.each { |m| warn "  FAIL #{m}" }
     warn log
+    exit 1
+  end
+end
+
+# The camera's colours, shader and blending on the pictures of its layer, and
+# `show layer`'s blur, which takes them all as one; `scene` ends only the blur.
+LAYER_LOOK_SRC = <<~'RPY'
+  image bg a = Solid("#888")
+  image bar = Transform(Solid("#f00"), crop=(0, 0, 100, 300))
+  label start:
+      camera:
+          matrixcolor InvertMatrix(1.0) additive 1.0
+      scene bg a
+      show bar at topleft
+      "coloured"
+      show layer master:
+          blur 8
+      "blurred"
+      scene bg a
+      "sharp"
+      camera
+      "plain"
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", LAYER_LOOK_SRC)
+  proj = Renpy::Project.new(tmp)
+  errs = []
+  quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    bar = scene.instance_variable_get(:@shown)["bar"]
+    own = bar.bitmap
+    # What is on the screen between two updates: [the bar's own picture is
+    # shown, its blending, whether it shows, whether a blurred layer does].
+    look = lambda do
+      2.times { scene.update }
+      rec = (scene.instance_variable_get(:@blurred) || {})["master"]
+      [bar.bitmap.equal?(own), bar.blend_type, bar.visible, !rec.nil? && rec[:spr].visible]
+    end
+    say = lambda do
+      RGSS::Input.key = RGSS::Input::C
+      scene.update
+      RGSS::Input.key = nil
+    end
+    got = look.call
+    errs.push "coloured #{got.inspect}" unless got == [false, 511, true, false]
+    say.call
+    got = look.call
+    errs.push "blurred #{got.inspect}" unless got == [false, 511, false, true]
+    scene.send(:unplace_layers)
+    errs.push "not put back" unless bar.bitmap.equal?(own) && bar.blend_type == 0 && bar.visible
+    say.call
+    2.times { scene.update }
+    errs.push "still blurred" unless scene.instance_variable_get(:@blurred).empty?
+    errs.push "colours gone with the scene" if scene.instance_variable_get(:@lit).empty?
+    say.call
+    2.times { scene.update }
+    errs.push "still coloured" unless scene.send(:layer_look, "master").nil?
+  end
+  if errs.empty?
+    puts "== Layer effects"
+    puts "  ok: a camera's matrixcolor and additive on each picture, show layer's blur on all as one"
+  else
+    errs.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

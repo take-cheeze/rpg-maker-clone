@@ -903,6 +903,26 @@ assert "RGSS::Bitmap mosaic_blt" do
   assert_raise(RGSS::RGSSError) { dst.mosaic_blt(small, 2) }
 end
 
+assert "RGSS::Bitmap _blend_blt blends as a sprite would and covers what is clear" do
+  dst = RGSS::Bitmap.new(2, 1)
+  dst.fill_rect(0, 0, 1, 1, RGSS::Color.new(100, 40, 200, 255))
+  src = RGSS::Bitmap.new(2, 1)
+  src.fill_rect(0, 0, 2, 1, RGSS::Color.new(60, 80, 90, 255))
+  seen = lambda do |type, op|
+    b = RGSS::Bitmap.new(2, 1)
+    b.blt(0, 0, dst, RGSS::Rect.new(0, 0, 2, 1))
+    b._blend_blt(0, 0, src, op, type)
+    [0, 1].map { |x| (c = b.get_pixel(x, 0)) && [c.red, c.green, c.blue, c.alpha].map(&:round) }
+  end
+  own = [60, 80, 90, 255]
+  assert_equal [[160, 120, 255, 255], own], seen.call(1, 255)
+  assert_equal [own, own], seen.call(0, 255)
+  assert_equal [[24, 13, 71, 255], own], seen.call(8, 255)
+  assert_equal [[60, 40, 90, 255], own], seen.call(10, 255)
+  assert_equal [[100, 80, 200, 255], own], seen.call(11, 255)
+  assert_equal [[124, 72, 236, 255], [60, 80, 90, 102]], seen.call(511, 102)
+end
+
 assert "RGSS::Bitmap _warp_blt draws a part of a picture in perspective" do
   src = RGSS::Bitmap.new(6, 4)
   src.fill_rect(0, 0, 6, 4, RGSS::Color.new(0, 0, 255, 255))

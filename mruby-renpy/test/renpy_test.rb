@@ -1815,6 +1815,8 @@ assert "Renpy.image_spec reads Solid, Composite, Transform and im images" do
   file = [:file, "game/a.png"]
   assert_equal [:solid, "#000"], Renpy.image_spec(pr, "bg black")
   assert_equal [:solid, "#fff"], Renpy.image_spec(pr, "bg white")
+  assert_equal [:solid, "#123"], Renpy.image_spec(pr, "#123")
+  assert_equal [:file, "game/pics/Card.png"], Renpy.image_spec(pr, "pics/Card.png")
   assert_equal [:solid, "#000"], Renpy.image_spec(pr, "ref")
   assert_equal [:composite, 48, 32, [[0, 0, file], [24, 0, [:solid, "#000"]]]], Renpy.image_spec(pr, "pair")
   assert_equal [:transform, file, { "zoom" => 0.5, "rotate" => 45.0 }, ["gl_depth"]], Renpy.image_spec(pr, "small")
@@ -2732,6 +2734,9 @@ assert "GLTFModel and Mesh2 as Python makes them" do
   assert_equal({ "u_x" => [1.0, 2.0] }, Renpy::Model.call("GLTFModel", ["m.glb", "a"], { "u_x" => [1, 2] }).data[:uniforms])
   m = Renpy::Expr.value("renpy.gl2.gl2mesh2.Mesh2.texture_grid_mesh(3, 4, 0, 0, 100, 50, 0.0, 0.0, 1.0, 0.5)", {})
   assert_equal [[3, 4], [0, 0, 100, 50], [0.0, 0.0, 1.0, 0.5]], [m.data[:grid], m.data[:at], m.data[:tex]]
+  st = {}
+  Renpy::Python.run([[0, "from renpy.gl2.gl2mesh2 import Mesh2"], [0, "q = Mesh2.rectangle(0, 0, 10, 20)"]], st)
+  assert_equal [0, 0, 10, 20], st["q"].data[:at]
   r = Renpy::PyLib.new_render(100, 50)
   Renpy::PyLib.setattr(r, "mesh", m)
   assert_equal m.data, r.data[:mesh]
@@ -3817,7 +3822,7 @@ assert "A Transform object shapes its child as ATL does, and stands it in 3D" do
   map = lambda { |n| Renpy::Stage.plane(r.call(n)[:stand][0], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]) }
   m = map.call("lie")
   assert_equal [[20.0, 2.5, 1.0], [20.0, 7.5, 1.0]], [0, 10].map { |y| Renpy::Stage.point(m, 20, y).map { |v| v.round(3) } }
-  assert_equal [true, [nil, 0.5], [10, 0.0], nil], [r.call("lie")[:add], *%w[lie dark off].map { |n| lib.blending(st[n]) }]
+  assert_equal [384, [nil, 0.5], [10, 0.0], nil], [r.call("lie")[:add], *%w[lie dark off].map { |n| lib.blending(st[n]) }]
   assert_equal [true, false], %w[away seen].map { |n| Renpy::Stage.culled?(r.call(n)[:cull], map.call(n)) }
   assert_equal [5.0, 0.0, 1.0], Renpy::Stage.point(map.call("off"), 0, 0)
   # A camera half the distance nearer sees twice the size; its place is its view's.
@@ -3907,4 +3912,20 @@ assert "A transition written in Python is a widget transition with its delay" do
   r = Renpy::PyLib.render(spec[:obj], 640, 480, 0.25, st)
   assert_equal [[0, 0], [320, 0]], r.data[:blits].map { |b| b[1, 2] }
   assert_equal "dissolve", Renpy::PyLib.transition_value(st["both"], "both", {}, st)[:kind]
+end
+
+assert "an image's own perspective is its camera, and a turned one tilts about its corner" do
+  play = ->(src) { Renpy::ATL.new(Renpy::ATL.parse([[1, 4, src]])[0], "t", 1280, 720, 200, 100, "topleft").advance(0.0) }
+  pl = play.call("perspective True pos (-60, -40) rotate 90")
+  assert_true pl.camera?
+  # Its place moves the view and its turn is what it sees: the box stays.
+  assert_equal [200.0, 100.0], pl.extent(200, 100)
+  assert_equal [0.0, 0.0], [pl.placed(200, 100)["xpos"], pl.placed(200, 100)["ypos"]]
+  assert_equal [0.0, 0.0], pl.corner(200, 100)
+  flip = play.call("xzoom -1.0 yrotate 40")
+  assert_equal [200.0, 0.0], flip.corner(200, 100)
+  cut = play.call("crop (50, 60, 100, 40) yrotate 40")
+  assert_equal [-50.0, -60.0], cut.corner(100, 40)
+  side = play.call("rotate 90 yrotate 40 rotate_pad False")
+  assert_equal [100.0, 0.0], side.corner(200, 100).map { |v| v.round(6) }
 end

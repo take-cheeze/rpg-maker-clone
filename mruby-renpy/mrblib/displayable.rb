@@ -722,10 +722,11 @@ module Renpy
       note_redraw(v, 0) if !sh.nil? && sh[3]
       r = new_render(r.data[:w], r.data[:h], matrix: [mc, blur, sh], blits: [[r, 0, 0]]) unless mc.nil? && blur <= 0 && sh.nil?
       r = staged_render(v, pl, r, w, h, store, ox, oy) if pl&.staged?
-      add = !blending(v).nil?
-      if add || !p["nearest"].nil?
+      how = blending(v)
+      add = how.nil? ? 0 : ATL.blend_type(*how)
+      if add != 0 || !p["nearest"].nil?
         more = r.data.dup
-        more[:add] = true if add
+        more[:add] = add if add != 0
         more[:nearest] = Expr.truthy?(p["nearest"]) unless p["nearest"].nil?
         r = PyNative.new(:render, more)
       end
@@ -1316,7 +1317,7 @@ class RenpyVN
       d = r.data
       alpha = alpha * d[:alpha] / 255 unless d[:alpha].nil?
       return if alpha <= 0
-      note_covering(r)
+      return put_blended(dst, r) { |out, own| put(out, own, x, y, zx, zy, alpha, clip) } if blended?(r)
       if d[:clip]
         box = [x.round, y.round, (x + d[:w] * zx).round, (y + d[:h] * zy).round]
         clip = clip.nil? ? box : [greater(clip[0], box[0]), greater(clip[1], box[1]), lesser(clip[2], box[2]), lesser(clip[3], box[3])]
@@ -1527,9 +1528,18 @@ class RenpyVN
       b
     end
 
-    def note_covering(r)
-      return if !r.data[:add] || r.equal?(@whole)
-      Renpy::PyLib.note_once("Transform additive= or blend=: covers, as it is inside another picture")
+    # Whether r blends with what is under it in the same picture; what the
+    # picture shows whole blends as a sprite.
+    def blended?(r)
+      !r.data[:add].nil? && !r.equal?(@whole)
+    end
+
+    # What the block draws of r, given without its blending and opacity, on
+    # dst by r's blending.
+    def put_blended(dst, r)
+      out = temp(dst.width, dst.height)
+      yield out, Renpy::PyNative.new(:render, r.data.reject { |k, _| k == :add || k == :alpha })
+      dst._blend_blt(0, 0, out, 255, r.data[:add])
     end
 
     # r through v onto dst: what stands in 3D inside it goes through its own
@@ -1538,7 +1548,7 @@ class RenpyVN
       d = r.data
       alpha = alpha * d[:alpha] / 255 unless d[:alpha].nil?
       return if alpha <= 0
-      note_covering(r)
+      return put_blended(dst, r) { |out, own| put_space(out, own, v, alpha, clip) } if blended?(r)
       unless d[:nearest].nil? && d[:cull].nil?
         v = v.through(nil)
         v.crisp = d[:nearest] unless d[:nearest].nil?

@@ -1708,21 +1708,53 @@ class RenpyVN
     def put_layers
       return unless @layer_saved.nil?
       staged = []
+      lit = []
+      blurred = []
       LAYERS_DRAWN.each do |layer|
         sp = layer_space(layer)
         next if sp.nil? && ((@layer_tf || {})[layer] || {}).empty?
         @layer_saved ||= []
         sprites = layer_sprites(layer)
-        if sp.nil?
-          m = layer_map(layer)
-          sprites.each { |spr| put_on_layer(spr, m) } unless m == LAYER_IDENTITY
-        else
-          drawn = sp[:solids].nil? ? sprites : sprites.each_with_index.sort_by { |spr, i| [sprite_num(spr.z, 0), i] }.map(&:first)
-          drawn.each { |spr| stage_sprite(spr, sp, layer == "screens") }
-          staged.concat(sprites)
+        live = layer == "screens"
+        look = layer_look(layer)
+        unless look.nil?
+          light_sprites(sprites, look, live)
+          lit.concat(sprites)
+          sp[:look] = look unless sp.nil?
+          if look[:blur] > 0
+            blurred.push(layer)
+            # Seen through a lens the blur comes last; else the layer is
+            # flat when it is blurred, and moved after that.
+            whole = !sp.nil? && !sp[:lens].nil?
+            staged.concat(sprites) unless sp.nil?
+            place_sprites(sprites, whole ? sp : level_space(sp), layer, live) unless sp.nil?
+            flat, live = blur_sprites(layer, sprites, look[:blur], live)
+            next if whole
+            sprites = [flat]
+            sp = sp.reject { |k, _| k == :look } unless sp.nil?
+          end
         end
+        place_sprites(sprites, sp, layer, live)
+        staged.concat(sprites) unless sp.nil?
       end
       drop_warped(staged)
+      drop_lit(lit, blurred)
+    end
+
+    def place_sprites(sprites, sp, layer, live)
+      if sp.nil?
+        m = layer_map(layer)
+        sprites.each { |spr| put_on_layer(spr, m) } unless m == LAYER_IDENTITY
+      else
+        drawn = sp[:solids].nil? ? sprites : sprites.each_with_index.sort_by { |spr, i| [sprite_num(spr.z, 0), i] }.map(&:first)
+        drawn.each { |spr| stage_sprite(spr, sp, live) }
+      end
+    end
+
+    # The stage of a layer before its own transforms.
+    def level_space(sp)
+      one = Renpy::Stage::IDENTITY
+      sp.merge({ alpha: 1.0, m: one, world: one, eyes: one, proj: one, solids: sp[:solids].nil? ? nil : [] })
     end
 
     # The point of its picture a sprite turns and scales about: the one
@@ -1750,6 +1782,7 @@ class RenpyVN
       @layer_saved.push([spr, { x: spr.x, y: spr.y, z: spr.z, zoom_x: sprite_num(spr.zoom_x, 1.0), zoom_y: sprite_num(spr.zoom_y, 1.0),
                                 ox: sprite_num(spr.ox, 0), oy: sprite_num(spr.oy, 0), px: px, py: py,
                                 angle: sprite_num(spr.angle, 0), opacity: sprite_num(spr.opacity, 255),
+                                blend: sprite_num(spr.blend_type, 0),
                                 mirror: spr.mirror ? true : false, visible: spr.visible ? true : false,
                                 bitmap: b, box: box.nil? ? nil : [box.x, box.y, box.width, box.height] }])
     end
@@ -1786,7 +1819,14 @@ class RenpyVN
       return if saved.nil?
       @layer_saved = nil
       live = layer_sprites("master") + layer_sprites("screens")
-      saved.each do |spr, was|
+      (@blurred || {}).each_value do |r|
+        spr = r[:spr]
+        spr.visible = false
+        next if saved.none? { |s, _| s.equal?(spr) }
+        live.push(spr)
+      end
+      # One may be saved again once its layer's look is on it.
+      saved.reverse_each do |spr, was|
         next unless live.any? { |s| s.equal?(spr) }
         unless was[:bitmap].equal?(spr.bitmap)
           spr.bitmap = was[:bitmap]
@@ -1805,6 +1845,7 @@ class RenpyVN
           spr.oy = was[:oy]
         end
         spr.opacity = was[:opacity]
+        spr.blend_type = was[:blend] unless sprite_num(spr.blend_type, 0) == was[:blend]
         spr.visible = was[:visible]
       end
     end

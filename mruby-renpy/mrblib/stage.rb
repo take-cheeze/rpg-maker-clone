@@ -679,18 +679,28 @@ class RenpyVN
       end
       drawn = warped(spr)
       cull = sprite_cull(spr, sp)
-      key = [m, [l, t, r, b], cull, cuts_key(cuts), Painter.ticking?(rec[1]) ? Renpy::Shader.time : nil]
+      key = [m, [l, t, r, b], cull, cuts_key(cuts), Painter.ticking?(rec[1]) || ticking_look?(sp) ? Renpy::Shader.time : nil, look_key(sp)]
       if drawn[1] != key || !drawn[3].equal?(rec[1])
         out = warped_bitmap(drawn, r - l, b - t)
         out.clear
         place = Renpy::Model.place(stage.mul(sp[:world], own), sp[:eyes], sp[:proj], sp[:lens])
         painter.paint_space(out, rec[1], place, cull, l, t)
+        light_drawn(out, sp[:look][:tint]) unless look_key(sp).nil?
         cut_depth(out, l, t, screen_picture(out, l, t, r, b, z), cuts)
         drawn[1] = key
         drawn[3] = rec[1]
       end
       solid[:picture] = screen_picture(drawn[2], l, t, r, b, z) unless solid.nil?
       show_warped(spr, drawn, l, t)
+    end
+
+    def look_key(sp)
+      sp[:look].nil? ? nil : sp[:look][:tint]
+    end
+
+    def ticking_look?(sp)
+      tint = look_key(sp)
+      !tint.nil? && !tint[2].nil? && tint[2][3]
     end
 
     # A solid's picture that lies flat on a part of the screen.
@@ -726,8 +736,8 @@ class RenpyVN
         zx = -zx
         px = w - ox
       end
-      [c * zx, -s * zy, spr.x + ox - c * zx * px + s * zy * oy,
-       s * zx, c * zy, spr.y + oy - s * zx * px - c * zy * oy]
+      [c * zx, -s * zy, sprite_num(spr.x, 0) + ox - c * zx * px + s * zy * oy,
+       s * zx, c * zy, sprite_num(spr.y, 0) + oy - s * zx * px - c * zy * oy]
     end
 
     # The sprite's record of what stage_sprite drew for it: [sprite, key,
@@ -793,6 +803,8 @@ class RenpyVN
     # shaders that read the clock.
     def redrawn_in_place?(spr, src, tint)
       return true if !tint.nil? && !tint[2][2].nil? && tint[2][2][3]
+      lit = lit_record(spr)
+      return true if !lit.nil? && lit[4] && src.equal?(lit[3])
       from = tint.nil? ? src : tint[1]
       return true if !@movies.nil? && @movies.any? { |r| from.equal?(r[:bitmap]) }
       !@widgets.nil? && @widgets.any? { |_, e| e[:spr].equal?(spr) }
