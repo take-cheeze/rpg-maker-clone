@@ -127,6 +127,7 @@ module Renpy
       @seen_labels = nil
       @audio = nil
       @project = project
+      Python.reset_modules
       @hook = hook
       # The play scene binds one that draws every kind of image.
       self.painter = RenpyVN::Painter.new(project, lambda { |src| RenpyVN.file_image(project, src) })
@@ -192,6 +193,13 @@ module Renpy
       return [true, StdLib.value(mixin)] if StdLib.key?(mixin) && (mixin == name || name.start_with?("renpy."))
       return [true, function_value(name)] if name.start_with?("renpy.") && call?(name)
       return [true, ignore_event] if name == "renpy.IgnoreEvent"
+      # What `menu` may be set to.
+      return [true, function_value(name)] if name == "nvl_menu" || name == "renpy.display_menu"
+      return [true, RENPY_VERSION.join(".")] if name == "renpy.version_only"
+      return [true, "Ren'Py #{RENPY_VERSION.join('.')}"] if name == "renpy.version_string"
+      return [true, Renpy.language] if name == "_preferences.language" || name == "preferences.language"
+      return Expr.resolve(name[1..], store) if name.start_with?("_preferences.")
+      return [true, @session ||= {}] if name == "renpy.session"
       dot = name.index(".")
       return [false, nil] if dot.nil?
       mod = name[0, dot]

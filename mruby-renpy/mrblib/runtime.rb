@@ -1428,7 +1428,8 @@ class RenpyVN
     # A menu's keyword arguments, {name => source}: [nvl?, screen, {name =>
     # value}], the last handed to the screen as Ren'Py does.
     def menu_options(kw, scope)
-      nvl = @project.defines["menu"].to_s.strip == "nvl_menu"
+      held = @store["menu"]
+      nvl = held.is_a?(Renpy::PyFunc) && held.name == "nvl_menu"
       screen = "choice"
       extra = {}
       kw.each do |k, src|

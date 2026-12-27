@@ -954,7 +954,9 @@
   exception classes are values (`isinstance(e, ValueError)`). Subsets of
   `re` (Python syntax over Onigmo; `\w`/`\d` are ASCII-only), `datetime`
   (date/datetime/timedelta, `strftime`) and `os.path` (`exists` against the
-  game folder and archives; `os.environ` reads empty) are provided. Classes
+  game folder and archives; `os.environ` reads empty) are provided, and the
+  game's own `.py` modules (`game/`, `game/python-packages/`) import;
+  `renpy.open_file` and `open` read the game's files. Classes
   may subclass `Action`, `BarValue`, `InputValue` and `renpy.Displayable`:
   a screen runs such an action, draws the bar's `ui.adjustment`, edits the
   input value, and renders the displayable, sending it mouse, key and

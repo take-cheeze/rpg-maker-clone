@@ -299,6 +299,28 @@ class InvertSelected(ActionList):
 def If(expression, true=None, false=None):
     return true if expression else false
 
+class GameFile:
+    def __init__(self, data):
+        self.data = data
+        self.at = 0
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+    def read(self, size=-1):
+        start = self.at
+        self.at = len(self.data) if size is None or size < 0 else min(start + size, len(self.data))
+        return self.data[start:self.at]
+    def readline(self):
+        n = self.data.find('\\n', self.at)
+        return self.read(-1 if n < 0 else n + 1 - self.at)
+    def readlines(self):
+        return self.read().splitlines(True)
+    def __iter__(self):
+        return iter(self.readlines())
+    def close(self):
+        pass
+
 class ScreenDisplayable:
     def __init__(self, name, scope):
         self.screen_name = [name]
@@ -422,7 +444,7 @@ screen notify(message):
                     pure const not_const maximum_framerate set_mouse_pos force_full_redraw add_python_directory
                     clear_keymap_cache set_autoreload].map { |n| "renpy.#{n}" }.freeze
     # Calls that need no running game.
-    PROJECT_CALLS = %w[has_label has_screen has_image get_all_labels list_images loadable exists open_url log substitute run
+    PROJECT_CALLS = %w[file open_file notl_file has_label has_screen has_image get_all_labels list_images loadable exists open_url log substitute run
                        is_selected is_sensitive _not_action can_load].map { |n| "renpy.#{n}" }.freeze
     # Calls the running scene answers (PlayScene#engine_call).
     SCENE_CALLS = %w[notify get_screen current_screen get_screen_variable set_screen_variable showing get_attributes
@@ -482,12 +504,51 @@ screen notify(message):
         dir = args[1] || kw["directory"]
         file = dir.nil? ? args[0] : "#{dir}/#{args[0]}"
         PyLib.game_files(project).include?(file)
+      when "renpy.file", "renpy.open_file", "renpy.notl_file" then game_file(project, args[0].to_s, store)
       when "renpy.list_images" then image_names(project)
       when "renpy.has_image"
         want = args[0].is_a?(Array) ? args[0].join(" ") : args[0].to_s
         exact = args.size > 1 ? args[1] : kw["exact"]
         image_names(project).any? { |n| n == want || (!Expr.truthy?(exact) && n.start_with?("#{want} ")) }
       end
+    end
+
+    # open(), of the game's own files and to read them only.
+    def self.open_builtin(args, kw, store)
+      project = PyLib.project
+      dir = project.nil? ? nil : "#{PyLib.game_dir}/"
+      mode = args[1] || kw["mode"] || "r"
+      unless !dir.nil? && args[0].to_s.start_with?(dir) && %w[r rb rt].include?(mode)
+        raise UnsupportedCall, "open(#{Expr.repr(args[0])}, #{Expr.repr(mode)}): only the game's files, to read"
+      end
+      game_file(project, args[0][dir.size..], store)
+    end
+
+    # A GameFile over file name, loose or in an archive.
+    def self.game_file(project, name, store)
+      data = file_data(project, name)
+      raise ExprError, "FileNotFoundError: #{name}: no such game file" if data.nil?
+      Python.instantiate(value("GameFile"), [data], [], store)
+    end
+
+    def self.file_data(project, name)
+      return nil if project.nil? || name.split("/").include?("..")
+      path = "#{project.dir}/game/#{name}"
+      return File.open(path, "r") { |f| f.read } if File.file?(path)
+      a = project.archives.values.find { |x| x.exist?("game/#{name}") }
+      a.nil? ? nil : a.read("game/#{name}")
+    end
+
+    # The source of the module at path: under game/ or game/python-packages.
+    def self.module_source(path)
+      project = PyLib.project
+      return nil if project.nil?
+      ["", "python-packages/"].each do |dir|
+        src = file_data(project, "#{dir}#{path}.py") || file_data(project, "#{dir}#{path}/__init__.py")
+        return src unless src.nil?
+        return "" if PyLib.game_files(project).any? { |f| f.start_with?("#{dir}#{path}/") && f.end_with?(".py") }
+      end
+      nil
     end
 
     def self.image_names(project)

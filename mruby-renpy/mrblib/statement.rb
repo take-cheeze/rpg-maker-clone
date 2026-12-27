@@ -22,14 +22,14 @@ module Renpy
     CLOSE = { "(" => ")", "[" => "]", "{" => "}" }.freeze
 
     # A lexer over nodes; chunk may be nil, when no script can be read.
-    def self.over(nodes, chunk = nil)
-      PyNative.new(:lexer, { nodes: nodes, at: -1, rest: "", chunk: chunk })
+    def self.over(nodes, chunk = nil, file = nil)
+      PyNative.new(:lexer, { nodes: nodes, at: -1, rest: "", chunk: chunk, file: file })
     end
 
     # The lexer a parse function gets: text is the statement's line past its
     # name, block its [line number, indent, text] lines.
-    def self.for_statement(line_no, text, block, chunk)
-      l = over([[line_no, text, nest(block || [])]], chunk)
+    def self.for_statement(line_no, text, block, chunk, file = nil)
+      l = over([[line_no, text, nest(block || [])]], chunk, file)
       advance(l.data)
       l
     end
@@ -242,7 +242,7 @@ module Renpy
         d[:at] = args[0].data[:at]
         d[:rest] = args[0].data[:rest]
         nil
-      when "get_location" then ["game", node(d).nil? ? 0 : node(d)[0]]
+      when "get_location" then [d[:file] || "game", node(d).nil? ? 0 : node(d)[0]]
       when "has_block" then !block(d).empty?
       when "expect_block"
         error(d, "#{args[0]} expects a non-empty block.") if block(d).empty?
@@ -250,7 +250,7 @@ module Renpy
       when "expect_noblock"
         error(d, "#{args[0]} does not expect a block.") unless block(d).empty?
         nil
-      when "subblock_lexer" then over(block(d), d[:chunk])
+      when "subblock_lexer" then over(block(d), d[:chunk], d[:file])
       when "advance" then advance(d)
       when "unadvance"
         d[:at] -= 1 if d[:at] >= 0
@@ -274,7 +274,7 @@ module Renpy
       when "init_priority" then 0
       when "text" then d[:rest]
       when "number" then node(d).nil? ? 0 : node(d)[0]
-      when "filename" then "game"
+      when "filename" then d[:file] || "game"
       when "line" then d[:at]
       when "eob" then d[:at] >= d[:nodes].size
       when "subblock" then source(block(d)).map { |l| l[1] }
@@ -309,6 +309,8 @@ class RenpyVN
     def prepare_statements(registry, cds)
       @custom = {}
       @post = {}
+      # Where the script a parse function read starts, and its file.
+      @added_files = []
       return if @stmts.none? { |s| s.kind == :custom }
       @stmts = @stmts.dup
       # Falling off the game's own script does not run what follows.
@@ -333,7 +335,7 @@ class RenpyVN
       parsed = nil
       unless spec["parse"].nil?
         block = spec["block"].to_s.start_with?("atl") ? nil : s.block
-        lexer = Renpy::Lexer.for_statement(s.line_no, s.text, block, lambda { |nodes| add_script(i, nodes, cds) })
+        lexer = Renpy::Lexer.for_statement(s.line_no, s.text, block, lambda { |nodes| add_script(i, nodes, cds) }, statement_file(i))
         parsed = Renpy::Python.parse_statement(spec["parse"], lexer, @store)
       end
       @custom[i] = [spec, parsed, atl]
@@ -344,6 +346,11 @@ class RenpyVN
       name_statement(@post[i], spec["post_label"], parsed)
     rescue Renpy::ExprError => e
       $stderr.puts "[RENPY] line #{s.line_no}: #{s.who} parse failed: #{e.message}"
+    end
+
+    def statement_file(i)
+      added = @added_files.reverse.find { |from, _| from <= i }
+      added.nil? ? @project.file_of(i) : added[1]
     end
 
     # Statement i's ATL block as a transform value (renpy.show takes it in
@@ -369,6 +376,7 @@ class RenpyVN
     def add_script(i, nodes, cds)
       lines = Renpy::Lexer.source(nodes)
       base = @stmts.size
+      @added_files.push([base, statement_file(i)])
       label = "creator-defined statement #{base}"
       sc = Renpy::Script.parse(lines.map { |l| "#{l[1]}\n" }.join, label, cds)
       # A line that is no statement ends the parse; a statement read in part

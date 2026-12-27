@@ -14,6 +14,9 @@
 # Exits non-zero if any file fails to parse, a .rpyc fails to load, or the
 # start label is missing.
 
+# mruby strings are UTF-8 whatever the locale.
+Encoding.default_external = Encoding::UTF_8
+
 mrblib = File.expand_path('../../mruby-renpy/mrblib', __dir__)
 load File.join(mrblib, 'script.rb')
 load File.join(mrblib, 'atl.rb')
@@ -535,7 +538,15 @@ module RGSS
   class Viewport < Stub; end
   class Sprite < Stub
     attr_accessor :x, :y, :z, :bitmap, :mirror
-    attr_writer :blend_type, :visible
+    attr_writer :blend_type, :visible, :zoom_x, :zoom_y
+
+    def zoom_x
+      @zoom_x || 1.0
+    end
+
+    def zoom_y
+      @zoom_y || 1.0
+    end
 
     def blend_type
       @blend_type || 0
@@ -687,7 +698,7 @@ Dir.mktmpdir do |tmp|
   flow_errors.push "dialogue #{said.inspect}, want #{want.inspect}" unless said == want
   flow_errors.push "hidden choice not reported" unless log.include?("[RENPY-CHOICE] hidden: Hidden (if n < max)")
   skipped = log.lines.grep(/\[RENPY-PY\]/).map(&:chomp)
-  want_skipped = ["[RENPY-PY] skipped: import socket (socket not provided)", "[RENPY-PY] skipped: with open('f') as fh: (call to open() not supported)"]
+  want_skipped = ["[RENPY-PY] skipped: import socket (socket not provided)", "[RENPY-PY] skipped: with open('f') as fh: (open('f', 'r'): only the game's files, to read)"]
   flow_errors.push "python skips #{skipped.inspect}" unless skipped == want_skipped
   flow_errors.push "renpy.pause not run" unless log.include?("[RENPY-PAUSE] renpy.pause(1) 60 frames") &&
                                                  log.include?("[RENPY-PAUSE] confirmed at 0/60")
@@ -6222,6 +6233,96 @@ Dir.mktmpdir do |tmp|
     puts "  ok: dialogue blocks by identifier, strings, names, Language() and renpy.change_language()"
   else
     tl_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# The game's own .py modules and packages, reading its files, a creator-
+# defined statement's file name, and string escapes.
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game/pkg")
+  FileUtils.mkdir_p("#{tmp}/game/python-packages")
+  File.write("#{tmp}/game/helper.py", <<~'PY')
+    """A module's
+    docstring."""
+    import math
+    WORDS = ['a',
+        'b',  # the second
+    ]
+    count = 0
+    _own = 1
+    def bump(n=1):
+        global count
+        count += n
+        return count
+    class Thing(object):
+        def __init__(self, v):
+            self.v = v
+        def twice(self):
+            return bump(self.v * 2)
+  PY
+  File.write("#{tmp}/game/pkg/__init__.py", "")
+  File.write("#{tmp}/game/pkg/sub.py", "from helper import bump\nx = 5\n")
+  File.write("#{tmp}/game/python-packages/ext.py", "def hi(): return 'hi'\n")
+  File.write("#{tmp}/game/notes.txt", "one\ntw\u00f6\nthree")
+  File.write("#{tmp}/game/script.rpy", <<~'RPY')
+    python early:
+        def parse_where(l):
+            return (l.filename, l.number)
+        renpy.register_statement("where", parse=parse_where, execute=lambda p: seen.append(p))
+    default seen = []
+    init python:
+        import helper
+        import pkg.sub
+        import ext as e2
+        from pkg import sub as s3
+        from helper import *
+        with renpy.open_file("notes.txt", "utf-8") as f:
+            rows = [r.rstrip() for r in f]
+        with open(config.gamedir + "/notes.txt") as f:
+            head = [f.read(2), f.readline(), f.readlines()]
+        tries = 0
+        def stuck():
+            while True:
+                store.tries += 1
+                nowhere()
+        stuck()
+    label start:
+        where
+        $ got = [helper.bump(), helper.count, Thing(2).twice(), helper.count, pkg.sub.x, s3.x, e2.hi(), WORDS, "\x41\u3042\101"]
+        "one"
+        $ menu = nvl_menu
+        menu:
+            "pick"
+            "yes":
+                pass
+        return
+  RPY
+  errors = []
+  want = ->(what, got, expected) { errors.push "#{what}: #{got.inspect}" unless got == expected }
+  scene = nil
+  log = quietly do
+    proj = Renpy::Project.new(tmp)
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+  end
+  st = scene.instance_variable_get(:@store)
+  want.call("modules", st["got"], [1, 1, 5, 5, 5, 5, "hi", %w[a b], "A\u3042A"])
+  want.call("a private name of import *", st.key?("_own"), false)
+  want.call("renpy.open_file", st["rows"], ["one", "tw\u00f6", "three"])
+  want.call("open", st["head"], ["on", "e\n", ["tw\u00f6\n", "three"]])
+  want.call("a statement's file", st["seen"], [["game/script.rpy", 23]])
+  errors.push "stuck loop #{st['tries']}" unless st["tries"] < 1000 && log.include?("while True: stopped, as every pass fails")
+  log = quietly do
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+  end
+  errors.push "menu = nvl_menu #{log.inspect}" unless log.include?("RENPY-NVL")
+  if errors.empty?
+    puts "== the game's modules and files"
+    puts "  ok: import, from, packages, python-packages; renpy.open_file, open; lexer.filename; menu = nvl_menu"
+  else
+    errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end

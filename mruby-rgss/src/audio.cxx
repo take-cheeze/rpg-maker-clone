@@ -279,14 +279,15 @@ mrb_value se_play_mem(mrb_state* M, mrb_value self) {
 mrb_value chan_play(mrb_state* M, mrb_value self) {
   mrb_int slot, volume, from_ms, to_ms;
   const char* name;
-  const char* data;
-  mrb_int size = 0;
+  mrb_value data;
   mrb_bool loop;
+  mrb_get_args(M, "izoibii", &slot, &name, &data, &volume, &loop, &from_ms,
+               &to_ms);
   // The bytes are nil for a file on disk.
-  mrb_get_args(M, "izs!ibii", &slot, &name, &data, &size, &volume, &loop,
-               &from_ms, &to_ms);
+  const bool packed = mrb_string_p(data);
   if (g_backend.chan_play)
-    g_backend.chan_play((int)slot, name, data, (int)size, (int)volume,
+    g_backend.chan_play((int)slot, name, packed ? RSTRING_PTR(data) : nullptr,
+                        packed ? (int)RSTRING_LEN(data) : 0, (int)volume,
                         loop ? 1 : 0, (int)from_ms, (int)to_ms);
   return mrb_nil_value();
 }

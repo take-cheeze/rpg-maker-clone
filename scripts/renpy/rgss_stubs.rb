@@ -26,6 +26,15 @@ module RGSS
   class Viewport < Stub; end
   class Sprite < Stub
     attr_accessor :x, :y, :z, :bitmap
+    attr_writer :zoom_x, :zoom_y
+
+    def zoom_x
+      @zoom_x || 1.0
+    end
+
+    def zoom_y
+      @zoom_y || 1.0
+    end
   end
   class Window < Stub; end
   class Bitmap < Stub; end

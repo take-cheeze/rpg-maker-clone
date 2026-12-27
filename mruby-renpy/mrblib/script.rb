@@ -59,6 +59,12 @@ module Renpy
       new(text, name, cds)
     end
 
+    # A Python file as the [indent, line] rows Python.run takes.
+    def self.python_lines(text)
+      rows = new("").joined(text).map { |_, line| line }
+      new("init python:\n" + rows.map { |r| "    #{r}\n" }.join, "<module>").stmts[1..].map { |s| [s.indent - 4, s.text] }
+    end
+
     def initialize(text, name = "<script>", cds = {})
       @cds = cds
       @stmts = []
@@ -374,6 +380,10 @@ module Renpy
     end
 
     SCREEN_STMTS = { "call" => :call_screen, "show" => :show_screen, "hide" => :hide_screen }.freeze
+
+    def joined(text)
+      join_lines(text)
+    end
 
     private
 
@@ -1892,6 +1902,12 @@ module Renpy
 
     # config.screen_width/height out of gui.init(w, h), a define or
     # options.rpy; Ren'Py default 1280x720.
+    # The file statement i stands in, as Ren'Py names it.
+    def file_of(i)
+      f = @files.reverse.find { |from, _| from <= i }
+      f.nil? ? nil : f[1]
+    end
+
     def screen_size
       w, h = Renpy.gui_screen_size(@stmts, 1280, 720)
       begin
@@ -1910,6 +1926,8 @@ module Renpy
 
     def load_scripts
       game = "#{@dir}/game"
+      # [first statement, file] of each script in #stmts.
+      @files = []
       rpy = []
       rpyc = []
       Project.each_script(game) do |e|
@@ -1955,7 +1973,9 @@ module Renpy
       units.keys.sort.each do |base|
         e, file, a = units[base]
         sc = e.end_with?(".rpy") ? Script.parse(texts[base], e, cds) : load_compiled(e, file, a, cds)
-        merge(sc) unless sc.nil?
+        next if sc.nil?
+        @files.push([@stmts.size, "game/#{base}.rpy"])
+        merge(sc)
       end
       order_inits
       index_translations
