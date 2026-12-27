@@ -866,8 +866,19 @@ class NScrFakeLua
 end
 
 class NScrLuaHost
+  attr_reader :drawn
+
   def initialize(files)
     @files = files
+    @drawn = []
+  end
+
+  # Texture 1 is a picture, texture 2 is empty.
+  def direct(op)
+    @drawn << op
+    return op[1] == 1 ? [8, 4] : nil if op[0] == :size
+    return op[1] == 1 ? "nsd:1" : nil if op[0] == :spec
+    nil
   end
 
   def read_file(name)
@@ -1017,9 +1028,49 @@ assert "NScr::Interpreter.lua_source keeps a backslash that ends a character" do
   assert_equal "\"\x95\x5c\x5c\"".b, NScr::Interpreter.lua_source("\"\x95\x5c\x5c\"".b)
 end
 
+def nscr_frame(interp)
+  interp.clock_ms += 16
+  interp.run
+end
+
 assert "NSSpline goes through its points" do
   spline = NScr::Interpreter.spline([0, 10, 30], [0, 100, 50])
   assert_equal [0, 100, 50], [0.0, 10.0, 30.0].map { |x| NScr::Interpreter.spline_at(spline, x).round }
+end
+
+assert "NSD functions draw through the host, a frame for each NSDPresent" do
+  sizes = []
+  functions = { "NSCOM_go" => lambda { |lua, _args|
+    sizes << lua.ns("NSDGetSize", 1) << lua.ns("NSDGetSize", 2)
+    lua.ns("NSDSpAdd", 1, 2.9, 3, 4, 5, 6, 7, 128)
+    lua.ns("NSDSp2", 1, 10, 20, 0, 0, 8, 4, 1.5, 2, 30.5, 255)
+    3.times { lua.ns("NSDPresent") }
+    call = lua.ns("NSDDLL", "a.dll", "F")
+    lua.ns("NSDCall", 3, "*8,8", call, "p")
+    lua.ns("NSDSetSprite", 5, 1, ":a/2,0,3;")
+    lua.ns("NSDOffMode", true)
+    lua.ns("NSDTransition", 10, 500)
+    lua.ns("NSDTransitionF", 18, 100, "rule.png")
+    lua.ns("NSDTransition")
+  } }
+  interp = NScr::Interpreter.new(NScr::Script.new("*define\nluasub go\ngame\n*start\ngo:mov %1,1\nend\n"))
+  host = NScrLuaHost.new({ "system.lua" => "" })
+  interp.start_lua(NScrFakeLua.new(functions), host)
+  2.times { assert_equal [:yield], nscr_frame(interp) }
+  assert_equal [:effect, true], nscr_frame(interp)
+  interp.resume
+  assert_equal [:effect, false], nscr_frame(interp)
+  interp.resume
+  assert_equal [:end], nscr_frame(interp)
+  assert_equal 1, interp.num(1)
+  assert_equal [8, 0], sizes
+  assert_equal [[:blt, 1, [2, 3, 4, 5, 6, 7], 2, 128], [:turn, 1, [10, 20, 0, 0, 8, 4, 1.5, 2, 30.5], 1, 255]],
+               host.drawn[2, 2]
+  assert_equal [:call, 3, "*8,8", "a.dll", "F", "p"], host.drawn[7]
+  assert_equal [[:transition, 10, 500, nil], [:transition, 18, 100, "rule.png"], [:transition, 1, 0, nil]],
+               host.drawn[10, 3]
+  assert_equal ":c/2,0,3;nsd:1", interp.ops.select { |op| op[0] == :lsp }[0][2]
+  assert_true interp.ops.include?([:direct_end])
 end
 
 # The host checks (scripts/nscr/interpreter_check.rb) have no Lua engine.
@@ -1052,5 +1103,50 @@ if defined?(NSLua)
     end
     assert_equal [:end], interp.run
     assert_equal [6, 1], [interp.num(1), interp.num(2)]
+  end
+end
+
+if defined?(NSDraw)
+  # The red bytes of each row of buffer `no`.
+  def nsdraw_rows(no)
+    w, h = NSDraw._size(no)
+    bytes = NSDraw._rgba(no).bytes
+    Array.new(h) { |y| Array.new(w) { |x| bytes[(y * w + x) * 4] } }
+  end
+
+  assert "NSDraw copies, blends and adds inside the screen" do
+    assert_false NSDraw._put(16, 4, 2, "x")
+    assert_true NSDraw._put(16, 4, 2, [100, 0, 0, 255].pack("C4") * 8)
+    # 2x2: 10 opaque, 200 half, 30 transparent, 40 opaque
+    NSDraw._put(0, 2, 2, [10, 0, 0, 255, 200, 0, 0, 128, 30, 0, 0, 0, 40, 0, 0, 255].pack("C16"))
+    NSDraw._blit(16, 0, [0, 0, 2, 2, 0, 0], 0, 255)
+    assert_equal [[10, 200, 100, 100], [30, 40, 100, 100]], nsdraw_rows(16)
+    assert_equal 255, NSDraw._rgba(16).getbyte(7)
+    NSDraw._blit(16, 0, [2, 0, 2, 2, 0, 0], 1, 255)
+    assert_equal [[10, 200, 10, 150], [30, 40, 100, 40]], nsdraw_rows(16)
+    NSDraw._blit(16, 0, [3, 1, 50, 50, 1, 1], 2, 255)
+    NSDraw._blit(16, 0, [-1, 0, 2, 1, 0, 0], 2, 255)
+    assert_equal [[110, 200, 10, 150], [30, 40, 100, 80]], nsdraw_rows(16)
+    NSDraw._blit(16, 0, [2_000_000_000, -2_000_000_000, 2_000_000_000, 5, 0, 0], 0, 255)
+    NSDraw._fill(16, [1, -5, 3, 1, 7, 0, 0])
+    assert_equal [[110, 7, 7, 150], [30, 40, 100, 80]], nsdraw_rows(16)
+    assert_false NSDraw._blit(16, 9, [0, 0, 1, 1, 0, 0], 0, 255)
+    assert_equal nil, NSDraw._size(9)
+  end
+
+  assert "NSDraw turns and scales about the centre" do
+    pixels = [1, 2, 3, 4].map { |red| [red, 0, 0, 255] }.flatten.pack("C16")
+    NSDraw._put(0, 2, 2, pixels)
+    turned = lambda do |scale_x, scale_y, angle|
+      NSDraw._put(16, 4, 4, [0, 0, 0, 255].pack("C4") * 16)
+      NSDraw._turn(16, 0, [2, 2, 0, 0, 2, 2, scale_x, scale_y, angle], 1, 255)
+      nsdraw_rows(16)
+    end
+    assert_equal [[0, 0, 0, 0], [0, 1, 2, 0], [0, 3, 4, 0], [0, 0, 0, 0]], turned.call(1, 1, 0)
+    assert_equal [[0, 0, 0, 0], [0, 2, 4, 0], [0, 1, 3, 0], [0, 0, 0, 0]], turned.call(1.0, 1.0, 90)
+    assert_equal [[1, 1, 2, 2], [1, 1, 2, 2], [3, 3, 4, 4], [3, 3, 4, 4]], turned.call(2, 2, 0.0)
+    assert_equal [[0, 0, 0, 0], [0, 2, 1, 0], [0, 4, 3, 0], [0, 0, 0, 0]], turned.call(-1, 1, 0)
+    assert_equal "\x03\x02\x01\x04", NSDraw._swap("\x01\x02\x03\x04")
+    [0, 16].each { |no| NSDraw._drop(no) }
   end
 end

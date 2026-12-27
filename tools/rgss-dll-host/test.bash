@@ -42,6 +42,10 @@ nscr_check() {
 }
 nscr_want='B 3 02000000 B 4 6162630000000000 R 0 . R i . R s000000ff000000ff . B 1 00000000 R 1 . R s000000ff000000ff . '
 nscr_check "$(cd "$out" && ./rgss-dll-emu --serve nscr_fixture.dll <<<"$nscr_requests")" "${nscr_want/B 1 00000000 /}U . "
+# NSDCall: a 2x1 picture, with the parameter "tint" and without one.
+paint=$(printf '%s\n' 'X nscr_fixture Paint l p010203ff040506ff i2 i1 p74696e7400' 'X nscr_fixture Paint l p010203ff040506ff i2 i1 i0')
+paint=$(cd "$out" && ./rgss-dll-emu --serve nscr_fixture.dll <<<"$paint" | grep -a 'B 0' | tr -d '\001' | tr '\n' ' ')
+[ "$paint" = 'B 0 030201ff040506ff ' ] || { printf 'FAIL: NSDCall\n got: %s\n' "$paint" >&2; exit 1; }
 
 # Every kind of translated arithmetic answers as the interpreter does, and in check mode agrees with it block by block.
 "${MINGW_CC:-i686-w64-mingw32-gcc}" -O1 -Wall -ffloat-store -shared -static -s -Wl,--kill-at -o "$out/arithmetic.dll" "$src/arithmetic.c"
