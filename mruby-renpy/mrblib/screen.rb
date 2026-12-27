@@ -1558,24 +1558,17 @@ module Renpy
   end
 
   # The store the title screen reads before any game runs: persistent
-  # fields, `define`s, init python blocks and `default`s, in script order.
+  # fields, the init code and `default`s.
   def self.title_store(project)
     PyLib.bind_scene(project, nil)
     store = { "main_menu" => true, "_in_replay" => nil, "config.overlay_screens" => [] }
     load_persistent(project.dir, store)
-    stmts = project.stmts
-    stmts.each_with_index do |s, i|
-      if s.kind == :define
+    project.inits.each do |kind, s|
+      if kind == :define
         next if s.who.to_s.match?(/\A\s*\w*Character\s*\(/)
         store[s.text] = Expr.value(s.who, store)
-      elsif s.kind == :python_line && s.text.end_with?(":") && s.text.match?(/\A(init\b.*\bpython|python\s+early)\b/)
-        body = []
-        j = i + 1
-        while j < stmts.size && stmts[j].indent > s.indent
-          body.push([stmts[j].indent, stmts[j].text])
-          j += 1
-        end
-        Python.run(body, store)
+      else
+        Python.run(s, store)
       end
     end
     project.defaults.each do |name, expr|

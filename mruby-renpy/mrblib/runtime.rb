@@ -1105,8 +1105,7 @@ class RenpyVN
     # statement runs; a save's vars override them in restore_state.
     # A Character is a Renpy::PyRef naming its define; the speaker layer
     # reads the define itself.
-    # `define`s and init python blocks run in script order (Ren'Py's init
-    # priorities are not applied); names either sets are constants.
+    # Names the `define`s and init blocks (Project#inits) set are constants.
     def init_store
       # config lists the template's init python appends to.
       @store = {
@@ -1126,16 +1125,16 @@ class RenpyVN
       }
       Renpy::PyRef.store = @store
       Renpy.load_persistent(@project.dir, @store)
-      @stmts.each_with_index do |s, i|
-        if s.kind == :define
+      @project.inits.each do |kind, s|
+        if kind == :define
           @store[s.text] = if s.who.to_s.match?(/\A\s*\w*Character\s*\(/)
                              Renpy::PyRef.new(:character, s.text, nil, Renpy.speaker(@project.defines, s.text))
                            else
                              Renpy::Expr.value(s.who, @store)
                            end
           @constants[s.text] = true
-        elsif s.kind == :python_line && init_python?(s.text)
-          Renpy::Python.run(python_body(i), @store).each { |n| @constants[n] = true }
+        else
+          Renpy::Python.run(s, @store).each { |n| @constants[n] = true }
         end
       end
       prepare_statements(@store.delete("__renpy_statements"), @project.cds)
@@ -1948,8 +1947,11 @@ class RenpyVN
         when :hide_screen
           hide_screen(s.text)
           @pc = next_pc(@pc)
-        when :define, :default, :image, :init_begin, :transform
+        when :define, :define_op, :default, :image, :transform
           @pc = next_pc(@pc)
+        when :init_begin
+          # Its block already ran in init_store.
+          @pc = leave(@pc, block_end(@pc))
         else
           $stderr.puts "[RENPY] skipped: #{s.text}"
           @pc = next_pc(@pc)

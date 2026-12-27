@@ -151,6 +151,9 @@ module Renpy
     def self.lookup(name, store)
       name = ALIASES[name] || name
       return [true, base_class(name)] if BASES.key?(name)
+      return [true, object_class] if OBJECTS.include?(name)
+      mixin = name[((name.rindex(".") || -1) + 1)..]
+      return [true, mixin_class(mixin)] if MIXINS.key?(mixin) && (mixin == name || name.start_with?("renpy."))
       return [true, ignore_event] if name == "renpy.IgnoreEvent"
       dot = name.index(".")
       return [false, nil] if dot.nil?
@@ -189,12 +192,45 @@ module Renpy
       return @bases[name] if @bases.key?(name)
       ns = {}
       BASES[name].each { |m| ns[m] = PyFunc.new(m, [], {}, [], "<#{name}>.#{m}") }
-      parent = name == TRANSITION_BASE ? base_class("renpy.Displayable") : nil
-      @bases[name] = PyClass.new(name, parent, ns, nil)
+      @bases[name] = PyClass.new(name, name == TRANSITION_BASE ? [base_class("renpy.Displayable")] : [], ns, nil)
+    end
+
+    # The __init__s BASES gives classes that have none in Ren'Py.
+    NO_INIT = ["<Action>.__init__", "<BarValue>.__init__", "<InputValue>.__init__"].freeze
+    OBJECTS = %w[object python_object renpy.store.object renpy.revertable.RevertableObject renpy.python.RevertableObject].freeze
+    # Ren'Py's own Python classes that games mix in (common/00action_data.rpy).
+    MIXINS = {
+      "NoRollback" => [[0, "pass"]],
+      "DictEquality" => [
+        [0, "def __eq__(self, o):"], [1, "return self is o or (type(self) is type(o) and self.__dict__ == o.__dict__)"],
+        [0, "def __ne__(self, o):"], [1, "return not (self == o)"],
+        [0, "def __hash__(self):"], [1, "rv = 0"], [1, "for v in self.__dict__.values():"], [2, "rv ^= hash(v)"], [1, "return rv"]
+      ],
+      "FieldEquality" => [
+        [0, "equality_fields = []"], [0, "identity_fields = []"],
+        [0, "def __eq__(self, o):"], [1, "if type(self) is not type(o):"], [2, "return False"],
+        [1, "for k in self.equality_fields:"], [2, "if self.__dict__.get(k) != o.__dict__.get(k):"], [3, "return False"],
+        [1, "for k in self.identity_fields:"], [2, "if self.__dict__.get(k) is not o.__dict__.get(k):"], [3, "return False"],
+        [1, "return True"],
+        [0, "def __ne__(self, o):"], [1, "return not (self == o)"],
+        [0, "def __hash__(self):"], [1, "rv = 0"], [1, "for k in self.equality_fields:"], [2, "rv ^= hash(self.__dict__.get(k))"],
+        [1, "return rv"]
+      ]
+    }.freeze
+
+    def self.object_class
+      @object_class = PyClass.new("object", [], {}, nil) if @object_class.nil?
+      @object_class
+    end
+
+    def self.mixin_class(name)
+      @mixins = {} if @mixins.nil?
+      Python.define_class(name, "", MIXINS[name], "class #{name}:", @mixins, []) unless @mixins.key?(name)
+      @mixins[name]
     end
 
     def self.ignore_event
-      @ignore_event = PyClass.new("renpy.IgnoreEvent", nil, {}, "Exception") if @ignore_event.nil?
+      @ignore_event = PyClass.new("renpy.IgnoreEvent", [], {}, "Exception") if @ignore_event.nil?
       @ignore_event
     end
 

@@ -46,9 +46,9 @@ module Renpy
   end
 
   class Expr
-    TWO_CHAR_OPS = %w[== != <= >= // **].freeze
+    TWO_CHAR_OPS = %w[== != <= >= // ** << >>].freeze
     # `=` only for keyword arguments; anywhere else the parser rejects it.
-    ONE_CHAR_OPS = %w[+ - * / % ( ) [ ] { } : , < > =].freeze
+    ONE_CHAR_OPS = %w[+ - * / % ( ) [ ] { } : , < > = | & ^ ~].freeze
     # range() builds a list; past this it is refused rather than allocated.
     MAX_RANGE = 1_000_000
     CMP_OPS = %w[== != < <= > >=].freeze
@@ -86,7 +86,8 @@ module Renpy
                    "print" => %w[sep end] }.freeze
     # Operator to its dunder method; the reflected one is "__r" + name[2..].
     BIN_DUNDERS = { "+" => "__add__", "-" => "__sub__", "*" => "__mul__", "/" => "__truediv__",
-                    "//" => "__floordiv__", "%" => "__mod__", "**" => "__pow__" }.freeze
+                    "//" => "__floordiv__", "%" => "__mod__", "**" => "__pow__", "|" => "__or__", "&" => "__and__",
+                    "^" => "__xor__", "<<" => "__lshift__", ">>" => "__rshift__" }.freeze
     # Rich comparisons and the reflection tried when the left side has none.
     CMP_DUNDERS = { "<" => "__lt__", "<=" => "__le__", ">" => "__gt__", ">=" => "__ge__" }.freeze
     CMP_REFLECT = { "<" => ">", "<=" => ">=", ">" => "<", ">=" => "<=" }.freeze
@@ -706,7 +707,9 @@ module Renpy
           num(a) + num(b)
         end
       when "-"
+        return pick(a, b, false) if a.is_a?(PySet) && b.is_a?(PySet)
         num(a) - num(b)
+      when "|", "&", "^", "<<", ">>" then bit_op(op, a, b)
       when "**"
         x = num(a)
         y = num(b)
@@ -739,6 +742,41 @@ module Renpy
       else
         raise ExprError, "operator #{op} not supported"
       end
+    end
+
+    def self.set_of(items)
+      PySet.new.concat(items)
+    end
+
+    # The items of set a that are in b (wanted: true) or are not.
+    def self.pick(a, b, wanted)
+      set_of(a.select { |x| contains?(b, x) == wanted })
+    end
+
+    def self.bit_op(op, a, b)
+      if a.is_a?(PySet) && b.is_a?(PySet)
+        case op
+        when "|" then return set_of(a + pick(b, a, false))
+        when "&" then return pick(a, b, true)
+        when "^" then return set_of(pick(a, b, false) + pick(b, a, false))
+        end
+      end
+      return a.merge(b) if op == "|" && a.is_a?(Hash) && b.is_a?(Hash)
+      x = num(a)
+      y = num(b)
+      unless x.is_a?(Integer) && y.is_a?(Integer)
+        raise ExprError, "unsupported operand type(s) for #{op}: '#{type_name(a)}' and '#{type_name(b)}'"
+      end
+      raise ExprError, "ValueError: negative shift count" if y < 0 && (op == "<<" || op == ">>")
+      r = case op
+          when "|" then x | y
+          when "&" then x & y
+          when "^" then x ^ y
+          when "<<" then x * 2**y
+          else x / 2**y
+          end
+      # Two truth values stay one.
+      (a == true || a == false) && (b == true || b == false) && !op.include?("<") && !op.include?(">") ? r == 1 : r
     end
 
     # a.__op__(b), else b.__rop__(a).
@@ -1316,7 +1354,7 @@ module Renpy
         want_args(name, args, 0, 2)
         return Python.super_of(store) if args.empty?
         raise ExprError, "TypeError: super() needs a class and an object" unless args.size == 2 && args[0].is_a?(PyClass)
-        PySuper.new(args[0].base, args[1])
+        PySuper.new(args[0], args[1])
       when "object.__init__"
         # super().__init__(...) past the user classes: an exception class
         # keeps its arguments, as BaseException does.
@@ -1662,6 +1700,17 @@ module Renpy
           return [true, recv.pop]
         end
         recv.clear
+      when "union", "intersection", "difference", "symmetric_difference"
+        op = { "union" => "|", "intersection" => "&", "difference" => "-", "symmetric_difference" => "^" }[meth]
+        return [true, args.inject(set_of(recv)) { |s, x| binop(op, s, uniq(iter_values(x))) }]
+      when "intersection_update", "difference_update"
+        args.each { |x| recv.replace(binop(meth == "difference_update" ? "-" : "&", recv, uniq(iter_values(x)))) }
+      when "issubset", "issuperset", "isdisjoint"
+        want_args(name, args, 1, 1)
+        other = uniq(iter_values(args[0]))
+        return [true, recv.none? { |x| contains?(other, x) }] if meth == "isdisjoint"
+        small, big = meth == "issubset" ? [recv, other] : [other, recv]
+        return [true, small.all? { |x| contains?(big, x) }]
       else
         return [false]
       end
@@ -2474,12 +2523,12 @@ module Renpy
     end
 
     def parse_cmp
-      first = parse_add
+      first = parse_bits
       ops = []
       rands = [first]
       while (op = cmp_op)
         ops.push(op)
-        rands.push(parse_add)
+        rands.push(parse_bits)
       end
       ops.empty? ? first : [:cmp, ops, rands]
     end
@@ -2510,6 +2559,20 @@ module Renpy
       nil
     end
 
+    # BIT_OPS from the loosest: a level's operands are the next one's.
+    BIT_OPS = [%w[|], %w[^], %w[&], %w[<< >>]].freeze
+
+    def parse_bits(level = 0)
+      return parse_add if level == BIT_OPS.size
+      node = parse_bits(level + 1)
+      while peek[0] == :op && BIT_OPS[level].include?(peek[1])
+        op = peek[1]
+        @pos += 1
+        node = [:bin, op, node, parse_bits(level + 1)]
+      end
+      node
+    end
+
     def parse_add
       node = parse_mul
       while op?("+") || op?("-")
@@ -2538,6 +2601,10 @@ module Renpy
       if op?("+")
         @pos += 1
         return [:pos, parse_unary]
+      end
+      if op?("~")
+        @pos += 1
+        return [:bin, "-", [:neg, parse_unary], [:lit, 1]]
       end
       node = parse_primary
       return node unless op?("**")
@@ -3129,37 +3196,62 @@ module Renpy
     end
   end
 
-  # A `class`: ns holds its body's names (methods, class attributes); base
-  # is the single PyClass it inherits from, exc_base the builtin exception
-  # it derives from, if any.
+  # A `class`: ns holds its body's names (methods, class attributes); bases
+  # are the PyClasses it inherits from, exc_base the builtin exception it
+  # derives from, if any. mro is the order names are looked up in.
   class PyClass
-    attr_reader :name, :base, :ns, :exc_base
+    attr_reader :name, :bases, :ns, :exc_base, :mro
 
-    def initialize(name, base, ns, exc_base)
+    def initialize(name, bases, ns, exc_base)
       @name = name
-      @base = base
+      @bases = bases
       @ns = ns
       @exc_base = exc_base
+      @mro = linearize
     end
 
-    # [found, value] of a name on this class or the nearest base holding it.
-    def find(attr)
-      c = self
-      until c.nil?
-        return [true, c.ns[attr]] if c.ns.key?(attr)
-        c = c.base
+    # Python's C3 order: a class before its bases, bases as listed.
+    def linearize
+      lists = @bases.map { |b| b.mro.dup }
+      lists.push(@bases.dup)
+      out = [self]
+      until (lists = lists.reject { |l| l.empty? }).empty?
+        from = lists.find { |l| lists.none? { |o| o.any? { |c| c.equal?(l[0]) && !c.equal?(o[0]) } } }
+        if from.nil?
+          raise ExprError, "TypeError: Cannot create a consistent method resolution order (MRO) for bases #{@bases.map { |b| b.name }.join(', ')}"
+        end
+        head = from[0]
+        out.push(head)
+        lists.each { |l| l.shift if l[0].equal?(head) }
       end
-      [false, nil]
+      out
+    end
+
+    # [found, value] of a name on this class or the nearest base holding it;
+    # with `past`, on the classes after that one.
+    def find(attr, past = nil)
+      stand_in = nil
+      @mro.each do |c|
+        unless past.nil?
+          past = nil if c.equal?(past)
+          next
+        end
+        # A builtin exception's own __init__ keeps the arguments.
+        return stand_in || [false, nil] if attr == "__init__" && c.exc_base == c.name
+        next unless c.ns.key?(attr)
+        v = c.ns[attr]
+        # Ren'Py's Action, BarValue and InputValue have no __init__ of their
+        # own: a class listed after them may.
+        return [true, v] unless attr == "__init__" && v.is_a?(PyFunc) && PyLib::NO_INIT.include?(v.builtin)
+        stand_in ||= [true, v]
+      end
+      stand_in || [false, nil]
     end
 
     def subclass_of?(other)
-      c = self
-      until c.nil?
-        return true if c.equal?(other)
-        c = c.base
-      end
+      return true if @mro.any? { |c| c.equal?(other) } || other.equal?(PyLib.object_class)
       # A builtin exception class (Python.exc_class) is matched by name.
-      return false unless other.is_a?(PyClass) && other.base.nil? && other.exc_base == other.name
+      return false unless other.is_a?(PyClass) && other.bases.empty? && other.exc_base == other.name
       names = exc_names
       !names.nil? && names.include?(other.name)
     end
@@ -3167,16 +3259,13 @@ module Renpy
     # The names `except` matches this class by, or nil when it is not an
     # exception class.
     def exc_names
-      names = []
-      c = self
-      until c.nil?
-        names.push(c.name)
-        # uniq: a builtin exception's own class (Python.exc_class) is named
-        # after its exc_base.
-        return (names + Python.exc_chain(c.exc_base)).uniq unless c.exc_base.nil?
-        c = c.base
-      end
-      nil
+      roots = @mro.reject { |c| c.exc_base.nil? }
+      return nil if roots.empty?
+      names = @mro.map { |c| c.name }
+      # uniq: a builtin exception's own class (Python.exc_class) is named
+      # after its exc_base.
+      roots.each { |c| names += Python.exc_chain(c.exc_base) }
+      names.uniq
     end
   end
 
@@ -3772,14 +3861,19 @@ module Renpy
     end
   end
 
-  # super(): attribute lookup from start (the defining class's base) bound
-  # to obj.
+  # super(): attribute lookup past owner (the defining class) in the order of
+  # obj's own class, bound to obj.
   class PySuper
-    attr_reader :start, :obj
+    attr_reader :owner, :obj
 
-    def initialize(start, obj)
-      @start = start
+    def initialize(owner, obj)
+      @owner = owner
       @obj = obj
+    end
+
+    # The class obj is one of; obj itself in a classmethod.
+    def cls
+      @obj.is_a?(PyClass) ? @obj : @obj.cls
     end
   end
 
@@ -4085,7 +4179,7 @@ module Renpy
     # reads as and the class of its instances.
     def self.exc_class(name)
       @exc_classes = {} if @exc_classes.nil?
-      @exc_classes[name] = PyClass.new(name, nil, {}, name) unless @exc_classes.key?(name)
+      @exc_classes[name] = PyClass.new(name, [], {}, name) unless @exc_classes.key?(name)
       @exc_classes[name]
     end
 
@@ -4101,15 +4195,18 @@ module Renpy
       if v.is_a?(PyInstance)
         return v.attrs[attr] if v.attrs.key?(attr)
         return v.cls if attr == "__class__"
+        return v.attrs if attr == "__dict__"
         found, x = v.cls.find(attr)
         return bind(x, v, v.cls) if found
       elsif v.is_a?(PyClass)
         return v.name if attr == "__name__"
+        return v.mro if attr == "__mro__"
+        return v.bases if attr == "__bases__"
         found, x = v.find(attr)
         return x.is_a?(PyFunc) && x.kind == :classmethod ? PyMethod.new(v, x) : x if found
       elsif v.is_a?(PySuper)
-        found, x = v.start.nil? ? [false, nil] : v.start.find(attr)
-        return bind(x, v.obj, v.obj.cls) if found
+        found, x = v.cls.find(attr, v.owner)
+        return bind(x, v.obj, v.cls) if found
         return PyMethod.new(v.obj, PyFunc.new("__init__", [], {}, [], "object.__init__")) if attr == "__init__"
       elsif v.is_a?(PyModule)
         return PyModule.new("#{v.name}.#{attr}")
@@ -4208,7 +4305,7 @@ module Renpy
       s = store
       s = s.globals while s.is_a?(Scope) && (s.fn.nil? || s.fn.owner.nil?)
       raise ExprError, "RuntimeError: super(): no arguments" unless s.is_a?(Scope) && !s.fn.params.empty?
-      PySuper.new(s.fn.owner.base, s[s.fn.params[0]])
+      PySuper.new(s.fn.owner, s[s.fn.params[0]])
     end
 
     # __str__ / __repr__ of an instance, or nil when its class has none or
@@ -5000,31 +5097,32 @@ module Renpy
       n
     end
 
-    # `class Name(Base):` runs its body into the class namespace. Single
-    # inheritance from a user class or a builtin exception; `object` is no
-    # base at all.
-    def self.define_class(name, bases, body, code, store, assigned)
-      base = nil
+    # `class Name(Base, ...):` runs its body into the class namespace.
+    # `object` is no base at all; a single builtin exception is its exc_base.
+    def self.define_class(name, src, body, code, store, assigned)
+      bases = []
       exc_base = nil
-      unless bases.empty? || bases == "object"
-        if EXC_PARENT.key?(bases)
-          exc_base = bases
-        else
-          begin
-            raise ExprError, "more than one base class not supported" if split_top(bases).size > 1
-            base = Expr.evaluate(Expr.new(bases).parse, store)
-            raise ExprError, "base #{bases} is not a class" unless base.is_a?(PyClass)
-          rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
-            $stderr.puts "[RENPY-PY] skipped: #{code} (#{e.message})"
-            return
+      if EXC_PARENT.key?(src)
+        exc_base = src
+      elsif !src.empty?
+        begin
+          split_top(src).each do |b|
+            base = Expr.evaluate(Expr.new(b).parse, store)
+            raise ExprError, "base #{b} is not a class" unless base.is_a?(PyClass)
+            bases.push(base) unless base.equal?(PyLib.object_class)
           end
+          # An order the bases cannot have is refused before the body runs.
+          PyClass.new(name, bases, {}, nil)
+        rescue ExprError, TypeError, ArgumentError, NoMethodError, RangeError => e
+          failure(e, "[RENPY-PY] skipped: #{code} (#{e.message})")
+          return
         end
       end
       ns = {}
       scope = Scope.new(ns, store)
       scope.class_body = true
       stray(run_block(body, 0, body.size, scope, []))
-      cls = PyClass.new(name, base, ns, exc_base)
+      cls = PyClass.new(name, bases, ns, exc_base)
       ns.each_value do |f|
         next unless f.is_a?(PyFunc) && f.builtin.nil? && f.owner.nil?
         f.owner = cls
@@ -5648,6 +5746,8 @@ module Renpy
     # __iadd__ (and the like) comes before its __add__.
     def self.augment(op, cur, v)
       return cur.concat(v) if op == "+" && cur.is_a?(Array) && v.is_a?(Array)
+      return cur.merge!(v) if op == "|" && cur.is_a?(Hash) && v.is_a?(Hash)
+      return cur.replace(Expr.binop(op, cur, v)) if cur.is_a?(PySet) && v.is_a?(PySet)
       if cur.is_a?(PyInstance) && Expr::BIN_DUNDERS.key?(op)
         found, r = dunder(cur, "__i#{Expr::BIN_DUNDERS[op][2..]}", [v])
         return r if found
@@ -5708,16 +5808,13 @@ module Renpy
         next unless code[k] == "="
         prev = k > 0 ? code[k - 1] : ""
         # ==, !=, <=, >= compare; the second = of == is skipped by its prev.
-        next if code[k + 1] == "=" || prev == "=" || prev == "!" || prev == "<" || prev == ">"
+        twice = k > 1 && code[k - 2] == prev
+        next if code[k + 1] == "=" || prev == "=" || prev == "!" || ((prev == "<" || prev == ">") && !twice)
         op = "="
         cut = k
-        if prev == "+" || prev == "-" || prev == "*" || prev == "%" || prev == "/"
-          op = prev
-          cut = k - 1
-          if prev == "/" && k > 1 && code[k - 2] == "/"
-            op = "//"
-            cut = k - 2
-          end
+        if "+-*%/|&^<>".include?(prev) && !prev.empty?
+          op = twice && "/*<>".include?(prev) ? prev * 2 : prev
+          cut = k - op.size
         end
         return [code[0...cut].strip, op, code[(k + 1)..].strip]
       end

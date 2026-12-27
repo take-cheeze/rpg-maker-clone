@@ -420,7 +420,7 @@ module Renpy
       # The say window draws the side image itself (runtime.rb).
       nil
     when "Borders"
-      @borders_class ||= PyClass.new("Borders", nil, {}, nil)
+      @borders_class ||= PyClass.new("Borders", [], {}, nil)
       b = PyInstance.new(@borders_class)
       l, t, r, bt = args.map { |x| x.is_a?(Integer) || x.is_a?(Float) ? x.to_i : 0 }
       %w[left top right bottom].each_with_index { |k, i| b.attrs[k] = [l, t, r, bt][i] || 0 }

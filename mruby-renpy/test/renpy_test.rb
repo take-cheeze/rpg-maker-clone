@@ -2170,7 +2170,7 @@ assert "TextEntry caret, mask, multiline and pixel width" do
 end
 
 assert "input values: field, dict, default focus, returnable and mask" do
-  cls = Renpy::PyClass.new("C", nil, {}, nil)
+  cls = Renpy::PyClass.new("C", [], {}, nil)
   obj = Renpy::PyInstance.new(cls)
   obj.attrs["name"] = "Zed"
   store = { "o" => obj, "d" => { "k" => "dv" } }
