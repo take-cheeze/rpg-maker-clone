@@ -921,10 +921,16 @@ class NScripter
       when :bgm
         $stderr.puts "[NSCR-BGM] #{op[1]}"
         path = asset_path(op[1])
-        op[2] ? RGSS::Audio.bgm_play(path, @bgm_volume) : RGSS::Audio.me_play(path, @bgm_volume)
-      when :bgm_stop
+        # an ME would bring the BGM before it back when it ends
         RGSS::Audio.bgm_stop
-        RGSS::Audio.me_stop
+        if op[2]
+          RGSS::Audio.bgm_play(path, @bgm_volume, 100, 0, op[3])
+        else
+          RGSS::Audio.me_play(path, @bgm_volume, 100, op[3])
+        end
+      when :bgm_stop
+        # fades an ME too: both play on the one music stream
+        op[1] > 0 ? RGSS::Audio.bgm_fade(op[1]) : RGSS::Audio.bgm_stop
       when :se
         @sounds.play(op[1], asset_path(op[2]), op[3], op[4])
       when :volume

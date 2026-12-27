@@ -265,8 +265,16 @@ end
 assert "the audio commands queue their ops" do
   _, _, ops = nscr_play(NSCR_GAME + "bgm \"a.ogg\":mp3 \"b.mp3\":wave \"c.wav\":dwaveloop 2,\"d.wav\"\n" \
                                     "dwavestop 2:dwavestop:bgmstop:stop\ncaption \"題\"\nend\n")
-  assert_equal [[:bgm, "a.ogg", true], [:bgm, "b.mp3", false], [:se, 200, "c.wav", false], [:se, 2, "d.wav", true],
-                [:se_stop, 2], [:se_stop, -1], [:bgm_stop], [:bgm_stop], [:se_stop, 200], [:caption, "題"]], ops
+  assert_equal [[:bgm, "a.ogg", true, 0], [:bgm, "b.mp3", false, 0], [:se, 200, "c.wav", false], [:se, 2, "d.wav", true],
+                [:se_stop, 2], [:se_stop, -1], [:bgm_stop, 0], [:bgm_stop, 0], [:se_stop, 200], [:caption, "題"]], ops
+end
+
+assert "bgmfadein and bgmfadeout set the fades of the starts and stops to come" do
+  _, _, ops = nscr_play("*define\nbgmfadeout 300\ngame\n*start\n" \
+                             "mp3fadein 200:bgm \"a.ogg\":bgmstop:mp3fadeout 0:bgm \"b.ogg\":stop\n" \
+                             "bgmfadeout 500:bgmonce \"c.ogg\":playstop:bgm \"d.ogg\"\nend\n")
+  assert_equal [[:bgm, "a.ogg", true, 200], [:bgm_stop, 300], [:bgm, "b.ogg", true, 200], [:bgm_stop, 0],
+                [:se_stop, 200], [:bgm, "c.ogg", false, 200], [:bgm_stop, 0], [:bgm, "d.ogg", true, 200]], ops
 end
 
 # ---- archives ---------------------------------------------------------------
@@ -418,7 +426,7 @@ assert "NScr::Save round-trips nested values" do
 end
 
 assert "a save made in a click wait comes back with its screen, page and variables" do
-  src = NSCR_GAME + "mov %0,1:bg \"a.bmp\",1:ld l,\"l.bmp\",1:lsp 4,\"s.bmp\",2,3:bgm \"m.ogg\"\n" \
+  src = NSCR_GAME + "mov %0,1:bg \"a.bmp\",1:ld l,\"l.bmp\",1:lsp 4,\"s.bmp\",2,3\nbgmfadein 9:bgmfadeout 9:bgm \"m.ogg\"\n" \
                     "gosub *sub\nend\n*sub\nあい@う\\\nmov %0,2:bg black,1:csp 4:stop\nえ\\\nreturn\n"
   interp = NScr::Interpreter.new(NScr::Script.new(src))
   interp.store = NscrTestStore.new
@@ -442,7 +450,9 @@ assert "a save made in a click wait comes back with its screen, page and variabl
   assert_true ops.include?([:bg, "a.bmp"])
   assert_true ops.include?([:ld, "l", "l.bmp"])
   assert_true ops.include?([:lsp, 4, "s.bmp", 2, 3, 255, true])
-  assert_true ops.include?([:bgm, "m.ogg", true])
+  # a load fades neither the old music nor the new
+  assert_true ops.include?([:bgm_stop, 0])
+  assert_true ops.include?([:bgm, "m.ogg", true, 0])
   assert_equal %w[あ い], ops.select { |op| op[0] == :char }.map { |op| op[3] }
   interp.resume
   assert_equal [:click, "う"], interp.run
