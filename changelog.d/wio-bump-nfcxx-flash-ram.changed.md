@@ -1,0 +1,1 @@
+- **Wio Terminal / mrbbc:** Pull in `nfcxx#3072` (tighter `--no-sym-names`, restored `mrbbc_user_yield` jump table, trimmed unnamed host classes in `mrbbc-used-builtins.rb`, smaller initial frozen-literal table) and `nfcxx#3119` (inlined `Symbol` and `EXT`-prefixed immediate constants out of `mrbbc_cslots`) via `3rd/nfcxx` (`5487d7eb3`).
