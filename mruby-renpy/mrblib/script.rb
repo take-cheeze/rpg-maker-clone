@@ -1647,6 +1647,10 @@ module Renpy
           # The built-in position a tag's ATL transform started from.
           tag, name = v.split(":", 2)
           (state["from"] ||= []).push([tag, name])
+        when "kept"
+          # What the transforms before a tag's own left it (ATL#kept).
+          tag, repr = v.split(":", 2)
+          (state["kept"] ||= []).push([tag, repr]) unless repr.nil?
         when "layer"
           # kind|frames|block key|statement text (see layer_rows).
           row = v.split("|", 4)

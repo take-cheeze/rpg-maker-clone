@@ -54,7 +54,7 @@ transform spin:
     rotate 30 rotate_pad False transform_anchor True
 
 transform bob(x=0.5, t=0.05):
-    xalign x
+    align (x, 1.0)
     linear t yalign 0.9
 
 transform flicker:
@@ -71,7 +71,7 @@ transform flicker:
         linear 0.05 alpha 0.0
 
 transform pulse(t=0.05):
-    alpha 0.5
+    alpha 0.5 align (0.5, 1.0)
     block:
         linear t alpha 1.0
         pause (t * 2)

@@ -1148,14 +1148,16 @@
   A `Render`'s `mesh` takes the rectangles `renpy.gl2.gl2mesh2.Mesh2` makes. The 3D stage works in ATL: `perspective` on a `camera`,
   `zpos`, `zzoom`, `xrotate`/`yrotate`/`zrotate`, `orientation`, `point_to`,
   `matrixanchor` and `matrixtransform` (`OffsetMatrix`, `RotateMatrix`,
-  `ScaleMatrix`, eased by `SplineMatrix`). `gl_depth True` on the camera draws the
-  nearer image over the farther (whole images: two that cut through each other
-  do not), `gl_cull_face` hides the side turned away.
+  `ScaleMatrix`, eased by `SplineMatrix`). `gl_depth True` on the camera leaves
+  out what lies behind something drawn before, pixel by pixel, so images and
+  models cut through each other (as in Ren'Py, the clear parts of a nearer
+  picture hide too); `gl_cull_face` hides the side turned away.
   `GLTFModel` shows a glTF 2.0 model (`.glb`, or `.gltf` with its files) on that
-  stage: node transforms, textures and base colours, drawn in software with a
-  depth buffer. `renpy.texture` shows the bare texture; the game's own model
-  shaders do not run, and a plain light stands in. Animations, skins, morph targets,
-  sparse accessors and Draco or meshopt compression are not supported. A
+  stage: `renpy.texture` shows its textures, and the game's own shaders run on
+  its meshes with the matrices, material values, textures, normals and tangents
+  Ren'Py gives them. Those need GL as above; without it a plain light stands
+  in. As in Ren'Py, animations and skins do not play; morph targets, sparse
+  accessors and Draco or meshopt compression are not supported. A
   `Transform(...)` object used as an image takes the 3D
   properties and `nearest` too, seen by the layer's camera; as in Ren'Py, one tilted with no
   `perspective` around it shows only where it meets the screen's plane. Its

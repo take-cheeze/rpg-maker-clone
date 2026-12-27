@@ -230,6 +230,7 @@ module Renpy
       d = v.data
       return true if d[:type] == "DynamicDisplayable" || !d[:props]["function"].nil?
       return true if d[:type] == "Transition"
+      return Renpy::Model.moving?(d[:shaders], d[:uniforms]) if d[:type] == "GLTFModel"
       return true if Renpy::Shader.clocked?(d[:type] == "Model" ? d[:shaders] : d[:props]["shader"])
       return true if d[:type] == "Transform" && d[:props].any? { |k, x| k.start_with?("u_") && live?(x) }
       children(v).any? { |c| live?(c) }
@@ -563,7 +564,9 @@ module Renpy
         new_render(w, h, transition: [d, st, olds[0], olds[1]])
       when "Bitmap" then new_render(d[:w], d[:h], bitmap: d[:bitmap])
       when "Model" then render_model(v, w, h, st, at, store)
-      when "GLTFModel" then new_render(0, 0, model: d)
+      when "GLTFModel"
+        note_redraw(v, 0) if Renpy::Model.moving?(d[:shaders], d[:uniforms])
+        new_render(0, 0, model: d)
       else render_transform(v, w, h, st, at, store)
       end
     end
@@ -1182,7 +1185,7 @@ class RenpyVN
       @whole = r
       crisp = crisp_default
       if crisp || Painter.space?(r)
-        put_space(dst, r, View.new(Renpy::Stage.offset(x, y, 0), nil, crisp), 255, nil)
+        put_space(dst, r, View.new(Renpy::Model.place(Renpy::Stage.offset(x, y, 0)), crisp), 255, nil)
       else
         put(dst, r, x, y, 1.0, 1.0, 255, nil)
       end
@@ -1190,13 +1193,12 @@ class RenpyVN
     end
 
     # r, stood in the space of a layer, onto a screen-sized dst less the
-    # (x, y) of its corner: m and lens as layer_space has them.
-    def paint_space(dst, r, m, view, lens, cull, x, y)
+    # (x, y) of its corner. place: as Model.place gives it.
+    def paint_space(dst, r, place, cull, x, y)
       @whole = r
-      v = View.new(m, lens, crisp_default)
-      v.view = view
+      place = place.merge({ proj: Renpy::Stage.mul(Renpy::Stage.offset(-x, -y, 0), place[:proj]) })
+      v = View.new(place, crisp_default)
       v.cull = cull
-      v.shift(-x, -y)
       put_space(dst, r, v, 255, nil)
       drop_temps
     end
@@ -1231,6 +1233,12 @@ class RenpyVN
       out
     end
 
+    # Whether r holds a model whose shader reads the clock.
+    def self.ticking?(r)
+      d = r.data
+      (!d[:model].nil? && Renpy::Model.ticking?(d[:model])) || d[:blits].any? { |b| ticking?(b[0]) }
+    end
+
     # The matrix a Render puts its children through, nil for none.
     def self.inner(d)
       stage = Renpy::Stage
@@ -1246,24 +1254,23 @@ class RenpyVN
     # within a pixel of the screen's plane shows), the side culled away and
     # whether pixels are taken whole.
     class View
-      attr_reader :m, :lens
-      attr_accessor :view, :cull, :crisp
+      attr_reader :m, :place
+      attr_accessor :cull, :crisp
 
-      def initialize(m, lens, crisp)
-        @m = m
-        @view = m
-        @lens = lens
+      def initialize(place, crisp)
+        @place = place
+        @m = Renpy::Stage.mul(place[:proj], Renpy::Stage.mul(place[:view], place[:model]))
         @cull = nil
         @crisp = crisp
       end
 
-      def shift(x, y)
-        @m = Renpy::Stage.mul(Renpy::Stage.offset(x, y, 0), @m)
+      def lens
+        @place[:lens]
       end
 
       def through(own, lens = nil)
-        out = View.new(own.nil? ? @m : Renpy::Stage.mul(@m, own), lens || @lens, @crisp)
-        out.view = own.nil? ? @view : Renpy::Stage.mul(@view, own)
+        model = own.nil? ? @place[:model] : Renpy::Stage.mul(@place[:model], own)
+        out = View.new(@place.merge({ model: model, lens: lens || @place[:lens] }), @crisp)
         out.cull = @cull
         out
       end
@@ -1331,7 +1338,7 @@ class RenpyVN
       return put_matrixed(dst, d, x, y, zx, zy, alpha, clip) unless d[:matrix].nil?
       unless d[:stand].nil?
         m = Renpy::Stage.mul(Renpy::Stage.offset(x, y, 0), Renpy::Stage.scale(zx, zy, 1))
-        return put_space(dst, Renpy::PyNative.new(:render, d.reject { |k, _| k == :alpha }), View.new(m, nil, crisp_default), alpha, clip)
+        return put_space(dst, Renpy::PyNative.new(:render, d.reject { |k, _| k == :alpha }), View.new(Renpy::Model.place(m), crisp_default), alpha, clip)
       end
       z = d[:zoom]
       return put_mirrored(dst, d, x, y, zx, zy, alpha, clip) if !z.nil? && (z[0] < 0 || z[1] < 0)
@@ -1621,7 +1628,7 @@ class RenpyVN
 
     # d on a bitmap of its own box, what is inside it by put_space.
     def put_flat_space(src, d, crisp)
-      inside = View.new(Renpy::Stage::IDENTITY, nil, crisp)
+      inside = View.new(Renpy::Model.place(Renpy::Stage::IDENTITY), crisp)
       fx = d[:matrix] || (d[:shaders].nil? ? nil : [nil, 0.0, Renpy::Shader.effect(d[:shaders], d[:uniforms] || {})])
       if fx.nil?
         return put_body(src, d, 0, 0, 1.0, 1.0, 255, nil) if !d[:mesh].nil? || d[:blits].empty?
@@ -1635,7 +1642,7 @@ class RenpyVN
 
     def put_space_model(dst, model, v, alpha, clip)
       out = temp(dst.width, dst.height)
-      model_onto(out, model, v.m, v.view, 0, 0, *Renpy::Stage.range(v.lens))
+      draw_model(out, model, v.place, [[], {}], 0, 0)
       put_bitmap(dst, out, 0, 0, 1.0, 1.0, alpha, clip)
     end
 

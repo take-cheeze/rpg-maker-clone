@@ -873,11 +873,11 @@ class RenpyVN
     end
 
     # The player of an image under several transforms (pick_transform's list).
-    def nest_player(tag, names, w, h, b, from, event)
+    def nest_player(tag, names, w, h, b, event)
       $stderr.puts "[RENPY-ATL] #{tag}: #{names.size} transforms, one in another"
-      Renpy::Nest.new(names.each_with_index.map do |n, i|
+      Renpy::Nest.new(names.map do |n|
         label = n.include?(":") ? "#{tag} (show block)" : "#{tag} #{n}"
-        Renpy::ATL.new(layer_instrs(n), label, w, h, b.width, b.height, i == 0 ? from : "default", event)
+        Renpy::ATL.new(layer_instrs(n), label, w, h, b.width, b.height, "topleft", event)
       end)
     end
 
@@ -1717,8 +1717,8 @@ class RenpyVN
           m = layer_map(layer)
           sprites.each { |spr| put_on_layer(spr, m) } unless m == LAYER_IDENTITY
         else
-          sprites.each { |spr| stage_sprite(spr, sp, layer == "screens") }
-          sort_depth(sp[:solids])
+          drawn = sp[:solids].nil? ? sprites : sprites.each_with_index.sort_by { |spr, i| [sprite_num(spr.z, 0), i] }.map(&:first)
+          drawn.each { |spr| stage_sprite(spr, sp, layer == "screens") }
           staged.concat(sprites)
         end
       end

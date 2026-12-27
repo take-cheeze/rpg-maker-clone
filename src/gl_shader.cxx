@@ -1,6 +1,6 @@
-// The desktop shader pass behind Bitmap#_shader_blt (include/rgss_shader.hxx):
-// one off-screen GLES context from mruby-mvjs's mvgl.cxx, a grid the size of
-// the picture, and a read back.
+// The desktop shader pass behind Bitmap#_shader_blt and #_shade_meshes
+// (include/rgss_shader.hxx): one off-screen GLES context from mruby-mvjs's
+// mvgl.cxx, a grid the size of the picture or meshes, and a read back.
 
 #include "gl_shader.hxx"
 
@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -172,8 +173,114 @@ std::vector<float> grid(int w, int h, int nx, int ny) {
   return out;
 }
 
-int run(const RgssShaderPass* pass, uint8_t* dst) {
-  const int w = pass->textures[0].width, h = pass->textures[0].height;
+struct Attribute {
+  const char* name;
+  int size, at;  // floats, and where in a point
+};
+constexpr Attribute kGrid[] = {{"a_position", 2, 0}, {"a_tex_coord", 2, 2}};
+constexpr Attribute kMesh[] = {{"a_position", 3, 0},
+                               {"a_tex_coord", 2, 3},
+                               {"a_normal", 3, 5},
+                               {"a_tangent", 3, 8},
+                               {"a_bitangent", 3, 11}};
+constexpr int kGridStride = 4, kMeshStride = 14;
+
+GLuint program(const RgssShaderPass& pass) {
+  const std::string key = std::string(pass.vertex) + '\0' + pass.fragment;
+  auto it = g_programs.find(key);
+  if (it == g_programs.end())
+    it = g_programs.emplace(key, build(pass.vertex, pass.fragment)).first;
+  return it->second;
+}
+
+// Binds the pass's textures; `made` holds the run's, by their pixels.
+void bind_textures(const RgssShaderPass& pass,
+                   GLuint prog,
+                   std::map<const uint8_t*, GLuint>& made) {
+  const bool mesh = pass.points != nullptr;
+  for (int i = 0; i < pass.texture_count; ++i) {
+    const RgssShaderTexture& t = pass.textures[i];
+    glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
+    GLuint& tex = made[t.pixels];
+    const bool fresh = tex == 0;
+    if (fresh)
+      glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    if (fresh) {
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, t.width, t.height, 0, GL_RGBA,
+                   GL_UNSIGNED_BYTE, t.pixels);
+      if (mesh)
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
+    const GLint filter = t.nearest ? GL_NEAREST : GL_LINEAR;
+    const GLint small = t.nearest ? GL_NEAREST
+                        : mesh    ? GL_LINEAR_MIPMAP_NEAREST
+                                  : GL_LINEAR;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, small);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, t.wrap_s);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, t.wrap_t);
+    const GLint loc = glGetUniformLocation(prog, t.name);
+    if (loc >= 0)
+      glUniform1i(loc, i);
+  }
+}
+
+void draw(const RgssShaderPass& pass, GLuint prog, int w, int h) {
+  const bool mesh = pass.points != nullptr;
+  if (mesh)
+    glEnable(GL_DEPTH_TEST);
+  else
+    glDisable(GL_DEPTH_TEST);
+  if (pass.blend)
+    glEnable(GL_BLEND);
+  else
+    glDisable(GL_BLEND);
+  if (mesh && pass.front != 0) {
+    glEnable(GL_CULL_FACE);
+    glFrontFace(pass.front > 0 ? GL_CW : GL_CCW);
+  } else {
+    glDisable(GL_CULL_FACE);
+  }
+  const int* mask = pass.color_mask;
+  glColorMask(mask[0] != 0, mask[1] != 0, mask[2] != 0, mask[3] != 0);
+
+  std::vector<float> flat;
+  if (!mesh)
+    flat = grid(w, h, pass.mesh_x, pass.mesh_y);
+  const int stride = mesh ? kMeshStride : kGridStride;
+  const float* points = mesh ? pass.points : flat.data();
+  const size_t count = mesh ? static_cast<size_t>(pass.point_count)
+                            : flat.size() / static_cast<size_t>(stride);
+  GLuint vbo = 0;
+  glGenBuffers(1, &vbo);
+  glBindBuffer(GL_ARRAY_BUFFER, vbo);
+  glBufferData(GL_ARRAY_BUFFER,
+               static_cast<GLsizeiptr>(count * stride * sizeof(float)), points,
+               GL_STREAM_DRAW);
+  std::vector<GLuint> on;
+  const auto feed = [&](const Attribute& a) {
+    const GLint loc = glGetAttribLocation(prog, a.name);
+    if (loc < 0)
+      return;
+    on.push_back(static_cast<GLuint>(loc));
+    glEnableVertexAttribArray(on.back());
+    glVertexAttribPointer(on.back(), a.size, GL_FLOAT, GL_FALSE,
+                          stride * static_cast<GLsizei>(sizeof(float)),
+                          reinterpret_cast<const void*>(a.at * sizeof(float)));
+  };
+  if (mesh)
+    std::for_each(std::begin(kMesh), std::end(kMesh), feed);
+  else
+    std::for_each(std::begin(kGrid), std::end(kGrid), feed);
+  glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(count));
+  for (const GLuint loc : on)
+    glDisableVertexAttribArray(loc);
+  glBindBuffer(GL_ARRAY_BUFFER, 0);
+  glDeleteBuffers(1, &vbo);
+}
+
+int run(const RgssShaderPass* passes, int count, int w, int h, uint8_t* dst) {
   if (!mvgl::available() || w <= 0 || h <= 0)
     return 0;
   if (g_ctx == nullptr) {
@@ -183,79 +290,41 @@ int run(const RgssShaderPass* pass, uint8_t* dst) {
   } else if (!mvgl::make_current(g_ctx) || !mvgl::resize(g_ctx, w, h)) {
     return 0;
   }
-  const std::string key = std::string(pass->vertex) + '\0' + pass->fragment;
-  auto it = g_programs.find(key);
-  if (it == g_programs.end())
-    it = g_programs.emplace(key, build(pass->vertex, pass->fragment)).first;
-  const GLuint prog = it->second;
-  if (prog == 0)
-    return 0;
+  std::vector<GLuint> programs;
+  for (int i = 0; i < count; ++i) {
+    programs.push_back(program(passes[i]));
+    if (programs.back() == 0)
+      return 0;
+  }
 
   glBindFramebuffer(GL_FRAMEBUFFER, mvgl::default_framebuffer(g_ctx));
   glViewport(0, 0, w, h);
-  glDisable(GL_BLEND);
-  glDisable(GL_DEPTH_TEST);
   glDisable(GL_SCISSOR_TEST);
-  glDisable(GL_CULL_FACE);
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  glDepthMask(GL_TRUE);
+  glDepthFunc(GL_LEQUAL);
+  glBlendEquation(GL_FUNC_ADD);
+  glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  glCullFace(GL_BACK);
   glClearColor(0, 0, 0, 0);
-  glClear(GL_COLOR_BUFFER_BIT);
-
-  glUseProgram(prog);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  std::vector<GLuint> tex(static_cast<size_t>(pass->texture_count));
-  glGenTextures(pass->texture_count, tex.data());
-  for (int i = 0; i < pass->texture_count; ++i) {
-    const RgssShaderTexture& t = pass->textures[i];
-    const GLint filter = t.nearest ? GL_NEAREST : GL_LINEAR;
-    glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
-    glBindTexture(GL_TEXTURE_2D, tex[static_cast<size_t>(i)]);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, t.wrap_s);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, t.wrap_t);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, t.width, t.height, 0, GL_RGBA,
-                 GL_UNSIGNED_BYTE, t.pixels);
-    const GLint loc = glGetUniformLocation(prog, t.name);
-    if (loc >= 0)
-      glUniform1i(loc, i);
-  }
-  for (int i = 0; i < pass->uniform_count; ++i)
-    set_uniform(prog, pass->uniforms[i]);
-  const int* mask = pass->color_mask;
-  glColorMask(mask[0] != 0, mask[1] != 0, mask[2] != 0, mask[3] != 0);
 
-  const std::vector<float> points = grid(w, h, pass->mesh_x, pass->mesh_y);
-  GLuint vbo = 0;
-  glGenBuffers(1, &vbo);
-  glBindBuffer(GL_ARRAY_BUFFER, vbo);
-  glBufferData(GL_ARRAY_BUFFER,
-               static_cast<GLsizeiptr>(points.size() * sizeof(float)),
-               points.data(), GL_STREAM_DRAW);
-  const GLint pos = glGetAttribLocation(prog, "a_position");
-  const GLint tc = glGetAttribLocation(prog, "a_tex_coord");
-  if (pos >= 0) {
-    glEnableVertexAttribArray(static_cast<GLuint>(pos));
-    glVertexAttribPointer(static_cast<GLuint>(pos), 2, GL_FLOAT, GL_FALSE,
-                          4 * sizeof(float), nullptr);
+  std::map<const uint8_t*, GLuint> textures;
+  for (int i = 0; i < count; ++i) {
+    const GLuint prog = programs[static_cast<size_t>(i)];
+    glUseProgram(prog);
+    bind_textures(passes[i], prog, textures);
+    for (int k = 0; k < passes[i].uniform_count; ++k)
+      set_uniform(prog, passes[i].uniforms[k]);
+    draw(passes[i], prog, w, h);
   }
-  if (tc >= 0) {
-    glEnableVertexAttribArray(static_cast<GLuint>(tc));
-    glVertexAttribPointer(static_cast<GLuint>(tc), 2, GL_FLOAT, GL_FALSE,
-                          4 * sizeof(float),
-                          reinterpret_cast<const void*>(2 * sizeof(float)));
-  }
-  glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(points.size() / 4));
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
   glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, dst);
 
-  if (pos >= 0)
-    glDisableVertexAttribArray(static_cast<GLuint>(pos));
-  if (tc >= 0)
-    glDisableVertexAttribArray(static_cast<GLuint>(tc));
-  glBindBuffer(GL_ARRAY_BUFFER, 0);
-  glDeleteBuffers(1, &vbo);
-  glDeleteTextures(pass->texture_count, tex.data());
+  for (const auto& t : textures)
+    glDeleteTextures(1, &t.second);
   glActiveTexture(GL_TEXTURE0);
   const GLenum err = glGetError();
   if (err != GL_NO_ERROR) {

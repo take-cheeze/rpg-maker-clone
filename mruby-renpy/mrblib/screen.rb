@@ -280,6 +280,245 @@ module Renpy
     end
   end
 
+  # What a button's action list comes to: If() and the wrappers
+  # (SelectedIf, SensitiveIf, InvertSelected) around other actions, and the
+  # actions that set or toggle a value.
+  module Action
+    DATA = %w[SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable SetLocalVariable ToggleLocalVariable
+              SetField ToggleField SetDict ToggleDict AddToSet RemoveFromSet ToggleSetMembership].freeze
+    # Arguments before the value, by the kind of place.
+    PLACE_ARGS = { "Variable" => 1, "ScreenVariable" => 1, "LocalVariable" => 1, "Field" => 2, "Dict" => 2 }.freeze
+
+    def self.parts(src)
+      s = src.to_s.strip
+      s.start_with?("[") && s.end_with?("]") ? Renpy.split_args(s[1...-1]) : [s]
+    end
+
+    # Whether an argument is itself an action (or a list), not a condition.
+    def self.action?(src)
+      return true if src.start_with?("[")
+      name, args = Renpy.screen_actions(src)[0]
+      !args.nil? && name.split(".").last.match?(/\A[A-Z]/)
+    end
+
+    # The action If(condition, true, false) stands for.
+    def self.chosen(args, scope)
+      yes = Expr.truthy?(Expr.value(args[0], scope))
+      keyword(args, yes ? 1 : 2, yes ? "true" : "false") || "None"
+    end
+
+    # Argument i, or the one given as key=; nil without either.
+    def self.keyword(args, i, key)
+      args.each do |a|
+        m = a.match(/\A#{key}\s*=(?!=)\s*(.+)\z/m)
+        return m[1] unless m.nil?
+      end
+      a = args[i]
+      a.nil? || a.match?(/\A[A-Za-z_]\w*\s*=(?!=)/) ? nil : a
+    end
+
+    # The source of what a button runs, the wrappers taken off; nil for an
+    # insensitive one.
+    def self.runnable(src, scope)
+      return nil unless sensitive?(src, scope)
+      list = parts(src)
+      out = flat(list, scope)
+      return "NullAction()" if out.empty?
+      return src if out == list
+      out.size == 1 ? out[0] : "[#{out.join(', ')}]"
+    end
+
+    def self.flat(list, scope)
+      list.flat_map do |p|
+        name, args = Renpy.screen_actions(p)[0]
+        if args.nil?
+          v = held(p, scope)
+          v.nil? ? (p == "None" ? [] : [p]) : flat(parts(v), scope)
+        elsif name == "If"
+          flat(parts(chosen(args, scope)), scope)
+        elsif wrapper?(name)
+          action?(args[0].to_s) ? flat(parts(args[0]), scope) : []
+        else
+          [p]
+        end
+      end
+    end
+
+    def self.wrapper?(name)
+      name == "SelectedIf" || name == "SensitiveIf" || name == "InvertSelected"
+    end
+
+    # The source of the ScreenAction a name stands for, else nil.
+    def self.held(src, scope)
+      return nil unless src.match?(/\A[A-Za-z_][\w.]*\z/) && scope.key?(src)
+      v = scope[src]
+      return v.src if v.is_a?(ScreenAction)
+      v.nil? ? "None" : nil
+    end
+
+    # renpy.is_sensitive: a SensitiveIf decides for its whole list. What only
+    # the view knows (ScreenView#live?) is left out.
+    def self.sensitive?(src, scope)
+      list = parts(src)
+      return part_sensitive?(list[0], scope) if list.size == 1
+      list.each do |p|
+        return part_sensitive?(p, scope) if Renpy.screen_actions(p)[0][0] == "SensitiveIf"
+      end
+      list.all? { |p| p == "None" || part_sensitive?(p, scope) }
+    end
+
+    def self.part_sensitive?(p, scope)
+      return false if p == "None"
+      name, args = Renpy.screen_actions(p)[0]
+      if args.nil?
+        v = held(p, scope)
+        return v.nil? || sensitive?(v, scope)
+      end
+      case name
+      when "If" then sensitive?(chosen(args, scope), scope)
+      when "SensitiveIf"
+        action?(args[0].to_s) ? sensitive?(args[0], scope) : Expr.truthy?(Expr.value(args[0], scope))
+      when "SelectedIf", "InvertSelected" then !action?(args[0].to_s) || sensitive?(args[0], scope)
+      when "AddToSet" then !member?(args, scope)
+      when "RemoveFromSet" then member?(args, scope)
+      else true
+      end
+    end
+
+    # renpy.is_selected: a SelectedIf decides for its whole list, else any
+    # action in it does. The block answers for an action not known here.
+    def self.selected?(src, scope, store, locals, &blk)
+      list = parts(src)
+      list.each do |p|
+        name, args = Renpy.screen_actions(p)[0]
+        next if name != "SelectedIf" || args.nil?
+        return selected?(args[0], scope, store, locals, &blk) if action?(args[0].to_s)
+        return Expr.truthy?(Expr.value(args[0], scope))
+      end
+      list.any? { |p| part_selected?(p, scope, store, locals, &blk) }
+    end
+
+    def self.part_selected?(p, scope, store, locals, &blk)
+      name, args = Renpy.screen_actions(p)[0]
+      if args.nil?
+        v = held(p, scope)
+        return v.nil? ? yield(p) : selected?(v, scope, store, locals, &blk)
+      end
+      case name
+      when "If" then selected?(chosen(args, scope), scope, store, locals, &blk)
+      when "InvertSelected" then !selected?(args[0], scope, store, locals, &blk)
+      when "SensitiveIf" then action?(args[0].to_s) && selected?(args[0], scope, store, locals, &blk)
+      when "ToggleSetMembership" then member?(args, scope)
+      when "AddToSet", "RemoveFromSet" then false
+      else DATA.include?(name) ? at_value?(name, args, scope, store, locals) : yield(p)
+      end
+    end
+
+    def self.member?(args, scope)
+      Expr.contains?(Expr.value(args[0], scope), Expr.value(args[1].to_s, scope))
+    rescue ExprError => e
+      $stderr.puts "[RENPY-SCREEN] #{args.join(', ')}: #{e.message}"
+      false
+    end
+
+    # A value that cannot be read is not the one the action sets, as in
+    # Ren'Py.
+    def self.at_value?(name, args, scope, store, locals)
+      kind = name.sub(/\A(Set|Toggle)/, "")
+      n = PLACE_ARGS[kind]
+      return false if args.size < n
+      cur = read(kind, args, scope, store, locals)
+      want = name.start_with?("Set") ? args[n] : keyword(args, n, "true_value")
+      return Expr.truthy?(cur) if name.start_with?("Toggle") && (want.nil? || want == "None")
+      !want.nil? && Expr.eq?(cur, Expr.value(want, scope))
+    rescue ExprError
+      false
+    end
+
+    def self.read(kind, args, scope, store, locals)
+      return Expr.index(Expr.value(args[0], scope), Expr.value(args[1], scope)) if kind == "Dict"
+      name = Expr.to_str(Expr.value(args[kind == "Field" ? 1 : 0], scope))
+      return locals[name] if kind == "ScreenVariable" || kind == "LocalVariable"
+      obj, field = kind == "Field" ? [args[0], name] : owner(name)
+      return Expr.value(name, store) if obj.nil?
+      found, o = object(obj, kind == "Field" ? scope : store)
+      found ? Python.getattr(o, field) : Expr.value("#{obj}.#{field}", store)
+    end
+
+    # "a.b.c" as ["a.b", "c"]; a plain name has no owner.
+    def self.owner(name)
+      dot = name.rindex(".")
+      dot.nil? ? [nil, name] : [name[0...dot], name[(dot + 1)..]]
+    end
+
+    # [true, object] for one with attributes; a namespace such as persistent
+    # keeps its fields in the store by their full names.
+    def self.object(src, scope)
+      if src.match?(/\A[A-Za-z_][\w.]*\z/)
+        found, o = Expr.resolve(src, scope)
+        return [found && Python.object?(o), o]
+      end
+      [true, Expr.value(src, scope)]
+    end
+
+    # Runs a DATA action. Returns the store name it set, else nil.
+    def self.run(name, args, scope, store, locals)
+      return change_set(name, args, scope) if name.include?("Set") && !name.start_with?("Set")
+      kind = name.sub(/\A(Set|Toggle)/, "")
+      n = PLACE_ARGS[kind]
+      raise ExprError, "takes a value" if args.size < n + (name.start_with?("Set") ? 1 : 0)
+      write(kind, args, scope, store, locals, new_value(name, kind, args, scope, store, locals, n))
+    rescue ExprError => e
+      $stderr.puts "[RENPY-SCREEN] #{name}(#{args.join(', ')}): #{e.message}"
+      nil
+    end
+
+    def self.new_value(name, kind, args, scope, store, locals, n)
+      return Expr.value(args[n], scope) if name.start_with?("Set")
+      cur = read(kind, args, scope, store, locals)
+      yes = keyword(args, n, "true_value")
+      return !Expr.truthy?(cur) if yes.nil? || yes == "None"
+      yes = Expr.value(yes, scope)
+      no = keyword(args, n + 1, "false_value")
+      return yes unless Expr.eq?(cur, yes)
+      no.nil? ? nil : Expr.value(no, scope)
+    end
+
+    def self.write(kind, args, scope, store, locals, v)
+      if kind == "Dict"
+        Python.set_item(Expr.value(args[0], scope), Expr.value(args[1], scope), v)
+        return nil
+      end
+      name = Expr.to_str(Expr.value(args[kind == "Field" ? 1 : 0], scope))
+      if kind == "ScreenVariable" || kind == "LocalVariable"
+        locals[name] = v
+        return nil
+      end
+      obj, field = kind == "Field" ? [args[0], name] : owner(name)
+      found, o = obj.nil? ? [false, nil] : object(obj, kind == "Field" ? scope : store)
+      if found
+        Python.setattr(o, field, v)
+        return nil
+      end
+      full = obj.nil? ? field : "#{obj}.#{field}"
+      store[full] = v
+      full
+    end
+
+    def self.change_set(name, args, scope)
+      set = Expr.value(args[0].to_s, scope)
+      raise ExprError, "needs a set or a list" unless set.is_a?(Array)
+      v = Expr.value(args[1].to_s, scope)
+      i = set.index { |x| Expr.eq?(x, v) }
+      if i.nil?
+        set.push(v) unless name == "RemoveFromSet"
+      elsif name != "AddToSet"
+        set.delete_at(i)
+      end
+      nil
+    end
+  end
+
   # Statements the subset cannot run, in the screen and every screen it
   # `use`s; empty means the whole tree is drawable.
   def self.screen_problems(screen, screens, seen = {})
@@ -472,12 +711,14 @@ module Renpy
     case node.kind
     when :text
       s = screen_text(node.arg, scope)
-      w, h = ctx[:measure].call(s, screen_size_prop(node, scope))
-      s, w, h = screen_wrap(node, scope, ctx, s, w, h, aw)
+      s, w, h = screen_in_face(node, "", scope, ctx) do
+        mw, mh = ctx[:measure].call(s, screen_size_prop(node, scope))
+        screen_wrap(node, scope, ctx, s, mw, mh, aw)
+      end
       box = ScreenBox.new(w, h, [ScreenItem.new(:text, 0, 0, w, h, s, nil, scope, node.props, nil)])
     when :textbutton
       s = screen_text(node.arg, scope)
-      w, h = ctx[:measure].call(s, screen_size_prop(node, scope))
+      w, h = screen_in_face(node, "text_", scope, ctx) { ctx[:measure].call(s, screen_size_prop(node, scope)) }
       pl, pt, pr, pb = screen_button_padding(node.props, scope)
       w = screen_group_w(node, scope, ctx, w + pl + pr)
       h += pt + pb
@@ -488,7 +729,8 @@ module Renpy
       hover = screen_button_image(node, scope, "hover")
       w, h = idle.nil? ? [0, 0] : (ctx[:image].call(idle) || [0, 0])
       act = screen_action_of(node, scope)
-      box = ScreenBox.new(w, h, [ScreenItem.new(:imagebutton, 0, 0, w, h, idle, act, scope, node.props, hover)])
+      looks = screen_button_looks(node, scope, ctx)
+      box = ScreenBox.new(w, h, [ScreenItem.new(:imagebutton, 0, 0, w, h, idle, act, scope, node.props, hover, nil, looks)])
     when :add
       # An unresolvable DIRECT displayable/screen-class constructor here (the
       # KS LanguageInformation-style screen block/dict call; synthetic
@@ -793,17 +1035,11 @@ module Renpy
     v.is_a?(Integer) ? v : nil
   end
 
-  # The button's action source; `action i.action` names a ScreenAction a
-  # caller handed in, and `action None` (or none) is no action.
+  # The source of what the button runs; `action i.action` names a
+  # ScreenAction a caller handed in, and nil is an insensitive button.
   def self.screen_action_of(node, scope)
     src = node.props["action"]
-    return nil if src.nil? || src == "None"
-    if src.match?(/\A[A-Za-z_][\w.]*\z/) && scope.key?(src)
-      v = scope[src]
-      return v.src if v.is_a?(ScreenAction)
-      return nil if v.nil?
-    end
-    src
+    src.nil? ? nil : Action.runnable(src, scope)
   end
 
   # An imagebutton's idle/hover image: its own property, or `auto` with
@@ -813,6 +1049,19 @@ module Renpy
     return screen_text(src, scope) unless src.nil?
     auto = node.props["auto"]
     auto.nil? ? nil : screen_text(auto, scope).gsub("%s", state)
+  end
+
+  # The pictures an imagebutton has for its other states, as { look: }; an
+  # `auto` one only where the game has it. nil without any.
+  def self.screen_button_looks(node, scope, ctx)
+    out = {}
+    %w[selected_idle selected_hover insensitive].each do |st|
+      name = screen_button_image(node, scope, st)
+      next if name.nil?
+      known = !node.props[st].nil? || (!ctx[:has_image].nil? && ctx[:has_image].call(name))
+      out[st] = name if known
+    end
+    out.empty? ? nil : { look: out }
   end
 
   # A text/label argument: a string literal (with `[var]` interpolation) or
@@ -835,6 +1084,12 @@ module Renpy
 
   def self.screen_note(ctx, msg)
     (ctx[:notes] ||= []).push(msg)
+  end
+
+  # Runs the block with ctx[:face], which has it measure in node's font.
+  def self.screen_in_face(node, pre, scope, ctx, &blk)
+    return yield if ctx[:face].nil? || %w[font bold italic].none? { |k| node.props.key?("#{pre}#{k}") }
+    ctx[:face].call(node.props, pre, scope, blk)
   end
 
   # A text wider than its room (xmaximum, else xsize, else what its
@@ -1768,6 +2023,7 @@ class RenpyVN
       ctx[:ons] = []
       ctx[:notes] = []
       ctx[:wrap] = lambda { |s, size, w| wrap(s, size, w) }
+      ctx[:face] = lambda { |props, pre, scope, blk| measured_in(props, pre, scope) { blk.call } }
       ctx[:has_image] = lambda { |n| image_known?(n) }
     end
 
@@ -1986,7 +2242,7 @@ class RenpyVN
     # An imagemap hotspot: its rect cut from the state's image.
     def draw_hotspot(c, it, x, y, selected)
       map = it.extra[:map]
-      on = !@checked.nil? && !it.action.nil? && @checked.call(it.action)
+      on = chosen?(it)
       state = if !live?(it) then "insensitive"
               elsif on then selected ? "selected_hover" : "selected_idle"
               else selected ? "hover" : "idle"
@@ -2027,8 +2283,18 @@ class RenpyVN
 
     def live?(it)
       return element_live?(it) if it.kind == :bar || it.kind == :viewport
-      (it.kind == :button || it.kind == :imagebutton) && !it.action.nil? &&
-        (@live.nil? || @live.call(it.action) || Renpy::PyLib.action_live?(it.action, it.scope))
+      return false unless (it.kind == :button || it.kind == :imagebutton) && !it.action.nil?
+      @live.nil? || Renpy::Action.parts(it.action).all? { |p| @live.call(p) || Renpy::PyLib.action_live?(p, it.scope) }
+    end
+
+    # Whether the button's action says it is selected. An item without an
+    # action of its own source (a hotspot's) is asked by what it runs.
+    def chosen?(it)
+      src = it.props["action"] || it.action
+      return false if src.nil?
+      Renpy::Action.selected?(src, it.scope, @store, @locals) do |p|
+        (!@checked.nil? && @checked.call(p)) || Renpy::PyLib.action_selected?(p, it.scope)
+      end
     end
 
     # Each message once per view.
@@ -2156,11 +2422,13 @@ class RenpyVN
         c.fill_rect(x, y, it.w, it.h, RGSS::Color.new(255, 255, 255, 64)) if selected
         return if container?(it)
         on = checked?(it)
-        color = on ? item_color_of(it, %w[selected_color]) : nil
-        # Without a selected_color a mark on the left edge shows it.
-        c.fill_rect(x, y + 2, 3, it.h - 4, RGSS::Color.new(255, 255, 160, 255)) if on && color.nil?
+        color = on ? item_color_of(it, [selected ? "selected_hover_color" : "selected_idle_color", "selected_color"]) : nil
+        # An unstyled button shows it by a mark on its left edge.
+        c.fill_rect(x, y + 2, 3, it.h - 4, RGSS::Color.new(255, 255, 160, 255)) if on && color.nil? && item_color(it, false).nil?
         color = item_color(it, selected) if color.nil?
-        c.font.color = if it.kind == :button && !live?(it)
+        off = it.kind == :button && !live?(it)
+        color = item_color_of(it, ["insensitive_color"]) if off
+        c.font.color = if off && color.nil?
                          RGSS::Color.new(128, 128, 128, 255)
                        elsif color.nil?
                          RGSS::Color.new(255, 255, 255, 255)
@@ -2190,6 +2458,7 @@ class RenpyVN
       when :image, :imagebutton
         return draw_hotspot(c, it, x, y, selected) if it.extra.is_a?(Hash) && !it.extra[:map].nil?
         name = it.kind == :imagebutton && selected && !it.image.nil? && !image(it.image).nil? ? it.image : it.text
+        name = state_look(it, selected) || name if it.extra.is_a?(Hash) && !it.extra[:look].nil?
         if @dynamic.key?(name)
           r = @dynamic[name][:render]
           return r.nil? ? nil : paint_render(c, r, x, y)
@@ -2198,6 +2467,13 @@ class RenpyVN
         c.blt(x, y, b, RGSS::Rect.new(0, 0, b.width, b.height)) unless b.nil?
         c.fill_rect(x, y + it.h - 2, it.w, 2, RGSS::Color.new(255, 255, 255, 160)) if selected && name == it.text
       end
+    end
+
+    # The picture of an imagebutton that is selected or off, if it has one.
+    def state_look(it, selected)
+      looks = it.extra[:look]
+      return looks["insensitive"] unless live?(it)
+      chosen?(it) ? looks[selected ? "selected_hover" : "selected_idle"] : nil
     end
 
     def text_color(hex)
@@ -2210,8 +2486,7 @@ class RenpyVN
   # The game's `screen main_menu()` as the title: Start() runs the game,
   # ShowMenu("load") opens the Load slot picker, Quit() ends the run.
   class ScreenMenuScene
-    ACTIONS = (%w[Start ShowMenu Quit SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                  NullAction Continue FileLoad Preference Language] + Renpy::VOICE_ACTIONS).freeze
+    ACTIONS = (%w[Start ShowMenu Quit NullAction Continue FileLoad Preference Language] + Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
 
     # on_start takes the Start("label") argument (nil: start).
     def initialize(project, screen, store, on_start, on_load)
@@ -2310,8 +2585,8 @@ class RenpyVN
           Renpy.title_voice_action(@project, @store, name, args, it.scope)
         when "Quit"
           exit
-        when "SetVariable", "ToggleVariable", "SetScreenVariable", "ToggleScreenVariable"
-          RenpyVN.screen_set(name, args, it.scope, @store, @view)
+        when *Renpy::Action::DATA
+          Renpy::Action.run(name, args, it.scope, @store, @view.locals)
         when "NullAction"
           nil
         else
@@ -2372,22 +2647,6 @@ class RenpyVN
     RGSS::Audio.bgm_volume((Renpy.mixer_gain(store, "music") * 100).round) if r == "music" || r == "main"
   end
 
-  # SetVariable / ToggleVariable on the store, SetScreenVariable /
-  # ToggleScreenVariable on view's locals; values read scope. Returns the
-  # store name set, nil otherwise.
-  def self.screen_set(name, args, scope, store, view)
-    var = Renpy.literal_of(args[0].to_s)
-    toggle = name.start_with?("Toggle")
-    if var.nil? || (!toggle && args.size < 2)
-      $stderr.puts "[RENPY-SCREEN] #{name}: needs a name string#{toggle ? '' : ' and a value'}"
-      return nil
-    end
-    target = name.end_with?("ScreenVariable") ? view.locals : store
-    v = toggle ? !Renpy::Expr.truthy?(target[var]) : Renpy::Expr.value(args[1], scope)
-    target[var] = v
-    target.equal?(store) ? var : nil
-  end
-
   # The game's main_menu screen as a scene, or nil (logged) when the game
   # has none, the subset cannot draw all of it, or it offers no Start().
   def self.game_main_menu(project, on_start, on_load)
@@ -2410,8 +2669,8 @@ class RenpyVN
   end
 
   class PlayScene
-    GAME_ACTIONS = (%w[Return Jump SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                       NullAction Show Hide ShowMenu Quit MainMenu Preference Language] + Renpy::VOICE_ACTIONS).freeze
+    GAME_ACTIONS = (%w[Return Jump NullAction Show Hide ShowMenu Quit MainMenu Preference Language] +
+                    Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
 
     # Whether a called or shown screen can run every action in src.
     def self.runs?(src)
@@ -2610,8 +2869,8 @@ class RenpyVN
           return nil
         end
         target
-      when "SetVariable", "ToggleVariable", "SetScreenVariable", "ToggleScreenVariable"
-        var = RenpyVN.screen_set(name, args, scope, @store, view)
+      when *Renpy::Action::DATA
+        var = Renpy::Action.run(name, args, scope, @store, view.locals)
         unless var.nil?
           @constants.delete(var)
           $stderr.puts "[RENPY-VAR] #{var} = #{Renpy::Expr.repr(@store[var])}"
@@ -2940,7 +3199,7 @@ module Renpy
       player.blend_type != 0 || deep?
     end
 
-    # [4x4 matrix, 4x4 matrix but for the projection]: from the child's
+    # [4x4 matrix, a camera's two factors for Model.place or nil]: from the child's
     # coordinates to [x * w, y * w, z, w] of the parent's, in the order of
     # Ren'Py's RenderTransform. outer: the lens around it, nil for none;
     # near things have the smaller z / w, and only -1 to 1 is seen.
@@ -2958,7 +3217,7 @@ module Renpy
         see = st.mul(pl.view(@w, @h, lens), st.mul(st.scale(sx, sy, z), st.offset(-cx, -cy, 0)))
         # A crop or a flip moves the picture the camera took.
         to = st.offset(@x + (sx < 0 ? @w : 0) - out_crop(0) * sx, @y + (sy < 0 ? @h : 0) - out_crop(1) * sy, 0)
-        return [st.mul(to, st.mul(ScreenGroup.projection(@w, @h, lens), see)), st.mul(to, see)]
+        return [st.mul(to, st.mul(ScreenGroup.projection(@w, @h, lens), see)), [st.mul(to, st.projection(@w, @h, lens)), see]]
       end
       r = pl.placement[3] * Math::PI / 180.0
       c = Math.cos(r)
@@ -2977,7 +3236,7 @@ module Renpy
         eye = [w / 2.0, h / 2.0, (outer || st.lens(true, w, store))[1]]
         m = st.mul(pl.stand(@x, @y, @w, @h, outer, eye), m)
       end
-      [m, m]
+      [m, nil]
     end
 
     def lens(store)
@@ -3438,7 +3697,7 @@ class RenpyVN
       moved = false
       @groups.each do |g|
         pl = g.player
-        clock = Renpy::Shader.clocked?(pl.shader)
+        clock = Renpy::Shader.clocked?(pl.shader) || g.models.any? { |u, _| Renpy::Model.ticking?(Renpy.screen_model(u)) }
         pl.advance(Renpy::ATL::FRAME) unless pl.done?
         next if pl.done? && !clock && g.seen == true
         # Another child has another size.
@@ -3872,15 +4131,15 @@ class RenpyVN
 
   # Groups one flat picture cannot show (ScreenGroup#deep?), drawn as plates:
   # flat pictures and models, each with its own way onto the screen. A plate
-  # is { pic:, at: [x, y] in the coordinates m takes, m:, see: (ScreenGroup's
-  # stand, up to where it is drawn), cuts: [[matrix, rect], ...], colors:,
+  # is { pic:, at: [x, y] in the coordinates m takes, m:, place: (the factors of m
+  # Model.place takes, nil outside a camera), cuts: [[matrix, rect], ...], colors:,
   # alpha:, blend:, near:, cull:, depth: the group whose gl_depth it is in,
   # model:, lens: }.
   class ScreenView
     private
 
     # What all of a group's plates inherit from around it.
-    PLATE = { m: Renpy::Stage::IDENTITY, see: Renpy::Stage::IDENTITY, cuts: [], colors: [], alpha: 1.0, mode: nil,
+    PLATE = { m: Renpy::Stage::IDENTITY, place: nil, cuts: [], colors: [], alpha: 1.0, mode: nil,
               over: 1.0, near: nil, cull: nil, depth: nil, lens: nil }.freeze
 
     # The plates of g in the coordinates of what g lies in, in the order
@@ -3901,11 +4160,11 @@ class RenpyVN
       deep = g.deep?
       cut = deep ? g.cut : nil
       own = [[st::IDENTITY, g.clip], [st::IDENTITY, cut.nil? || cut[0] ? nil : cut[1]]].reject { |c| c[1].nil? }
-      m, see = g.stand(up[:lens], @store)
+      m, camera = g.stand(up[:lens], @store)
       at[:cuts] = (up[:cuts] + own).map { |c, r| [st.mul(c, m), r] }
       at[:cuts].push([st::IDENTITY, cut[1]]) if !cut.nil? && cut[0]
       at[:m] = st.mul(up[:m], m)
-      at[:see] = st.mul(up[:see], see)
+      at[:place] = plate_place(up, m, camera, at[:lens])
       at[:colors] = up[:colors] + [pl.matrix] if deep && !pl.matrix.nil?
       return whole_plate(g, at, deep) if !deep || g.flat?
       parts_of(g).flat_map do |u, pic, corner|
@@ -3913,6 +4172,14 @@ class RenpyVN
         next plates_of(u, at) if u.is_a?(Renpy::ScreenGroup)
         model_plate(at, u)
       end
+    end
+
+    def plate_place(up, m, camera, lens)
+      st = Renpy::Stage
+      return up[:place].nil? ? nil : up[:place].merge({ model: st.mul(up[:place][:model], m) }) if camera.nil?
+      proj = st.mul(up[:m], camera[0])
+      # Model.place's z is the eye's own.
+      Renpy::Model.place(st::IDENTITY, camera[1], proj[0, 8] + [0.0, 0.0, 1.0, 0.0] + proj[12, 4], lens)
     end
 
     def plate(at, pic, corner, more = {})
@@ -3938,7 +4205,9 @@ class RenpyVN
       end
       st = Renpy::Stage
       to = st.offset(it.x, it.y, 0)
-      plate(at, nil, [0, 0], { model: Renpy.screen_model(it), m: st.mul(at[:m], to), see: st.mul(at[:see], to) })
+      d = Renpy.screen_model(it)
+      place = at[:place].merge({ model: st.mul(at[:place][:model], to) })
+      plate(at, nil, [0, 0], { model: d, m: st.mul(at[:m], to), place: place, time: Renpy::Model.ticking?(d) ? Renpy::Shader.time : nil })
     end
 
     # What lies in g as [thing, picture, its corner]: runs of what is flat on
@@ -4110,7 +4379,7 @@ class RenpyVN
       near, far = first[:lens].nil? ? [1.0e-4, 1.0e6] : Renpy::Stage.range(first[:lens])
       tmp = RGSS::Bitmap.new(w, h)
       if batch.size == 1 && !first[:model].nil?
-        Renpy::PyLib.painter.model_onto(tmp, first[:model], facing(first[:m]), first[:see], x, y, near, far)
+        Renpy::PyLib.painter.model_onto(tmp, first[:model], first[:place], [[], {}], x, y)
       else
         tmp._mesh_blt(list, near, far)
       end
@@ -4130,7 +4399,10 @@ class RenpyVN
       painter = Renpy::PyLib.painter
       return [] if painter.nil?
       m = Renpy::Stage.mul(Renpy::Stage.offset(-x, -y, 0), facing(p[:m]))
-      Renpy::Model.meshes(p[:model], m, p[:see], painter.model_base(p[:model]))
+      plain = Renpy::Model.plain?(p[:model][:shaders])
+      note("shader #{p[:model][:shaders].join(', ')} of a model in gl_depth: a plain light stands in") unless plain
+      place = p[:place]
+      Renpy::Model.meshes(p[:model], m, Renpy::Stage.mul(place[:view], place[:model]), painter.model_base(p[:model]), plain)
     end
 
     def flat_mesh(p, pic, x, y, alpha)

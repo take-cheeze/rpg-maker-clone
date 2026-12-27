@@ -471,16 +471,15 @@ module Renpy
     end
 
     # The uniforms the engine supplies, for an effect on a picture and its
-    # textures' sizes, name => [w, h] with the picture's as tex0.
-    def self.standard(sh, sizes)
-      w, h = sizes["tex0"]
+    # textures' sizes, name => [w, h] with the picture's as tex0. A model
+    # gives its own matrices (by columns) and the size of what it draws on.
+    def self.standard(sh, sizes, mats = nil, size = nil)
+      w, h = size || sizes["tex0"]
       sw = RGSS::Graphics.width
       sg = RGSS::Graphics.height
-      # Pixels to clip space, the top row at y = 1.
-      view = [2.0 / w, 0.0, 0.0, 0.0, 0.0, -2.0 / h, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 1.0, 0.0, 1.0]
-      mats = { "u_transform" => view, "u_projectionview" => view, "u_projection" => view,
-               "u_view" => IDENTITY, "u_model" => IDENTITY }
-      out = "u_lod_bias 0\nu_pixels_per_unit 1\nu_model_size #{w} #{h}\nu_viewport 0 0 #{w} #{h}\n" \
+      out = mats.nil? ? "u_lod_bias 0\n" : "u_lod_bias -0.6\n" # config.gl_lod_bias, where halved copies are read
+      mats ||= flat_matrices(w, h)
+      out += "u_pixels_per_unit 1\nu_model_size #{w} #{h}\nu_viewport 0 0 #{w} #{h}\n" \
             "u_virtual_size #{sw} #{sg}\nu_drawable_size #{sw} #{sg}\n" \
             "u_time #{time}\nu_random #{rand} #{rand} #{rand} #{rand}\n"
       mats.each { |k, m| out += line(k, m) }
@@ -494,6 +493,12 @@ module Renpy
         end
       end
       out + sh[2]
+    end
+
+    # Pixels to clip space, the top row at y = 1.
+    def self.flat_matrices(w, h)
+      view = [2.0 / w, 0.0, 0.0, 0.0, 0.0, -2.0 / h, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 1.0, 0.0, 1.0]
+      { "u_transform" => view, "u_projectionview" => view, "u_projection" => view, "u_view" => IDENTITY, "u_model" => IDENTITY }
     end
 
     # v put through one of SUFFIXES' operations.
@@ -546,6 +551,14 @@ module Renpy
     FLAGS = %w[rotate_pad transform_anchor zzoom crop_relative show_cancels_hide fit nearest blend].freeze
     # The size, tiling and drawing properties, whose None or absence leaves
     # the image as it is; maxsize and the corners are kept an axis each.
+    PLACE = %w[xpos ypos xanchor yanchor].freeze
+    # ATL.in_box's kinds by the names a save writes.
+    ANCHOR_KINDS = { "px" => :px, "frac" => :frac, "both" => :both }.freeze
+
+    START_FLAGS = { "rotate_pad" => true, "transform_anchor" => false, "zzoom" => false,
+              "crop_relative" => true, "show_cancels_hide" => true, "fit" => nil,
+              "nearest" => nil, "blend" => "normal" }.freeze
+
     LAYOUT = { "xsize" => nil, "ysize" => nil, "xmaxsize" => nil, "ymaxsize" => nil,
                "xcorner1" => nil, "ycorner1" => nil, "xcorner2" => nil, "ycorner2" => nil,
                "xpan" => nil, "ypan" => nil, "xtile" => 1, "ytile" => 1, "additive" => 0.0, "fps" => nil }.freeze
@@ -1275,16 +1288,16 @@ module Renpy
     end
 
     # label names the log lines ("eileen slide"). The state starts where
-    # the built-in transform `from` (or default) puts the image, unzoomed
+    # the built-in transform `from` puts the image, unzoomed
     # and opaque; positions and anchors are kept in pixels. event is the
     # one an `on` sees first: show, or replace for a tag already shown.
-    def initialize(instrs, label, scr_w, scr_h, img_w, img_h, from = "default", event = "show")
+    def initialize(instrs, label, scr_w, scr_h, img_w, img_h, from = "topleft", event = "show")
       @instrs = instrs
       @label = label
       @dims = { "xpos" => scr_w, "ypos" => scr_h, "xanchor" => img_w, "yanchor" => img_h,
                 "xsize" => scr_w, "ysize" => scr_h, "xaround" => scr_w, "yaround" => scr_h, "radius" => scr_w < scr_h ? scr_w : scr_h,
                 "xanchoraround" => img_w, "yanchoraround" => img_h }
-      b = TRANSFORMS[from] || TRANSFORMS["default"]
+      b = TRANSFORMS[from]
       @state = { "xpos" => scr_w * b[0] / 2.0, "xanchor" => img_w * b[1] / 2.0,
                  "ypos" => scr_h * b[2] / 2.0, "yanchor" => img_h * b[3] / 2.0,
                  "xoffset" => 0.0, "yoffset" => 0.0, "alpha" => 1.0, "zoom" => 1.0,
@@ -1314,15 +1327,16 @@ module Renpy
       @uniforms = {}
       # The Stage::VALUES set.
       @space = {}
-      @flags = { "rotate_pad" => true, "transform_anchor" => false, "zzoom" => false,
-                 "crop_relative" => true, "show_cancels_hide" => true, "fit" => nil,
-                 "nearest" => nil, "blend" => "normal" }
+      @first = @state.dup
+      @flags = START_FLAGS.dup
       # The rotated image's own [degrees, rotate_pad] (base_rotate), nil: none.
       @base = nil
       # Properties a step wrote (a wrapping transform inherits the rest),
       # and the pixels of an anchor that are no fraction of the image.
       @set = {}
       @anchor_px = {}
+      # The ones it has from the image's transform before it (take).
+      @carried = {}
       @elapsed = 0.0
       # Seconds given but not yet played, below 0 for played ahead (fps).
       @late = 0.0
@@ -1760,24 +1774,83 @@ module Renpy
 
     # For a transform wrapped by another (layer transforms): the placement
     # properties a step set, nil for the ones the wrapper inherits, and the
-    # offsets, which add up. all: the ones no step set too.
-    def placed(cw, ch, all = false)
+    # offsets, which add up.
+    def placed(cw, ch)
       ax, ay = anchor_raw(cw, ch)
       tfa = @flags["transform_anchor"]
-      { "xpos" => all || @set["xpos"] ? @state["xpos"] : nil, "ypos" => all || @set["ypos"] ? @state["ypos"] : nil,
-        "xanchor" => all || @set["xanchor"] || tfa ? ax : nil, "yanchor" => all || @set["yanchor"] || tfa ? ay : nil,
+      { "xpos" => @set["xpos"] ? @state["xpos"] : nil, "ypos" => @set["ypos"] ? @state["ypos"] : nil,
+        "xanchor" => @set["xanchor"] || tfa ? ax : nil, "yanchor" => @set["yanchor"] || tfa ? ay : nil,
         "xoffset" => @state["xoffset"], "yoffset" => @state["yoffset"] }
+    end
+
+    # The placement properties it has from before it, for the ones neither
+    # it nor a transform inside it sets.
+    def carried
+      @carried
+    end
+
+    # What Ren'Py's take_state hands the transform shown next on the image:
+    # all this one set, and at, where it (and those inside it) placed it.
+    def kept(at)
+      st = {}
+      @state.each { |p, v| st[p] = v unless PLACE.include?(p) || v == @first[p] }
+      own = {}
+      PLACE.each_with_index do |p, i|
+        # Its own anchor as set, not yet turned with transform_anchor.
+        v = i >= 2 && @set[p] ? anchor_of(p, i - 2) : at[p]
+        own[p] = v.is_a?(Array) ? [v[0].to_s] + v[1..] : v unless v.nil?
+      end
+      out = { "at" => own }
+      out["state"] = st unless st.empty?
+      flags = @flags.reject { |p, v| v == START_FLAGS[p] }
+      out["flags"] = flags unless flags.empty?
+      out["rotates"] = true if @rotates
+      { "crop" => @crop, "matrix" => @matrix, "shader" => @shader, "uniforms" => @uniforms, "space" => @space }.each do |k, v|
+        out[k] = v unless v.nil? || v == {}
+      end
+      out
+    end
+
+    # place: only where it is, over what it took before.
+    def take(kept, place = false)
+      kept["at"].each do |p, v|
+        @carried[p] = v.is_a?(Array) ? [ANCHOR_KINDS[v[0]]] + v[1..] : v
+        put_place(p, @carried[p])
+      end
+      return self if place
+      (kept["state"] || {}).each { |p, v| @state[p] = v }
+      (kept["flags"] || {}).each { |p, v| @flags[p] = v }
+      @rotates = true if kept["rotates"]
+      @crop = kept["crop"]
+      @matrix = kept["matrix"]
+      @shader = kept["shader"]
+      @uniforms = (kept["uniforms"] || {}).dup
+      @space = (kept["space"] || {}).dup
+      self
+    end
+
+    # The built-in transform `name` as kept gives a transform.
+    def self.kept_place(name, scr_w, scr_h)
+      b = TRANSFORMS[name]
+      { "at" => { "xpos" => scr_w * b[0] / 2.0, "ypos" => scr_h * b[2] / 2.0,
+                  "xanchor" => ["frac", b[1] / 2.0], "yanchor" => ["frac", b[3] / 2.0] } }
+    end
+
+    # Whether kept only says where the image is.
+    def self.only_place?(kept)
+      kept.size == 1
     end
 
     # Takes what no step set of a placement (placed) from the transform
     # inside this one.
     def inherit(at)
-      %w[xpos ypos].each { |p| @state[p] = at[p] unless @set[p] }
-      %w[xanchor yanchor].each_with_index do |p, i|
-        next if @set[p]
-        @anchor_px[p] = at[p][0] == :frac ? nil : at[p][1]
-        @state[p] = ATL.in_box(at[p], @img[i])
-      end
+      PLACE.each { |p| put_place(p, at[p]) unless @set[p] || at[p].nil? }
+    end
+
+    def put_place(p, v)
+      return @state[p] = v unless v.is_a?(Array)
+      @anchor_px[p] = v[0] == :frac ? nil : v[1]
+      @state[p] = ATL.in_box(v, @img[p == "xanchor" ? 0 : 1])
     end
 
     def child_box(w, h)
@@ -2297,6 +2370,7 @@ module Renpy
     end
 
     attr_accessor :skewed
+    attr_reader :players
 
     # The transforms it is drawn through: a list for each box it is in.
     attr_reader :groups
@@ -2329,11 +2403,13 @@ module Renpy
     # Placement at with pl's around it: per property the outer one's when it
     # sets it; the offsets add up. pl's child is a w x h box.
     def self.around(at, pl, w, h)
-      pd = pl.placed(w, h, at.nil?)
-      return pd if at.nil?
-      %w[xpos ypos xanchor yanchor].each { |p| pd[p] = at[p] if pd[p].nil? }
-      pd["xoffset"] += at["xoffset"]
-      pd["yoffset"] += at["yoffset"]
+      pd = pl.placed(w, h)
+      unless at.nil?
+        ATL::PLACE.each { |p| pd[p] = at[p] if pd[p].nil? }
+        pd["xoffset"] += at["xoffset"]
+        pd["yoffset"] += at["yoffset"]
+      end
+      ATL::PLACE.each { |p| pd[p] = pl.carried[p] if pd[p].nil? }
       pd
     end
 
@@ -2389,16 +2465,23 @@ module Renpy
     end
 
     def placed(w, h)
+      @players.inject(nil) { |at, pl| Nest.around(at, pl, w, h) }
+    end
+
+    # What each hands on (ATL#kept), the outermost first.
+    def kept
       at = nil
-      @players.each do |pl|
-        pd = pl.placed(w, h)
-        at = at.nil? ? pd : Nest.around(at, pl, w, h)
+      out = []
+      @players.each_with_index do |pl, i|
+        at = Nest.around(at, pl, *(@boxes.nil? ? [0, 0] : @boxes[i]))
+        out.unshift(pl.kept(at))
       end
-      at
+      out
     end
 
     def self.corner(at, w, h)
-      [at["xpos"] - ATL.in_box(at["xanchor"], w) + at["xoffset"], at["ypos"] - ATL.in_box(at["yanchor"], h) + at["yoffset"]]
+      x, y = %w[xanchor yanchor].map { |p| at[p] || [:px, 0.0] }
+      [(at["xpos"] || 0.0) - ATL.in_box(x, w) + at["xoffset"], (at["ypos"] || 0.0) - ATL.in_box(y, h) + at["yoffset"]]
     end
 
     # Whether the stage has to draw it: out of the plane, or turned and

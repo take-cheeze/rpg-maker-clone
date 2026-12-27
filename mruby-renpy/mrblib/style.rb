@@ -27,7 +27,9 @@ module Renpy
   # Properties the layout or the drawing reads; others are logged once.
   STYLE_KNOWN = (%w[xpos ypos pos xalign yalign align xanchor yanchor anchor xoffset yoffset xcenter ycenter
                     xsize ysize xysize xfill yfill xmaximum ymaximum area spacing background color size
-                    font text_align idle_color hover_color selected_color insensitive_color
+                    font bold italic text_align idle_color hover_color selected_color insensitive_color
+                    selected_idle_color selected_hover_color idle_background hover_background selected_background
+                    selected_idle_background selected_hover_background insensitive_background
                     left_bar right_bar top_bar bottom_bar base_bar thumb outlines hover_underline
                     size_group] + PADDING_KEYS).freeze
   # gui.* and translation calls Expr reaches through Renpy.gui_call.
@@ -520,6 +522,15 @@ module Renpy
     @font_paths[key] = ok ? path : nil
   end
 
+  # Whether a text's style makes it [bold, italic]; pre: "text_" for a
+  # button's.
+  def self.screen_weight(props, pre, scope)
+    %w[bold italic].map do |k|
+      src = props["#{pre}#{k}"]
+      !src.nil? && Expr.truthy?(Expr.value(src, scope))
+    end
+  end
+
   # `outlines [(size, color, xoffset, yoffset), ...]` as RGSS's single
   # outline: false for none, the first one's [r, g, b, a], nil if unread.
   def self.style_outline(v)
@@ -642,8 +653,7 @@ class RenpyVN
     end
 
     def checked?(it)
-      it.kind == :button && !it.action.nil? &&
-        ((!@checked.nil? && @checked.call(it.action)) || Renpy::PyLib.action_selected?(it.action, it.scope))
+      it.kind == :button && chosen?(it)
     end
 
     # text_align (a button's text_xalign too) as draw_text's 0/1/2.
@@ -656,6 +666,26 @@ class RenpyVN
       v >= 0.75 ? 2 : 0
     end
 
+    # The style prefixes an item is looked up by, most telling first, as
+    # Ren'Py's style prefix search.
+    def look_states(it, selected)
+      button = it.kind == :button || it.kind == :imagebutton
+      return ["insensitive_", ""] if button && !live?(it)
+      own = selected ? "hover_" : "idle_"
+      button && chosen?(it) ? ["selected_#{own}", own, "selected_", ""] : [own, ""]
+    end
+
+    # A background source with [prefix_] standing for the first state that
+    # has its file.
+    def state_spec(src, scope, states)
+      return Renpy.style_background(src, scope, "") unless src.include?("[prefix_]")
+      states.each do |s|
+        spec = Renpy.style_background(src, scope, s)
+        return spec if spec.nil? || spec[1].nil? || File.exist?(File.join(@project.dir, "game", spec[1].to_s))
+      end
+      Renpy.style_background(src, scope, states[states.size > 2 ? 1 : 0])
+    end
+
     # Draws the item's background property; false when it has none or it
     # cannot be drawn (logged), so a frame keeps the subset's box.
     def draw_background(c, it, x, y, selected)
@@ -665,9 +695,11 @@ class RenpyVN
     # Draws the style property key (a background, bar or thumb source) of
     # item it into the box; false when unset or not drawable (logged).
     def paint_prop(c, it, key, x, y, w, h, selected)
-      src = it.props[key]
+      states = look_states(it, selected)
+      src = nil
+      states.each { |s| src ||= it.props["#{s}#{key}"] }
       return false if src.nil? || src == "None"
-      spec = Renpy.style_background(src, it.scope, selected ? "hover_" : "idle_")
+      spec = state_spec(src, it.scope, states)
       if spec.nil?
         note("#{key} #{src}: not drawable")
         return false
@@ -698,7 +730,7 @@ class RenpyVN
     def draw_thumb(c, it, at, selected)
       src = it.props["thumb"]
       return false if src.nil? || src == "None"
-      spec = Renpy.style_background(src, it.scope, selected ? "hover_" : "idle_")
+      spec = state_spec(src, it.scope, look_states(it, selected))
       b = spec.nil? || spec[0] == :frame || spec[0] == :solid ? nil : image(spec[1])
       side = it.extra[:vertical] ? it.w : it.h
       tw = b.nil? ? side : b.width
@@ -727,23 +759,43 @@ class RenpyVN
       osrc = it.props["#{pre}outlines"]
       ol = osrc.nil? ? nil : Renpy.style_outline(Renpy::Expr.value(osrc, it.scope))
       f = c.font
-      old_path = f.path
       old_outline = f.outline
       old_out_color = f.out_color
-      f.path = path unless path.nil?
       unless ol.nil?
         f.outline = ol != false
         f.out_color = RGSS::Color.new(ol[0], ol[1], ol[2], ol[3]) if ol.is_a?(Array)
       end
       begin
-        yield
+        with_face(f, path, *Renpy.screen_weight(it.props, pre, it.scope)) { yield }
       ensure
-        f.path = old_path
         unless ol.nil?
           f.outline = old_outline
           f.out_color = old_out_color
         end
       end
+    end
+
+    # Runs the block with f in a font file (nil: the current one), bold and
+    # italic as told, and gives what it returns.
+    def with_face(f, path, bold, italic)
+      old = [f.path, f.bold, f.italic]
+      f.path = path unless path.nil?
+      f.bold = bold
+      f.italic = italic
+      begin
+        yield
+      ensure
+        f.path = old[0]
+        f.bold = old[1]
+        f.italic = old[2]
+      end
+    end
+
+    # The block's result with the text of a node measured in its own face.
+    def measured_in(props, pre, scope)
+      src = props["#{pre}font"]
+      path = src.nil? ? nil : Renpy.font_path(@project, Renpy::Expr.value(src, scope))
+      with_face(@scratch.font, path, *Renpy.screen_weight(props, pre, scope)) { yield }
     end
 
     # One text row; a selected button with hover_underline is underlined.

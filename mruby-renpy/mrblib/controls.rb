@@ -167,7 +167,7 @@ class RenpyVN
         vars.push([name, Renpy::Python.snapshot(v, memo)]) unless @constants[name] || Renpy.unrolled?(name)
       end
       @rollback.push({ "pc" => @pc, "call" => @call_stack.dup, "bg" => @bg_rel, "shown" => @shown_rel.to_a,
-                       "at" => @shown_at.to_a, "from" => @shown_from.to_a, "vars" => vars, "live" => true, "nvl" => @nvl_lines.dup, "nvl_on" => @nvl_on,
+                       "at" => @shown_at.to_a, "from" => @shown_from.to_a, "kept" => @shown_kept.to_a, "vars" => vars, "live" => true, "nvl" => @nvl_lines.dup, "nvl_on" => @nvl_on,
                        "last_say" => @last_say, "history" => @history_count, "scope" => scope_entries,
                        "music" => music_state, "voice" => @voice_next, "screens" => @screens_shown.keys,
                        "layers" => layer_rows })
@@ -1358,8 +1358,7 @@ class RenpyVN
   # draws it and it changes a preference here, else a built-in one. Modal;
   # Return() or cancel closes it.
   class PrefsMenu
-    ACTIONS = (%w[Preference Return Hide SetVariable ToggleVariable SetScreenVariable ToggleScreenVariable
-                  NullAction Language] + Renpy::VOICE_ACTIONS).freeze
+    ACTIONS = (%w[Preference Return Hide NullAction Language] + Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
     Z = 250
     # Return leads, so the cursor starts on it and a confirm leaves as
     # cancel does.
@@ -1446,7 +1445,7 @@ class RenpyVN
             @on_voice.call(name, args, it.scope)
           end
         else
-          RenpyVN.screen_set(name, args, it.scope, @store, @view)
+          Renpy::Action.run(name, args, it.scope, @store, @view.locals)
         end
       end
       return close if done

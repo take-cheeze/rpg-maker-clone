@@ -3140,7 +3140,7 @@ Dir.mktmpdir do |tmp|
       3.times { scene.update }
     end
   end
-  want = [[true, nil], [false, [100, 720]], [false, [30, 40]], [true, nil], [false, nil]]
+  want = [[true, nil], [false, [100, 0]], [false, [30, 40]], [true, nil], [false, nil]]
   at_errors.push "backgrounds #{got.inspect}" unless got == want
   at_errors.push "unread lines" if log.include?("not understood")
   if at_errors.empty?
@@ -3160,7 +3160,7 @@ STAGE_SRC = <<~RPY
       camera:
           perspective (1, 500, 9000)
           linear 1.0 xpos 100
-      show card:
+      show card at center:
           zpos 250
           matrixtransform RotateMatrix(0, 0, 0)
           linear 1.0 matrixtransform RotateMatrix(0, 0, 90)
@@ -3212,7 +3212,21 @@ end
 # A glTF model: the stage takes it with no camera, puts it where its image
 # stands, and lets go of it with the image.
 MODEL_SRC = <<~RPY
+  init python:
+      renpy.register_shader("my.lit", variables="""
+          uniform vec4 u_color_diffuse; uniform vec4 u_glow; uniform sampler2D u_tex_diffuse;
+          attribute vec2 a_tex_coord; varying vec2 v_tex_coord;
+      """, vertex_200="v_tex_coord = a_tex_coord;", fragment_200="""
+          gl_FragColor = texture2D(u_tex_diffuse, v_tex_coord) * u_color_diffuse + u_glow;
+      """)
   image tri = GLTFModel("m/tri.gltf", shader="renpy.texture", zoom=50)
+  image lit = GLTFModel("m/tri.gltf", shader="my.lit", zoom=50, u_glow=(0, 0, .5, 0))
+  screen m():
+      fixed at Transform(perspective=True):
+          add GLTFModel("m/tri.gltf", shader="my.lit", zoom=60) xpos 200 ypos 200
+      fixed at Transform(perspective=True, gl_depth=True):
+          add "tri" xpos 400 ypos 200
+          add GLTFModel("m/tri.gltf", shader="renpy.texture", zoom=70) xpos 200 ypos 200
   label start:
       show tri:
           xpos 300
@@ -3220,6 +3234,13 @@ MODEL_SRC = <<~RPY
       "A model."
       hide tri
       "None."
+      show lit:
+          xpos 300
+          ypos 200
+      "Lit."
+      hide lit
+      show screen m
+      "In a screen."
       return
 RPY
 Dir.mktmpdir do |tmp|
@@ -3234,7 +3255,7 @@ Dir.mktmpdir do |tmp|
      "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}]}
   JSON
   drawn = []
-  RGSS::Bitmap.define_method(:_mesh_blt) do |meshes, near, far|
+  RGSS::Bitmap.define_method(:_mesh_blt) do |meshes, near, far, _keep = false|
     drawn.push([meshes, near, far])
     true
   end
@@ -3263,10 +3284,43 @@ Dir.mktmpdir do |tmp|
     3.times { scene.update }
   end
   model_errors.push "still on the stage" unless scene.send(:layer_space, "master").nil?
-  RGSS::Bitmap.remove_method(:_mesh_blt)
+  shaded = []
+  RGSS::Bitmap.define_method(:_shade_meshes) do |meshes, _scale, _add, _keep|
+    shaded.push(meshes)
+    false
+  end
+  drawn.clear
+  log = quietly do
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+    3.times { scene.update }
+  end
+  if shaded.size == 1
+    text = shaded[0][0][2].split("\n")
+    ["u_color_diffuse 1.0 1.0 1.0 1.0", "u_glow 0.0 0.0 0.5 0.0"].each { |l| model_errors.push "no #{l}" unless text.include?(l) }
+    model_errors.push "samplers #{shaded[0][0][3].inspect}" unless shaded[0][0][3][0] == "u_tex_diffuse"
+  else
+    model_errors.push "shaded #{shaded.size} times"
+  end
+  model_errors.push "no plain light instead: #{log}" unless drawn.size == 1 && !drawn[0][0][0][2].nil? && log.include?("in a plain light")
+  shaded.clear
+  drawn.clear
+  RGSS::Bitmap.define_method(:width) { 1280 }
+  RGSS::Bitmap.define_method(:height) { 720 }
+  log = quietly do
+    RGSS::Input.key = RGSS::Input::C
+    scene.update
+    RGSS::Input.key = nil
+    3.times { scene.update }
+  end
+  model_errors.push "in a screen: shaded #{shaded.size} times: #{log}" unless shaded.size == 1
+  model_errors.push "in a screen: drawn #{drawn.map { |d| d[0].size }.inspect}" unless drawn.map { |d| d[0].size } == [1, 2]
+  RGSS::Bitmap.define_method(:_shade_meshes) { |_meshes, _scale, _add, _keep| false }
+  %i[_mesh_blt width height].each { |name| RGSS::Bitmap.remove_method(name) }
   if model_errors.empty?
     puts "== glTF model"
-    puts "  ok: a model placed on the stage and hidden"
+    puts "  ok: a model placed on the stage and hidden; its own shader, also in a screen, and a plain light without GL"
   else
     model_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
@@ -3354,7 +3408,7 @@ Dir.mktmpdir do |tmp|
   look = lambda do |sc|
     nest = sc.instance_variable_get(:@atl)["card"]
     next nil if nest.nil?
-    # The stand-in image has no size, so its foot is where it stands.
+    # The stand-in image has no size of its own.
     m = nest.passes(100, 80).last[:m]
     [nest.class, nest.alpha, [m[0], m[5], m[3], m[7]].map { |v| v.round(3) }]
   end
@@ -3371,7 +3425,7 @@ Dir.mktmpdir do |tmp|
     20.times { scene.update }
   end
   want = look.call(scene)
-  ns_errors.push "shown #{want.inspect}" unless want == [Renpy::Nest, 0.5, [1.5, 1.5, 0.0, 720.0]]
+  ns_errors.push "shown #{want.inspect}" unless want == [Renpy::Nest, 0.5, [1.5, 1.5, 0.0, 600.0]]
   press.call(RGSS::Input::C)
   saved = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
   loaded = nil
@@ -3389,6 +3443,74 @@ Dir.mktmpdir do |tmp|
     puts "  ok: shown, from a save slot and across rollback"
   else
     ns_errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# A transform shown on an image that has one goes on from what that set; with
+# neither a position nor an image before it, it stands in the top left corner.
+KEPT_STATE_SRC = <<~RPY
+  image card = "a.png"
+  transform small:
+      zoom 0.25 xpos 200 matrixcolor TintMatrix("#f00")
+  transform low:
+      ypos 300
+  label start:
+      show card at small
+      "One."
+      show card at low
+      "Two."
+      show card at right
+      "Three."
+      hide card
+      show card
+      show card at low
+      "Four."
+      return
+RPY
+Dir.mktmpdir do |tmp|
+  Dir.mkdir("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", KEPT_STATE_SRC)
+  File.write("#{tmp}/game/a.png", "")
+  kept_errors = []
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  look = lambda do |sc|
+    pl = sc.instance_variable_get(:@atl)["card"]
+    spr = sc.instance_variable_get(:@shown)["card"]
+    [spr.x, spr.y, pl.nil? ? nil : [pl.zoom, pl.matrix.nil?]]
+  end
+  press = lambda do |k|
+    quietly do
+      RGSS::Input.key = k
+      scene.update
+      RGSS::Input.key = nil
+      3.times { scene.update }
+    end
+  end
+  quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    20.times { scene.update }
+  end
+  want = [[200, 0, [0.25, false]], [200, 300, [0.25, false]], [1280, 720, [0.25, false]], [640, 300, [1.0, true]]]
+  want.each_with_index do |w, i|
+    press.call(RGSS::Input::C) if i > 0
+    kept_errors.push "line #{i + 1}: #{look.call(scene).inspect}, want #{w.inspect}" unless look.call(scene) == w
+    saved = Renpy.parse_save(tmp, Renpy::AUTO_SLOT)
+    loaded = nil
+    quietly do
+      loaded = RenpyVN::PlayScene.new(proj, proj.stmts, saved["pc"].to_i, -> {}, saved)
+      3.times { loaded.update }
+    end
+    kept_errors.push "line #{i + 1} loaded #{look.call(loaded).inspect}, want #{w.inspect}" unless look.call(loaded) == w
+  end
+  2.times { press.call(RGSS::Input::L) }
+  kept_errors.push "rolled back #{look.call(scene).inspect}, want #{want[1].inspect}" unless look.call(scene) == want[1]
+  if kept_errors.empty?
+    puts "== kept transforms"
+    puts "  ok: carried to the next transform, from a save slot and across rollback"
+  else
+    kept_errors.each { |m| warn "  FAIL #{m}" }
     exit 1
   end
 end
@@ -5676,8 +5798,8 @@ Dir.mktmpdir do |tmp|
   end
   errs = []
   ["[RENPY] scene: cleared layer, no image", "[RENPY-SHOW] bg a -> image:bg a", "[RENPY-SHOW] zorder 5",
-   "[RENPY-AT] dot slide 100,720", "[RENPY-SHOW] behind dot", "[RENPY-AT] s2 left 0,720", "[RENPY-HIDE] dot",
-   "[RENPY-ATL] flyer (show block): linear 0.5 ypos 200 (640,50 -> 640,200)",
+   "[RENPY-AT] dot slide 100,0", "[RENPY-SHOW] behind dot", "[RENPY-AT] s2 left 0,720", "[RENPY-HIDE] dot",
+   "[RENPY-ATL] flyer (show block): linear 0.5 ypos 200 (0,50 -> 0,200)",
    "[RENPY-DIALOGUE] flown"].each { |l| errs.push "log lacks #{l}" unless log.include?(l) }
   if errs.empty?
     puts "== Python image calls"

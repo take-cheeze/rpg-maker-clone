@@ -1221,7 +1221,7 @@ module Renpy
       name = s[/\A[A-Za-z_][\w.]*/]
       return nil if name.nil?
       found, f = Expr.resolve(name, scope)
-      return nil unless found || DISP_CALLS.include?(name) || IMAGE_CALLS.include?(name)
+      return nil unless found || DISP_CALLS.include?(name) || IMAGE_CALLS.include?(name) || name == "GLTFModel"
       return nil if found && !(f.is_a?(PyClass) || f.is_a?(PyInstance) || f.is_a?(PyFunc) || (f.is_a?(PyNative) && displayable?(f)))
       v = Expr.value(s, scope)
       v = screen_widget(v) if v.is_a?(String)
@@ -1276,8 +1276,12 @@ module Renpy
       w = aw
       h = ah
       if d.is_a?(PyNative) && d.kind == :solid
-        w = length(d.data[:w], aw) || aw
-        h = length(d.data[:h], ah) || ah
+        w, h = [["x", 0, aw, :w], ["y", 1, ah, :h]].map do |ax, i, room, own|
+          v = props["#{ax}size"] || props["xysize"]
+          v = v.nil? ? d.data[own] : Expr.value(v, scope)
+          length(v.is_a?(Array) ? v[i] : v, room) || room
+        end
+        d = PyNative.new(:solid, { color: d.data[:color], w: w, h: h })
       else
         # Laid out by the size it renders to; what it asks for meanwhile it
         # asks for again when it is drawn.

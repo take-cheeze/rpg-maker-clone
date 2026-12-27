@@ -1208,8 +1208,9 @@ assert "Renpy::ATL moves in circles" do
     times.map do |t|
       pl.advance(t - now)
       now = t
-      pd = pl.placed(100, 60, true)
-      [pd["xpos"], pd["ypos"], Renpy::ATL.in_box(pd["xanchor"], 100), Renpy::ATL.in_box(pd["yanchor"], 60)].map { |v| v.round }
+      pd = pl.placed(100, 60)
+      none = [:px, 0.0]
+      [pd["xpos"].to_f, pd["ypos"].to_f, Renpy::ATL.in_box(pd["xanchor"] || none, 100), Renpy::ATL.in_box(pd["yanchor"] || none, 60)].map(&:round)
     end
   end
   assert_equal [[1280, 0, 50, 30], [752, 1036, 52, 29], [0, -1280, 38, 30], [1280, 0, 50, 0]],
@@ -1455,7 +1456,7 @@ end
 assert "Renpy::PyLib.displayable_of builds the displayable calls written in add" do
   st = {}
   ['Transform("a.png", zoom=0.5)', 'Composite((9, 9), (0, 0), "a.png")', 'Image("a.png")', 'im.Flip("a.png", horizontal=True)',
-   'im.Grayscale("a.png")'].each do |src|
+   'im.Grayscale("a.png")', 'GLTFModel("a.glb", shader="renpy.texture")'].each do |src|
     assert_true Renpy::PyLib.displayable?(Renpy::PyLib.displayable_of(src, st)), src
   end
   assert_nil Renpy::PyLib.displayable_of('"a.png"', st)
@@ -2028,6 +2029,58 @@ assert "screen text wraps to its room through ctx[:wrap]" do
   assert_equal ["aaaa bbbb\ncccc", 90, 56], [items[1].text, items[1].w, items[1].h]
 end
 
+assert "screen add shows colours, and a Solid takes the size its line gives" do
+  sc = Renpy::Script.parse("screen s():\n    add \"#234\"\n    add \"#0a0\" xysize (100, 50) xpos 400\n    add Solid(\"#a00\") xsize 0.5\n")
+  ctx = { measure: SCREEN_CTX[:measure], image: SCREEN_CTX[:image], store: {}, screens: sc.screens, timers: [], keys: [] }
+  items = Renpy.screen_layout(sc.screens["s"], Renpy::ScreenScope.new({}, {}, {}), ctx, 1280, 720)
+  assert_equal [[:cdd, 0, 1280, 720], [:cdd, 400, 100, 50], [:cdd, 0, 640, 720]], items.map { |it| [it.kind, it.x, it.w, it.h] }
+end
+
+assert "screen text is measured in its own face" do
+  sc = Renpy::Script.parse("screen s():\n    text \"plain\"\n    text \"fat\" bold True\n    textbutton \"b\" text_italic True action Return()\n")
+  asked = []
+  ctx = { measure: SCREEN_CTX[:measure], image: SCREEN_CTX[:image], store: {}, screens: sc.screens, timers: [], keys: [],
+          face: ->(props, pre, scope, blk) { asked.push(Renpy.screen_weight(props, pre, scope)); blk.call } }
+  Renpy.screen_layout(sc.screens["s"], Renpy::ScreenScope.new({}, {}, {}), ctx, 1280, 720)
+  assert_equal [[true, false], [false, true]], asked
+end
+
+assert "Renpy::Action unwraps, asks and runs button actions" do
+  store = { "mood" => "calm", "on" => true, "bag" => ["key"], "d" => { "k" => 1 }, "persistent.seen" => false }
+  locals = { "tab" => 2 }
+  scope = Renpy::ScreenScope.new(locals, store, store)
+  runs = ->(src) { Renpy::Action.runnable(src, scope) }
+  assert_equal 'Jump("a")', runs.call('If(on, Jump("a"), Jump("b"))')
+  assert_nil runs.call('If(not on, Jump("a"))')
+  assert_nil runs.call("None")
+  assert_equal "NullAction()", runs.call("SelectedIf(on)")
+  assert_equal '[SetVariable("mood", "sad"), Return()]', runs.call('[SelectedIf(SetVariable("mood", "sad")), None, Return()]')
+  assert_nil runs.call("[SensitiveIf(not on), Return()]")
+  assert_nil runs.call('AddToSet(bag, "key")')
+
+  sel = ->(src) { Renpy::Action.selected?(src, scope, store, locals) { |p| p == "Mine()" } }
+  yes = ['SetVariable("mood", "calm")', '[Return(), ToggleVariable("on")]', "[SelectedIf(on), Return()]", 'SetScreenVariable("tab", 2)',
+         'InvertSelected(SetVariable("mood", "sad"))', 'SetDict(d, "k", 1)', 'ToggleSetMembership(bag, "key")', "Mine()",
+         'ToggleField(persistent, "seen", true_value=False)']
+  no = ['SetVariable("mood", "sad")', '[SelectedIf(False), SetVariable("mood", "calm")]', 'SetVariable("nope", 1)',
+        'SetField(persistent, "seen", True)', 'SetDict(d, "z", 1)', "Return()"]
+  assert_equal [], yes.reject { |s| sel.call(s) }
+  assert_equal [], no.select { |s| sel.call(s) }
+
+  run = lambda do |src|
+    name, args = Renpy.screen_actions(src)[0]
+    Renpy::Action.run(name, args, scope, store, locals)
+  end
+  assert_equal "mood", run.call('SetVariable("mood", "glad")')
+  assert_equal "persistent.seen", run.call('ToggleField(persistent, "seen")')
+  assert_nil run.call('SetDict(d, "z", 3)')
+  run.call('ToggleSetMembership(bag, "key")')
+  run.call('AddToSet(bag, "map")')
+  run.call('SetLocalVariable("tab", 5)')
+  run.call('ToggleVariable("mood", "glad", "low")')
+  assert_equal ["low", true, 3, ["map"], 5], [store["mood"], store["persistent.seen"], store["d"]["z"], store["bag"], locals["tab"]]
+end
+
 assert "FileLoad slots and renpy.input" do
   assert_equal Renpy::AUTO_SLOT, Renpy.file_slot("auto-1")
   assert_equal 2, Renpy.file_slot(2)
@@ -2518,7 +2571,7 @@ assert "Renpy::ATL places in 3D and interpolates it" do
   assert_equal [-30.0, 0.0, -50.0], [m[3], m[7], m[11]]
 end
 
-assert "Renpy::Stage orders pictures by depth and culls the side turned away" do
+assert "Renpy::Stage tells which pictures hide others and culls the side turned away" do
   st = Renpy::Stage
   view = st.projection(1280, 720, [100, 834, 100_000])
   solid = lambda do |m, x, y, w, h|
@@ -2530,15 +2583,18 @@ assert "Renpy::Stage orders pictures by depth and culls the side turned away" do
   front = solid.call(st.offset(0, 0, 100), 400, 100, 300, 500)
   flat = solid.call(st::IDENTITY, 500, 100, 300, 500)
   aside = solid.call(st.offset(0, 0, 200), 1000, 100, 50, 50)
-  assert_equal [1, -1, 0], [st.nearer(front, back), st.nearer(back, front), st.nearer(front, aside)]
-  assert_equal [1, 2, 0], st.depth_order([front, back, flat])
-  assert_equal [0, 1], st.depth_order([flat, flat])
+  assert_equal [true, false, false, false], [[front, back], [back, front], [front, aside], [flat, flat]].map { |b, a| st.hides?(b, a) }
+  # Two that cross hide a part of each other.
+  across = solid.call(st.mul(st.offset(650, 0, 0), st.rotate(0, 40, 0)), -100, 100, 200, 500)
+  assert_equal [true, true], [st.hides?(across, flat), st.hides?(flat, across)]
+  span = front.merge(span: [-50.0, 50.0])
+  assert_equal [true, true, false], [st.hides?(span, flat), st.hides?(flat, span), st.hides?(back, span)]
   # A floor whose middle is nearer than what stands on its far end, with an
   # edge behind the camera.
   floor = solid.call(st.mul(st.offset(0, 600, 0), st.rotate(90, 0, 0)), 0, -900, 1280, 1800)
   far = solid.call(st.offset(0, 0, -500), 500, 100, 200, 499)
   assert_true (floor[:box][3] - 2360).abs < 5
-  assert_equal [1, 0], st.depth_order([far, floor])
+  assert_equal [false, true], [st.hides?(floor, far), st.hides?(far, floor)]
   at = lambda { |m| st.plane(st.mul(view, m), [1.0, 0.0, -50.0, 0.0, 1.0, -50.0]) }
   turned = at.call(st.mul(st.offset(640, 360, 0), st.rotate(0, 150, 0)))
   shown = at.call(st.mul(st.offset(640, 360, 0), st.rotate(0, 30, 0)))
@@ -2610,12 +2666,70 @@ assert "Renpy::Gltf places a scene's meshes" do
   assert_raise(Renpy::ExprError) { Renpy::Gltf.new(json.sub("\"scene\":0", "\"extensionsRequired\":[\"KHR_draco_mesh_compression\"]")) }
 end
 
+assert "Renpy::Gltf reads a material as a shader's uniforms" do
+  mat = "{\"alphaCutoff\":0.25,\"emissiveFactor\":[0,0.5,0],\"emissiveTexture\":{\"index\":1}," \
+        "\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,0.5,0,0.5],\"roughnessFactor\":0.5,\"baseColorTexture\":{\"index\":0}}," \
+        "\"extensions\":{\"KHR_materials_specular\":{\"specularFactor\":0.5}}}"
+  doc = "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}]," \
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0},{\"attributes\":{\"POSITION\":0}}]}]," \
+        "\"materials\":[#{mat}],\"textures\":[{\"source\":3},{\"source\":2}]," \
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]}]," \
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"buffers\":[{\"byteLength\":36,\"uri\":\"b.bin\"}]}"
+  a, b = Renpy::Gltf.new(doc) { |_uri| "\0" * 36 }.meshes
+  look = a[:look]
+  assert_equal [[1.0, 0.5, 0.0, 0.5], [0.0, 0.5, 0.0, 1.0], [0.25], [250.0]],
+               %w[u_color_diffuse u_color_emissive u_material_gltf_alphacutoff u_material_shininess].map { |n| look[n] }
+  assert_equal [[1.0, 1.0, 1.0, 1.0], [0.5]], [look["u_color_specular"], look["u_material_specularfactor"]]
+  assert_equal({ "u_tex_diffuse" => 3, "u_tex_base_color" => 3, "u_tex_emissive" => 2 }, a[:images])
+  assert_equal [[1.0] * 4, nil, {}], [b[:look]["u_color_diffuse"], b[:look]["u_color_specular"], b[:images]]
+end
+
+assert "a model's place in GL's clip space" do
+  lens = [100.0, 800.0, 10_000.0]
+  # 200 beside and 100 below the corner of a 400 x 200 picture at (50, 60),
+  # as far as the unscaled plane, then halfway to the eye.
+  [[0.0, 1.0], [400.0, 0.5]].each do |z, w|
+    at = [250.0 * w, 160.0 * w, z, w]
+    m = Renpy::Model.clip(400, 200, 50, 60, lens)
+    c = [0, 4, 8, 12].map { |r| (0...4).inject(0.0) { |sum, i| sum + m[r + i] * at[i] } }
+    assert_equal [0.0, 0.0], [c[0] / c[3], c[1] / c[3]].map { |v| v.round(6) }
+    scale, add = Renpy::Model.depth_line(lens)
+    assert_equal (z / w).round(3), ((c[2] / c[3] + 1.0) / 2.0 * scale + add).round(3)
+  end
+  # The nearest and the farthest seen are the ends of GL's depth.
+  a, b = Renpy::Model.depths(lens)
+  assert_equal [-1.0, 1.0], [a - b / 0.125, a - b / 12.5].map { |v| v.round(6) }
+end
+
+assert "a model's shader: the parts asked for, and what nothing gives" do
+  Renpy::Shader.register("t.model", { "variables" => "uniform vec4 u_gone; uniform vec4 u_color_diffuse; uniform mat4 u_model__inverse_transpose;" \
+                                                     "attribute vec3 a_normal; varying vec3 v_normal;",
+                                      "vertex_200" => "v_normal = (u_model__inverse_transpose * vec4(a_normal, 1.0)).xyz;",
+                                      "fragment_200" => "gl_FragColor = u_color_diffuse * u_gone * v_normal.x;" })
+  sh = Renpy::Shader.effect(Renpy::Model.program(["t.model"]), { "u_color_diffuse" => [1.0, 1.0, 1.0, 1.0] })
+  assert_false sh[1].include?("tex0")
+  moved = Renpy::Shader.transposed(Renpy::Stage.mul(Renpy::Stage.offset(5, 6, 7), Renpy::Stage.scale(2, 4, 8)))
+  mats = %w[u_transform u_projectionview u_projection u_view].map { |n| [n, Renpy::Shader::IDENTITY] }.to_h
+  text = Renpy::Shader.standard(sh, { "tex0" => [4, 4] }, mats.merge({ "u_model" => moved }), [30, 20])
+  assert_true text.include?("u_viewport 0 0 30 20\n")
+  line = text.split("\n").find { |l| l.start_with?("u_model_LOCAL_inverse_transpose ") }.split(" ")[1..].map(&:to_f)
+  assert_equal [0.5, 0.25, 0.125], [line[0], line[5], line[10]]
+  assert_equal ["u_gone"], Renpy::Model.missing(sh, text, [])
+  assert_false Renpy::Model.moving?(["t.model"], { "u_x" => [1.0] })
+  inner = Renpy::ATL.new([[:set, [["u_a", [1.0]], ["u_b", [2.0]]]]], "e", 1280, 720, 0, 0)
+  outer = Renpy::ATL.new([[:set, [["shader", ["t.model"]], ["u_a", [5.0]], ["u_c", [3.0]]]]], "e", 1280, 720, 0, 0)
+  assert_equal [["t.model"], { "u_a" => [1.0], "u_b" => [2.0], "u_c" => [3.0] }],
+               Renpy::Nest.new([inner, outer].each { |pl| pl.advance(0) }).shading
+end
+
 assert "GLTFModel and Mesh2 as Python makes them" do
   v = Renpy::Expr.value("GLTFModel(\"m.glb\", shader=\"renpy.texture\", zoom=2)", {})
   assert_equal ["GLTFModel", "m.glb", 2.0], [v.data[:type], v.data[:file], v.data[:zoom]]
-  assert_true Renpy::Model.plain?(v.data)
+  assert_true Renpy::Model.plain?(v.data[:shaders])
   assert_raise(Renpy::ExprError) { Renpy::Model.call("GLTFModel", ["m.glb"], {}) }
   assert_raise(Renpy::ExprError) { Renpy::Model.call("GLTFModel", ["m.glb", "a"], { "color" => 1 }) }
+  assert_raise(Renpy::ExprError) { Renpy::Model.call("GLTFModel", ["m.glb", "a"], { "u_x" => nil }) }
+  assert_equal({ "u_x" => [1.0, 2.0] }, Renpy::Model.call("GLTFModel", ["m.glb", "a"], { "u_x" => [1, 2] }).data[:uniforms])
   m = Renpy::Expr.value("renpy.gl2.gl2mesh2.Mesh2.texture_grid_mesh(3, 4, 0, 0, 100, 50, 0.0, 0.0, 1.0, 0.5)", {})
   assert_equal [[3, 4], [0, 0, 100, 50], [0.0, 0.0, 1.0, 0.5]], [m.data[:grid], m.data[:at], m.data[:tex]]
   r = Renpy::PyLib.new_render(100, 50)
@@ -2931,7 +3045,7 @@ assert "Renpy::Nest draws a contains child through the transforms around it" do
     [[0, 0], [last[:w], last[:h]]].flat_map { |x, y| Renpy::Stage.point(Renpy::Stage.plane(last[:m], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), x, y)[0, 2] }.map { |v| v.round(3) }
   end
   # The child stands in a box as big as the screen, which its parent moves.
-  outer = Renpy::Nest.new([pl.call("contains:\n  \"a\"", 200, 100, "default"), pl.call("zoom 0.5 alpha 0.5 additive 0.5")]).advance(0.0)
+  outer = Renpy::Nest.new([pl.call("contains:\n  \"a\"").take(Renpy::ATL.kept_place("default", 1280, 720)), pl.call("zoom 0.5 alpha 0.5 additive 0.5")]).advance(0.0)
   kid = Renpy::Nest.new([pl.call("pos (100, 60) alpha 0.5")], outer).advance(0.0)
   assert_equal [370.0, 390.0, 470.0, 440.0], at.call(kid)
   assert_equal [0.25, 0.5], [kid.alpha, kid.additive]
@@ -2948,12 +3062,32 @@ assert "Renpy::Nest draws a contains child through the transforms around it" do
   assert_equal [100.0, 0.0, 150.0, 25.0], at.call(Renpy::Nest.new([pl.call("pass")], twice.advance(0.0)).advance(0.0))
 end
 
+assert "Renpy::Stage.slice tells what is left without a lens" do
+  got = [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 100.0], [0.0, 0.5, -10.0], [0.01, 0.0, 1.5]].map { |z| Renpy::Stage.slice(z, 200, 100) }
+  assert_equal [:whole, :whole, :none, :part, :none], got
+end
+
+assert "Renpy::ATL hands its state to the transform after it" do
+  mk = ->(pairs) { Renpy::ATL.new([[:set, pairs]], "e", 1280, 720, 200, 100) }
+  first = mk.call([["zoom", 0.5], ["xpos", 100], ["yanchor", 10]]).advance(0.0)
+  kept = first.kept(first.placed(200, 100).merge("xanchor" => [:both, 4.0, 0.5]))
+  # As a save slot writes it and reads it back.
+  kept = Renpy::Expr.value(Renpy::Expr.dump(kept), {})
+  nxt = mk.call([["ypos", 30]]).take(kept).advance(0.0)
+  assert_equal 0.5, nxt.zoom
+  at = Renpy::Nest.around(nil, nxt, 200, 100)
+  assert_equal [100, 30, [:both, 4.0, 0.5], [:px, 10.0]], [at["xpos"], at["ypos"], at["xanchor"], at["yanchor"]]
+  # A place alone brings nothing else, and is asked for last.
+  moved = mk.call([["xpos", 7]]).take(kept, true).advance(0.0)
+  assert_equal [1.0, 7], [moved.zoom, Renpy::Nest.around(nil, moved, 200, 100)["xpos"]]
+end
+
 assert "Renpy::ATL runs a property through its knots" do
   play = lambda do |text, t|
     ins, bad = Renpy::ATL.parse([[1, 4, text]])
     assert_equal [], bad
-    pd = Renpy::ATL.new(ins, "e", 1000, 1000, 0, 0, "topleft").advance(0.0).advance(t).placed(0, 0, true)
-    [pd["xpos"], pd["ypos"]]
+    pd = Renpy::ATL.new(ins, "e", 1000, 1000, 0, 0, "topleft").advance(0.0).advance(t).placed(0, 0)
+    [pd["xpos"], pd["ypos"]].map(&:to_f)
   end
   assert_equal [100.0, 0.0], play.call("linear 1.0 xpos 200", 0.5)
   assert_equal [150.0, 50.0], play.call("linear 1.0 pos (200, 0) knot (200, 100)", 0.5)
