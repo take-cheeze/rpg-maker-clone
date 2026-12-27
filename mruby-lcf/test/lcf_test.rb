@@ -796,12 +796,6 @@ assert "LCF::SaveData decodes per-actor level/exp/skills/HP/MP (chunk 108)" do
 end
 
 # ---- LCF binary format WRITER -----------
-# uni-algo stand-in for the reverse transcoder, mirroring the cp932_to_utf8 the
-# harness relies on for reads; the writer only needs it for :string fields.
-module LCF
-  def utf8_to_cp932(s); s.dup; end
-  module_function :utf8_to_cp932
-end
 
 assert 'LCF.write_ber matches the reference encoder and round-trips read_ber' do
   # write_ber is the exact inverse of read_ber; cross-check it against lcf_ber
