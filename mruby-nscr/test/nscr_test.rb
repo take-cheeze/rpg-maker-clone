@@ -269,11 +269,11 @@ assert "the audio commands queue their ops" do
                 [:se_stop, 2], [:se_stop, -1], [:bgm_stop, 0], [:bgm_stop, 0], [:se_stop, 200], [:caption, "題"]], ops
 end
 
-assert "loopbgm and bgmdownmode queue their ops, and reset ends both" do
+assert "loopbgm and bgmdownmode queue their ops, and reset ends every sound" do
   _, _, ops = nscr_play("*define\ngame\n*start\nbgmdownmode 1:loopbgm \"a.wav\",\"b.wav\":loopbgmstop\n" \
                         "if %200==0 mov %200,1:reset\nend\n")
   assert_equal [[:bgmdownmode, true], [:loopbgm, "a.wav", "b.wav"], [:loopbgm_stop],
-                [:reset], [:loopbgm_stop], [:bgmdownmode, false]], ops[0, 6]
+                [:reset], [:bgm_stop, 0], [:se_stop, -1], [:bgmdownmode, false]], ops[0, 7]
 end
 
 assert "bgmfadein and bgmfadeout set the fades of the starts and stops to come" do
@@ -393,6 +393,40 @@ end
 assert "NScr::Script reads the ;$ header's border and screen" do
   s = NScr::Script.new(";$V2000G1000S800,600L10000\n*define\ngame\n*start\nend\n")
   assert_equal [800, 600, 1000], [s.width, s.height, s.global_border]
+end
+
+assert "a `?` or `%` with no variable after it is text" do
+  _, texts, _ = nscr_play("*define\ngame\n*start\nmov %0,7\n`Why? 50% of %0?@\nend\n")
+  assert_equal ["Why? 50% of ７?"], texts
+end
+
+assert "a backquoted line breaks between words, and a quoted backquote is not shown" do
+  _, texts, ops = nscr_play("*define\ngame\n*start\nsetwindow 0,0,6,4,20,20,0,0,0,0,0,#000000,0,0,639,479\n" \
+                             "`Hello there, reader@\nselect \"`Read.\",*out\n*out\nend\n", [])
+  rows = {}
+  ops.each { |op| rows[op[2]] = (rows[op[2]] || "") + op[3] if op[0] == :char }
+  assert_equal ["Hello there,", "reader"], rows.values
+  assert_equal "Read.", texts[1]
+end
+
+assert "trap2 catches clicks only while skipping" do
+  interp = NScr::Interpreter.new(NScr::Script.new(NSCR_GAME + "language english\nlr_trap2 *out\ndelay 100\n*out\nend\n"))
+  assert_equal :delay, interp.run[0]
+  assert_equal false, interp.trap?
+  assert_true interp.trap?(true)
+  interp.spring_trap(true)
+  assert_equal false, interp.trap?(true)
+end
+
+assert "a script error names its line" do
+  interp = NScr::Interpreter.new(NScr::Script.new("*define\ngame\n*start\n`Item ?0[1]@\nend\n"))
+  message = ""
+  begin
+    interp.run
+  rescue NScr::Error => e
+    message = e.message
+  end
+  assert_equal "line 4: ?0: not dimensioned", message
 end
 
 assert "trap jumps away from a delay until trap off" do
