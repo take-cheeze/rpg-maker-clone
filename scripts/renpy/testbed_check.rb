@@ -3841,7 +3841,7 @@ Dir.mktmpdir do |tmp|
         frame:
             xalign 0.5
             has vbox
-            textbutton "Prefs" action ShowMenu("preferences")
+            textbutton "Prefs" xsize 18 action ShowMenu("preferences")
             textbutton "Start" action Start()
             textbutton "Load" action ShowMenu("load")
             textbutton "Quit" action Quit(confirm=False)
@@ -4172,8 +4172,8 @@ Dir.mktmpdir do |tmp|
         text "still"
         text "note" at away
     screen pick():
-        textbutton "Big" at Transform(zoom=10.0, xpos=100, ypos=100) action Return("big")
-        textbutton "Bob" at bob xpos 500 action Return("bob")
+        textbutton "Big" xsize 18 at Transform(zoom=10.0, xpos=100, ypos=100) action Return("big")
+        textbutton "Bob" xsize 18 at bob xpos 500 action Return("bob")
         vbox:
             xpos 700
             text "above" at pulse
@@ -4279,7 +4279,7 @@ SCREEN_3D_SRC = <<~RPY
       yrotate 60
       linear 1.0 yrotate 60 alpha 0.5
   screen deep():
-      textbutton "0123456789" at turn, Transform(perspective=(100, 600, 3000)), Transform(xzoom=10.0, yzoom=10.0, xpos=100, ypos=100) action Return("tilted")
+      textbutton "0123456789" xsize 18 at turn, Transform(perspective=(100, 600, 3000)), Transform(xzoom=10.0, yzoom=10.0, xpos=100, ypos=100) action Return("tilted")
       add Pad() at Transform(zoom=2.0, rotate=90, rotate_pad=False, xpos=300, ypos=300)
       frame:
           at Transform(xpos=600, zoom=1.5)
@@ -4574,8 +4574,8 @@ Dir.mktmpdir do |tmp|
     screen picks():
         vbox:
             bar value Meter()
-            textbutton "off" action Pick(0)
-            textbutton "two" action Pick(2)
+            textbutton "off" xsize 18 action Pick(0)
+            textbutton "two" xsize 18 action Pick(2)
     screen typed():
         input value name_value
     label start:
@@ -4987,7 +4987,7 @@ quietly do
   gctx = LAYOUT_CTX.merge(store: gstore, screens: { "g" => gsc }, timers: [], keys: [])
   got = Renpy.screen_layout(gsc, Renpy::ScreenScope.new({}, gstore, gstore), gctx, 1280, 720).map(&:w)
 end
-style_errors.push "size_group #{got.inspect}" unless got == [76, 76]
+style_errors.push "size_group #{got.inspect}" unless got == [60, 60]
 style_errors.push "outlines" unless Renpy.style_outline([[2, "#000", 0, 0]]) == [0, 0, 0, 255] &&
                                     Renpy.style_outline([]) == false && Renpy.style_outline(nil).nil?
 # Played from a copy: the run autosaves into the project's save/. Text is
@@ -5172,8 +5172,8 @@ Dir.mktmpdir do |tmp|
         hbox:
             xalign 0.5
             yalign 1.0
-            textbutton "Back" action Rollback()
-            textbutton "Prefs" action ShowMenu("preferences")
+            textbutton "Back" xsize 18 action Rollback()
+            textbutton "Prefs" xsize 18 action ShowMenu("preferences")
     init python:
         config.overlay_screens.append("quick_menu")
   RPY
