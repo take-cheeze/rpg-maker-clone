@@ -19,6 +19,7 @@ void rpg_maker_init_shared_gems(mrb_state* M);
 void mrb_mruby_rpg2k_gem_init(mrb_state* M);
 void mrb_mruby_mvjs_gem_init(mrb_state* M);
 void mrb_mruby_wolf_gem_init(mrb_state* M);
+void mrb_mruby_nscr_gem_init(mrb_state* M);
 void rpg_maker_init_renpy_gem(mrb_state* M); /* runs the closed world alone */
 void rpg_maker_init_rpgxp_gem(mrb_state* M);
 #ifdef GEM_TEST_INIT
@@ -32,6 +33,7 @@ static mrb_value body(mrb_state* M, void* data) {
   mrb_mruby_rpg2k_gem_init(M);
   mrb_mruby_mvjs_gem_init(M);
   mrb_mruby_wolf_gem_init(M);
+  mrb_mruby_nscr_gem_init(M);
 #ifdef GEM_TEST_INIT
   GEM_TEST_INIT(M);
 #endif

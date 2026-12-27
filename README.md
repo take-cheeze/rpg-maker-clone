@@ -890,6 +890,8 @@
   `getcursor`, ..) and its time limit (`btntime`) answer too; at a click wait
   the wheel turned up opens the pages already read.
 - `textfield` and `input` take typed text; Enter ends them.
+- A game's `system.lua` (NSLua) runs, without its direct drawing functions
+  (`NSD...`).
 - Auto mode (`automode`) starts from the game's menu; any input ends it.
 - Plugin DLLs (`exec_dll`, `setlayer`, DLL effects) run in an external host that
   you turn on, or are answered from a `dll.txt` ([docs/nscr-dll.md](docs/nscr-dll.md)).
