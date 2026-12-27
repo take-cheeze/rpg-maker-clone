@@ -7139,8 +7139,10 @@ FontAttr read_font(mrb_state* M, V self, V explicit_font = mrb_nil_value()) {
       fa.size = rgss::num_arg(M, sv);
     V bv = mrb_iv_get(M, fv, MRB_IVSYM(bold));
     fa.bold = mrb_bool(bv);
+#if !defined(WIO_TERMINAL)
     if (mrb_bool(mrb_iv_get(M, fv, MRB_IVSYM(embolden))))
       fa.widen = static_cast<int>(fa.size) / 10;
+#endif
     V iv = mrb_iv_get(M, fv, MRB_IVSYM(italic));
     fa.italic = mrb_bool(iv);
     V ov = mrb_iv_get(M, fv, MRB_IVSYM(outline));
