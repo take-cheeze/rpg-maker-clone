@@ -89,8 +89,14 @@ defines = %w[-DMRBBC_VALUE=8 -DMRBBC_GC_CONSERVATIVE=1 -DMRBBC_LIBUV=1 -DMRBBC_E
 includes = [File.join(desk_work, 'gen'), COMPAT, RT] +
            %w[mruby-rgss/src mruby-lcf/src mruby-rpg2k/src include 3rd/stb].map { |d| File.join(ROOT, d) }
 includes = includes.map { |d| "-I#{d}" }
-cc = ENV.fetch('CC', 'cc')
-cxx = ENV.fetch('CXX', 'c++')
+cc = Shellwords.split(ENV.fetch('CC', 'cc'))
+cxx = Shellwords.split(ENV.fetch('CXX', 'c++'))
+cc_launcher = Shellwords.split(ENV.fetch('CMAKE_C_COMPILER_LAUNCHER', ''))
+cxx_launcher = Shellwords.split(ENV.fetch('CMAKE_CXX_COMPILER_LAUNCHER', ''))
+test_jobs = [Etc.nprocessors, Integer(ENV.fetch('MRBBC_TEST_JOBS', '3'))].min
+closed_gems = gems.reject { |g| XP_GEMS.include?(g) }
+xp_gems = gems.select { |g| XP_GEMS.include?(g) }
+combine = closed_gems.size > 1 && ENV.fetch('MRBBC_GEM_TESTS', '').empty? && ENV['MRBBC_COMBINED_TESTS'] != '0'
 # mruby-mvjs's WebGL renderer (mvgl.cxx) calls EGL and GLES, as the desktop's link has them (CMakeLists.txt's GL_LIBS)
 gl, _err, gl_status = Open3.capture3('pkg-config', '--libs', 'egl', 'glesv2')
 gl = gl_status.success? ? Shellwords.split(gl) : %w[-lEGL -lGLESv2]
@@ -129,7 +135,7 @@ def assert_chunks(path)
 end
 # nfcast-rb finds the runtime's functions with dlsym, as in the desktop's link (cmake/mrbbc-desktop.cmake)
 link = lambda do |exe, objs, lib|
-  run!(cxx, '-rdynamic', '-o', exe, *objs, '-Wl,--whole-archive', lib, '-Wl,--no-whole-archive', *libs, '-ldl',
+  run!(*cxx, '-rdynamic', '-o', exe, *objs, '-Wl,--whole-archive', lib, '-Wl,--no-whole-archive', *libs, '-ldl',
        '-lpthread')
 end
 # Compiles and links one closed-world mrbbc test executable for +srcs+ and +test_natives+.
@@ -150,16 +156,23 @@ compile_closed = lambda do |dir, srcs, test_natives, init_flags|
   ir = run!(lower, '--value=8', '--pointer=8', '--source-positions', '--sym-names', *natives.uniq.map { |n| "--native-method=#{n}" },
             File.join(dir, 'test.mrb'))
   File.write(File.join(dir, 'test.ir'), ir)
-  world_c = File.join(dir, 'world.c')
-  File.write(world_c, run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(dir, 'test.ir')))
   entry = ->(n) { "closed_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}" }
-  run!(cc, '-std=gnu99', '-O1', '-w', *defines, "-I#{RT}", *ENTRIES.map { |n| "-D#{n}=#{entry.call(n)}" }, '-c', world_c,
-       '-o', File.join(dir, 'world.c.o'))
+  # Split and compile in parallel at -O0 by default: a single-TU combined test world at -O1 takes ~18 min on 1 core.
+  world_opt = ENV.fetch('MRBBC_TEST_WORLD_OPT', '-O0')
+  world_cc = [*cc_launcher, *cc, '-std=gnu99', world_opt, '-w', *defines, "-I#{RT}",
+              *ENTRIES.map { |n| "-D#{n}=#{entry.call(n)}" }]
+  pieces = File.join(dir, 'world-c')
+  FileUtils.rm_rf(pieces)
+  split_jobs = combine ? Etc.nprocessors : [Etc.nprocessors / test_jobs, 1].max
+  run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-split.rb'), "--jobs=#{split_jobs}",
+       "--cc=#{Shellwords.join(world_cc)}", File.join(dir, 'test.ir'), pieces)
+  run!(*cc, '-r', '-nostdlib', '-o', File.join(dir, 'world.c.o'), "@#{File.join(pieces, 'objects.txt')}")
+  FileUtils.rm_rf(pieces)
   # the program's other symbols stay local: the archive has the XP engine's world
   run!(ENV.fetch('OBJCOPY', 'objcopy'), *ENTRIES.flat_map { |n| ['--keep-global-symbol', entry.call(n)] },
        File.join(dir, 'world.c.o'), File.join(dir, 'world.o'))
   objs = [File.join(dir, 'world.o'), File.join(dir, 'main.o')]
-  run!(cxx, '-std=gnu++17', '-O1', *defines, *init_flags, *includes, '-c', main_src, '-o', objs.last)
+  run!(*cxx_launcher, *cxx, '-std=gnu++17', '-O1', *defines, *init_flags, *includes, '-c', main_src, '-o', objs.last)
   test_natives.each_with_index do |src, i|
     if src.end_with?('.c')
       # mruby_compat's C API is C++: the C file compiles as C++, its functions with C linkage, its mruby headers
@@ -170,7 +183,7 @@ compile_closed = lambda do |dir, srcs, test_natives, init_flags|
       src = wrapper
     end
     objs << File.join(dir, "native#{i}.o")
-    run!(cxx, '-std=gnu++17', '-O1', '-w', *defines, *includes, '-c', src, '-o', objs.last)
+    run!(*cxx_launcher, *cxx, '-std=gnu++17', '-O1', '-w', *defines, *includes, '-c', src, '-o', objs.last)
   end
   link.call(exe, objs, archive)
   [exe]
@@ -208,7 +221,7 @@ build = lambda do |gem|
     desk_lib = File.join(desk, 'libmruby.a')
     unless File.exist?(exe) && [main_src, desk_lib, __FILE__].all? { |p| File.mtime(p) <= File.mtime(exe) }
       main = File.join(dir, 'main.o')
-      run!(cxx, '-std=gnu++17', '-O1', *defines, '-DGEM_TEST_XP=1', *includes, '-c', main_src, '-o', main)
+      run!(*cxx_launcher, *cxx, '-std=gnu++17', '-O1', *defines, '-DGEM_TEST_XP=1', *includes, '-c', main_src, '-o', main)
       link.call(exe, [main], desk_lib)
     end
     next [exe, *sections]
@@ -222,9 +235,6 @@ end
 
 # Combines all closed-world gems into one mrbbc binary so shared mrblib (mruby-rgss, mruby-lcf, prelude) is lowered,
 # compiled and linked once instead of per gem. MRBBC_COMBINED_TESTS=0 falls back to one binary per gem.
-closed_gems = gems.reject { |g| XP_GEMS.include?(g) }
-xp_gems = gems.select { |g| XP_GEMS.include?(g) }
-combine = closed_gems.size > 1 && ENV.fetch('MRBBC_GEM_TESTS', '').empty? && ENV['MRBBC_COMBINED_TESTS'] != '0'
 
 build_combined = lambda do |cgems|
   dir = File.join(out, 'combined')
@@ -271,7 +281,7 @@ queue = Queue.new
 queue << :combined if combine
 (combine ? xp_gems : gems).each { |g| queue << g }
 exes = {}
-Array.new([Etc.nprocessors, Integer(ENV.fetch('MRBBC_TEST_JOBS', '3'))].min) do
+Array.new(test_jobs) do
   Thread.new do
     while (item = (queue.pop(true) rescue nil)) # rubocop:disable Style/RescueModifier -- an empty queue ends the worker
       begin
