@@ -152,6 +152,7 @@ class NScripter
     @screen.update
     down = RGSS::Input.mouse_pressed?
     clicked = down && !@mouse_was_down
+    close_window if @lua && RGSS._close_asked?
     note_clicks(down) if @lua
     @mouse_was_down = down
     @interp.mouse_down = down
@@ -214,12 +215,26 @@ class NScripter
     when :bexec
       update_bexec(clicked, cancel)
     when :end
-      @interp.lua_notify("end")
-      $stderr.puts "[NSCR-END]"
-      @done = true
+      finish
     else
       @wait = nil
     end
+  end
+
+  def finish
+    @interp.lua_notify("end")
+    $stderr.puts "[NSCR-END]"
+    @done = true
+  end
+
+  # The wait on the screen, if any, begins again once Lua has said no.
+  def close_window
+    $stderr.puts "[NSCR-CLOSE]"
+    @menu.close if @menu.open?
+    @field.dispose unless @field.nil?
+    @field = nil
+    @interp.close_window
+    @wait = nil
   end
 
   def confirm?
@@ -281,8 +296,7 @@ class NScripter
       @interp.auto = true
       @auto_from = now_ms
     when :end
-      $stderr.puts "[NSCR-END]"
-      @done = true
+      finish
     end
     answer if system
   end
@@ -936,6 +950,8 @@ class NScripter
         save_screenshot(op[1])
       when :caption
         RGSS.window_title = op[1]
+      when :hold_close
+        RGSS._hold_close(true) if RGSS.respond_to?(:_hold_close)
       when :transmode
         @transmode = op[1]
       when :underline

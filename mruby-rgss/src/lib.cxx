@@ -198,6 +198,9 @@ void log_bridge_write_stderr(const char* msg);
 // see include/terminal.hxx's "Window title bridge" section.
 void window_title_set(const char* title);
 const std::string& window_title_get();
+// Also there: the window's close button (include/terminal.hxx).
+void window_close_hold(bool held);
+bool window_close_asked();
 
 #include "rgss_shader.hxx"
 #include "rgss_video.hxx"
@@ -13838,6 +13841,19 @@ static mrb_value show_cursor_m(mrb_state* M, mrb_value) {
   return mrb_nil_value();
 }
 
+// RGSS._hold_close(held): whether the window's close button is the game's to
+// answer; RGSS._close_asked?: whether it was pressed since the last call.
+static mrb_value hold_close_m(mrb_state* M, mrb_value) {
+  mrb_bool held;
+  mrb_get_args(M, "b", &held);
+  window_close_hold(held);
+  return mrb_nil_value();
+}
+
+static mrb_value close_asked_m(mrb_state*, mrb_value) {
+  return mrb_bool_value(window_close_asked());
+}
+
 // The sums of zlib: `crc` its CRC-32, otherwise Adler-32.
 uint32_t zlib_checksum(const char* bytes, size_t size, uint32_t sum, bool crc) {
   const auto* p = reinterpret_cast<const uint8_t*>(bytes);
@@ -15379,6 +15395,10 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
   mrb_define_module_function(M, m, "_vkey", vkey_m, MRB_ARGS_REQ(2));
   mrb_define_module_function(M, m, "_show_cursor", show_cursor_m,
                              MRB_ARGS_REQ(1));
+  mrb_define_module_function(M, m, "_hold_close", hold_close_m,
+                             MRB_ARGS_REQ(1));
+  mrb_define_module_function(M, m, "_close_asked?", close_asked_m,
+                             MRB_ARGS_NONE());
   mrb_define_module_function(M, m, "_split_window_layers",
                              rgss_split_window_layers, MRB_ARGS_REQ(1));
 #endif
