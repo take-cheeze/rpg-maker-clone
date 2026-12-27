@@ -495,8 +495,7 @@ module NScr
       when "NSOggPlay"
         play_loaded(lua_channel(args), args[1] ? true : false, true)
       when "NSOggPlay2"
-        # the loop goes back to the start of the file
-        play_loaded(lua_channel(args), true, true)
+        play_loaded(lua_channel(args), true, true, (lua_number(args, 1) * 1000).to_i)
       when "NSOggClose"
         @ops << [:se_stop, lua_channel(args)]
       when "NSOggVolume"

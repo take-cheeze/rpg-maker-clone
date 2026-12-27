@@ -269,6 +269,13 @@ assert "the audio commands queue their ops" do
                 [:se_stop, 2], [:se_stop, -1], [:bgm_stop, 0], [:bgm_stop, 0], [:se_stop, 200], [:caption, "題"]], ops
 end
 
+assert "loopbgm and bgmdownmode queue their ops, and reset ends both" do
+  _, _, ops = nscr_play("*define\ngame\n*start\nbgmdownmode 1:loopbgm \"a.wav\",\"b.wav\":loopbgmstop\n" \
+                        "if %200==0 mov %200,1:reset\nend\n")
+  assert_equal [[:bgmdownmode, true], [:loopbgm, "a.wav", "b.wav"], [:loopbgm_stop],
+                [:reset], [:loopbgm_stop], [:bgmdownmode, false]], ops[0, 6]
+end
+
 assert "bgmfadein and bgmfadeout set the fades of the starts and stops to come" do
   _, _, ops = nscr_play("*define\nbgmfadeout 300\ngame\n*start\n" \
                              "mp3fadein 200:bgm \"a.ogg\":bgmstop:mp3fadeout 0:bgm \"b.ogg\":stop\n" \
@@ -949,12 +956,13 @@ assert "NSOgg.. functions work on the sound channels" do
     lua.ns("NSOggFade", 4, -10_000, 0, 500, true)
     got = lua.ns("NSOggIsPlaying", 4)
     lua.ns("NSOggClose", 4)
+    lua.ns("NSOggPlay2", 4, 1.5)
     nil
   } }
   interp = nscr_lua("*define\nluasub go\ngame\n*start\ngo\nend\n", functions)
   assert_equal [:end], interp.run
   assert_equal [[:se, 4, "a.ogg", true, true], [:channel_volume, 4, 50], [:channel_fade, 4, -10_000, 0, 500, true],
-                [:se_stop, 4]], interp.ops
+                [:se_stop, 4], [:se, 4, "a.ogg", true, true, 1500]], interp.ops
   assert_true got
   assert_equal [100, 100, 10, 0], [5, 0, -2000, -10_000].map { |level| NScr::Interpreter.percent(level) }
 end

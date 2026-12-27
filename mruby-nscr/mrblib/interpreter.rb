@@ -43,7 +43,7 @@ module NScr
     # arguments are skipped.
     NOOPS = %w[
       abssetcursor arc autoclick automode autosaveoff autosaveon bdown
-      bgmdownmode btndown clickvoice defaultfont
+      btndown clickvoice defaultfont
       defbgmvol defmp3vol defsevol defvoicevol deletemenu effectcut
       erasetextbtn erasetextwindow filelog globalon insertmenu intlimit
       kidokumode kidokuskip killmenu labellog linepage linkcolor lookbackbutton
@@ -1299,6 +1299,14 @@ module NScr
         stop_bgm
       when "playstop"
         stop_bgm(0)
+      when "bgmdownmode"
+        @ops << [:bgmdownmode, num_expr != 0]
+      when "loopbgm"
+        intro = str_expr
+        comma!
+        @ops << [:loopbgm, intro, str_expr]
+      when "loopbgmstop"
+        @ops << [:loopbgm_stop]
       when "bgmfadein"
         @bgm_fade_in = num_expr
       when "mp3fadein"
@@ -1900,7 +1908,7 @@ module NScr
       @scene_wave = nil
       @scene_monocro = nil
       @scene_nega = 0
-      @ops << [:reset]
+      @ops << [:reset] << [:loopbgm_stop] << [:bgmdownmode, false]
       new_page
       lua_notify("reset")
       jump_label("start")
@@ -2821,9 +2829,10 @@ module NScr
     end
 
     # keeps: whether the channel keeps the volume it was given before.
-    def play_loaded(channel, looped, keeps = false)
+    def play_loaded(channel, looped, keeps = false, loop_from_ms = nil)
       file = @sounds[channel]
       raise Error, "sound channel #{channel} has no file" if file.nil?
+      return @ops << [:se, channel, file, looped, true, loop_from_ms] unless loop_from_ms.nil?
       @ops << (keeps ? [:se, channel, file, looped, true] : [:se, channel, file, looped])
     end
 
