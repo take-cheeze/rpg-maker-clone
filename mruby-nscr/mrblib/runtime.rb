@@ -720,6 +720,7 @@ class NScripter
       @underline = height - 1
       draw_back("#999999", [0, 0, width - 1, height - 1])
       show_text(false)
+      @keep_text = false
       init_direct
     end
 
@@ -887,6 +888,8 @@ class NScripter
       when :texton
         end_direct
         show_text(true)
+      when :erasetextwindow
+        @keep_text = !op[1]
       when :textoff
         end_direct
         show_text(false)
@@ -1196,8 +1199,11 @@ class NScripter
     def hold_screen
       flush_direct
       return end_direct if @holding
+      shown = @text.visible
       show_text(false)
       snap = RGSS::Graphics.snap_to_bitmap
+      # under `erasetextwindow 0` the window stays, live, over the held picture
+      show_text(true) if shown && @keep_text
       end_direct
       return if snap.nil?
       @overlay.bitmap = snap

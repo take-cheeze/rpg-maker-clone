@@ -34,6 +34,7 @@ module NScr
     BACKSLASH = 0x5c
     RBRACKET = 0x5d
     UNDERSCORE = 0x5f
+    CARET = 0x5e
     BACKQUOTE = 0x60
     TILDE = 0x7e
 
@@ -42,17 +43,18 @@ module NScr
     # Settings and features that change nothing this interpreter models; their
     # arguments are skipped.
     NOOPS = %w[
-      abssetcursor allspresume arc autoclick automode autosaveoff autosaveon
-      bdown btndown btnnowindowerase clickvoice defaultfont defbgmvol defmp3vol
-      defsevol defvoicevol deletemenu dsound effectblank effectcut erasetextbtn
-      erasetextwindow filelog getskipoff globalon insertmenu intlimit kidokumode
-      kidokuskip killmenu labellog language linepage linkcolor lookbackbutton
-      lookbackcolor lookbackflush lookbackvoice maxkaisoupage menu_full
-      menu_window menuselectcolor menuselectvoice menusetwindow mode_ext
-      mode_saya mode_wave_demo mousecursor nsa nsadir ofscpy play playonce
-      r_trap repaint resetmenu roff rubyoff rubyon savedir saveoff saveon
-      savepoint selectcolor selectvoice setcursor shadedistance spfont
-      textspeeddefault versionstr windowback windoweffect
+      abssetcursor arc autoclick automode autosaveoff autosaveon bdown btndown
+      btnnowindowerase clickvoice defaultfont defbgmvol defmp3vol defsevol
+      defvoicevol deletemenu dsound effectblank effectcut erasetextbtn
+      filelog getskipoff globalon h_fontstyle h_indentstr
+      h_ligate h_mapfont h_rendering insertmenu intlimit kidokumode kidokuskip
+      killmenu labellog language linepage linkcolor lookbackbutton lookbackcolor
+      lookbackflush lookbackvoice maxkaisoupage menu_full menu_window
+      menuselectcolor menuselectvoice menusetwindow mode_ext mode_saya
+      mode_wave_demo mousecursor nsa nsadir ofscpy play playonce r_trap repaint
+      resetmenu roff rubyoff rubyon savedir saveoff saveon savepoint selectcolor
+      selectvoice setcursor shadedistance spfont textspeeddefault versionstr
+      windowback windoweffect
     ].freeze
 
     GLOBALS_FILE = "nscr_global.sav".freeze
@@ -139,6 +141,10 @@ module NScr
       @csel = []
       @loadgosub = nil
       @pretextgosub = nil
+      @tag = nil
+      # a `.utf` script is Ponscripter's: `^` marks text, `~...~` styles it
+      @ponscripter = script.sources.any? { |path| path.downcase.end_with?(".utf") }
+      @windows = {}
       @text_wait = nil
       @skipping = false
       @reported = {}
@@ -783,6 +789,14 @@ module NScr
         s = s.byteslice(1, s.bytesize - 1) if b == QUOTE && s.getbyte(0) == BACKQUOTE
         return s
       end
+      if b == CARET && @ponscripter
+        @pos += 1
+        from = @pos
+        @pos += 1 while @pos < @len && @src.getbyte(@pos) != CARET
+        s = @src.byteslice(from, @pos - from)
+        @pos += 1 if @pos < @len
+        return untagged(s)
+      end
       if b == DOLLAR
         @pos += 1
         return str(var_no)
@@ -960,12 +974,42 @@ module NScr
       @suppress_newline = false
       return nil if !@lua_calls.empty? && lua_takes_text?
       unless @pretextgosub.nil? || @lua_calls.key?("tag")
+        read_tag if b == LBRACKET
         @stack << [:gosub, @line, @pos, nil, nil, nil, true]
         jump_label(@pretextgosub)
         return nil
       end
       @in_text = true
       nil
+    end
+
+    # `[...]` before a line under pretextgosub is its tag, for gettag.
+    def read_tag
+      close = @pos + 1
+      close += 1 while close < @len && @src.getbyte(close) != RBRACKET
+      return if close >= @len
+      @tag = @src.byteslice(@pos + 1, close - @pos - 1)
+      @pos = close + 1
+    end
+
+    # gettag var,...: the parts of the tag between slashes, in turn.
+    def cmd_gettag
+      parts = @tag.nil? ? [] : @tag.split("/", -1)
+      i = 0
+      loop do
+        target = var_target
+        part = parts[i] || ""
+        assign(target, target[0] == :str ? part : part.to_i)
+        i += 1
+        break unless comma?
+      end
+    end
+
+    # allsphide leaves each sprite's own shown flag for allspresume.
+    def hide_all_sprites(hidden)
+      @scene_sprites.each do |no, sprite|
+        @ops << [:vsp, no, !hidden] if sprite[4]
+      end
     end
 
     # `_name` is the built-in command even where a defsub took its name.
@@ -1130,7 +1174,7 @@ module NScr
         @ended = true
       when "reset"
         cmd_reset
-      when "br"
+      when "br", "br2" # br2's line height, a percentage, is not used
         newline_text
       when "textclear"
         new_page
@@ -1578,6 +1622,22 @@ module NScr
           @scene_window[4] = back
           @ops << @scene_window
         end
+      when "h_defwindow"
+        cmd_h_defwindow
+      when "h_usewindow"
+        cmd_h_usewindow
+      when "h_centreline"
+        cmd_h_centreline
+      when "h_locate"
+        cmd_h_locate
+      when "erasetextwindow"
+        @ops << [:erasetextwindow, num_expr != 0]
+      when "gettag"
+        cmd_gettag
+      when "allsphide"
+        hide_all_sprites(true)
+      when "allspresume"
+        hide_all_sprites(false)
       when "systemcall"
         return cmd_systemcall
       else
@@ -1975,6 +2035,10 @@ module NScr
         break if peek.nil? || peek == SEMI || peek == COLON
         rect << num_expr
       end
+      set_window(v, back, rect)
+    end
+
+    def set_window(v, back, rect)
       @win_x = v[0]
       @win_y = v[1]
       @cols = v[2]
@@ -1986,6 +2050,59 @@ module NScr
       @scene_window = [:window, v[5], v[9] != 0, v[10] != 0, back, rect]
       @ops << @scene_window
       new_page
+    end
+
+    # h_defwindow "name",x1,y1,x2,y2,size,pitch_x,pitch_y[,speed,bold,shadow],
+    # back[,x1,y1,x2,y2]: Ponscripter's window in pixels, kept as setwindow's cells.
+    def cmd_h_defwindow
+      name = str_expr
+      comma!
+      n = []
+      loop do
+        skip_ws
+        break if peek == QUOTE || peek == HASH || peek == DOLLAR
+        n << num_expr
+        comma!
+      end
+      raise Error, "h_defwindow: #{n.size} numbers before the background" if n.size < 7
+      back = str_expr
+      rect = []
+      rect << num_expr while comma?
+      x1, y1, x2, y2, size, sx, sy = n
+      raise Error, "h_defwindow: no font size" if size + sx <= 0 || size + sy <= 0
+      cols = (x2 - x1) / (size + sx)
+      rows = (y2 - y1) / (size + sy)
+      @windows[name] = [[x1, y1, cols, rows, size, size, sx, sy, 0, n[8] || 0, n[9] || 0], back, rect]
+    end
+
+    def cmd_h_usewindow
+      name = str_expr
+      window = @windows[name]
+      raise Error, "h_usewindow: no window #{name}" if window.nil?
+      set_window(window[0], window[1], window[2])
+    end
+
+    # h_centreline ^text: puts the cursor where that text would sit centred; the
+    # script shows it next.
+    def cmd_h_centreline
+      skip_ws
+      line = untagged(@src.byteslice(@pos, @len - @pos))
+      width = 0
+      NScr.utf8_chars(line).each do |ch|
+        width += NScr.cell_width(ch) unless ch == "^" || ch == "\\" || ch == "@" || ch == "/"
+      end
+      @tx = width < @cols * 2 ? (@cols * 2 - width) / 2 : 0
+      @pos = @len
+      @jumped = true
+    end
+
+    # h_locate x,y: pixels from the window's text origin.
+    def cmd_h_locate
+      x = num_expr
+      comma!
+      y = num_expr
+      @tx = x * 2 / (@fw + @sx)
+      @ty = y / (@fh + @sy)
     end
 
     def cmd_clickstr
@@ -2089,8 +2206,10 @@ module NScr
         elsif b == DOLLAR
           @pos += 1
           @pending.concat(NScr.utf8_chars(str(var_no)))
-        elsif b == BACKQUOTE
+        elsif b == BACKQUOTE || (b == CARET && @ponscripter)
           @pos += 1
+        elsif b == TILDE && @ponscripter
+          skip_tags
         elsif b == UNDERSCORE && clickstr_at?(@pos + 1)
           @pos += 1
           @pending << next_char
@@ -2116,7 +2235,32 @@ module NScr
     def english_line?
       i = 0
       i += 1 while i < @len && (@src.getbyte(i) == SPACE || @src.getbyte(i) == TAB)
-      @src.getbyte(i) == BACKQUOTE
+      @src.getbyte(i) == BACKQUOTE || (@ponscripter && @src.getbyte(i) == CARET)
+    end
+
+    # A `~...~` block of styles, none of them drawn; `~~` is a tilde.
+    def skip_tags
+      @pos += 1
+      if peek == TILDE
+        @pending << next_char
+        return
+      end
+      @pos += 1 while @pos < @len && @src.getbyte(@pos) != TILDE
+      @pos += 1
+    end
+
+    # A `^...^` string without its style blocks.
+    def untagged(s)
+      out = ""
+      inside = false
+      NScr.utf8_chars(s).each do |ch|
+        if ch == "~"
+          inside = !inside
+        elsif !inside
+          out += ch
+        end
+      end
+      out
     end
 
     # At the start of a word that would cross the edge, starts the next row; a
@@ -2911,7 +3055,8 @@ module NScr
 
     def cmd_dwave(looped)
       channel = sound_channel
-      comma!
+      # Ponscripter lets the comma be left out
+      comma!  unless @ponscripter && !comma?
       @ops << [:se, channel, str_expr, looped]
     end
 

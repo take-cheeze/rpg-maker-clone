@@ -436,6 +436,41 @@ assert "fileexist is 0 for a missing file, and spstr shows and hides sprites" do
   assert_equal [[3, false]], ops.select { |op| op[0] == :vsp }.map { |op| [op[1], op[2]] }
 end
 
+assert "gettag reads the tag before a line under pretextgosub" do
+  _, texts, _ = nscr_play("*define\ngame\n*start\npretextgosub *t\n[Mai/3]Hi@\n`Ho@\nend\n" \
+                          "*t\ngettag $1,%2\nreturn\n", [])
+  assert_equal 2, texts.size
+  interp, = nscr_play("*define\ngame\n*start\npretextgosub *t\n[Mai/3]Hi@\nend\n*t\ngettag $1,%2\nreturn\n", [])
+  assert_equal "Mai", interp.str(1)
+  assert_equal 3, interp.num(2)
+  assert_equal false, texts.join.include?("[")
+end
+
+assert "allsphide hides the shown sprites until allspresume" do
+  _, _, ops = nscr_play("*define\ngame\n*start\nlsp 1,\"a.png\"\nlsph 2,\"b.png\"\nallsphide\nallspresume\nend\n", [])
+  assert_equal [[1, false], [1, true]], ops.select { |op| op[0] == :vsp }.map { |op| [op[1], op[2]] }
+end
+
+assert "a .utf script is read as Ponscripter's text and pixel windows" do
+  script = NScr::Script.new("*define\ngame\n*start\n" \
+                            "h_defwindow \"w\",10,20,210,120,20,0,5,#000000,0,0,639,479\nh_usewindow \"w\"\n" \
+                            "h_centreline ^ab\n^~c3~ab~d~^\\\nselect ^~i~Go~i~^,*out\n*out\nend\n", ["0.utf"])
+  interp = NScr::Interpreter.new(script)
+  wait = interp.run
+  chars = interp.ops.select { |op| op[0] == :char }
+  assert_equal ["a", "b"], chars.map { |op| op[3] }
+  assert_equal [100, 20], [chars[0][1], chars[0][2]]
+  assert_equal "ab", wait[1]
+  interp.resume
+  assert_equal "Go", interp.run[1][0][2]
+  assert_equal [], interp.errors
+end
+
+assert "erasetextwindow tells the screen whether effects hide the window" do
+  _, _, ops = nscr_play("*define\ngame\n*start\nerasetextwindow 0\nend\n", [])
+  assert_equal [[:erasetextwindow, false]], ops.select { |op| op[0] == :erasetextwindow }
+end
+
 assert "trap2 catches clicks only while skipping" do
   interp = NScr::Interpreter.new(NScr::Script.new(NSCR_GAME + "language english\nlr_trap2 *out\ndelay 100\n*out\nend\n"))
   assert_equal :delay, interp.run[0]
