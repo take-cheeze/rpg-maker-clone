@@ -1059,6 +1059,14 @@ class NScripter
       draw_page(@page)
     end
 
+    # [width, height, cells], or nil without such a sprite.
+    def sprite_size(no, second)
+      sprite = second ? @sprites2[no] : (@sprites[no] || [nil])[0]
+      return nil if sprite.nil?
+      rect = sprite.src_rect
+      [rect.width, rect.height, sprite.bitmap.width / rect.width]
+    end
+
     def show_text(on)
       @back.visible = on
       @text.visible = on
@@ -1555,14 +1563,6 @@ class NScripter
       sprite.visible = visible
       @sprites[no] = [sprite, cells]
       $stderr.puts "[NSCR-LSP] #{no} #{spec} #{image.width / cells}x#{image.height} at #{x},#{y}"
-    end
-
-    # [width, height, cells], or nil without such a sprite.
-    def sprite_size(no, second)
-      sprite = second ? @sprites2[no] : (@sprites[no] || [nil])[0]
-      return nil if sprite.nil?
-      rect = sprite.src_rect
-      [rect.width, rect.height, sprite.bitmap.width / rect.width]
     end
 
     # v: [spec, x, y, scale x, scale y, angle, alpha, blend, shown] of lsp2.
