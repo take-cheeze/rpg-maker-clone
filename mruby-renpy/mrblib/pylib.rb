@@ -75,6 +75,7 @@ module Renpy
                datetime.date datetime.datetime datetime.timedelta datetime.date.today datetime.datetime.now
                datetime.datetime.today os.path.join os.path.basename os.path.dirname os.path.split
                os.path.splitext os.path.exists os.path.isfile os.path.isdir os.path.normpath os.getenv
+               shutil.copy shutil.copy2 shutil.copyfile shutil.move
                renpy.error renpy.python.py_eval renpy.seen_label
                time.time time.monotonic renpy.Render renpy.render renpy.version renpy.list_files renpy.redraw renpy.timeout
                renpy.restart_interaction renpy.register_statement renpy.register_shader renpy.curry renpy.IgnoreEvent ui.adjustment Solid MouseDisplayable Null achievement.has achievement.sync].freeze
@@ -345,6 +346,7 @@ module Renpy
       when "re" then re_call(name[3..], args, kw, store)
       when "datetime" then datetime_call(name[9..], args, kw)
       when "os" then os_call(name[3..], args)
+      when "shutil" then shutil_call(name[7..], args)
       when "time"
         Expr.want_args(name, args, 0, 0)
         Time.now.to_f
@@ -1097,6 +1099,43 @@ module Renpy
       end
       out = (p.start_with?("/") ? "/" : "") + parts.join("/")
       out.empty? ? "." : out
+    end
+
+    # shutil's copies and moves, of the game's files to its own directory.
+    def self.shutil_call(fn, args)
+      Expr.want_args("shutil.#{fn}", args, 2, 2)
+      from, to = args.map { |p| own_path(p, fn) }
+      data = File.file?(from) ? File.open(from, "rb") { |f| f.read } : nil
+      if data.nil? && fn != "move" && from.start_with?("#{game_dir}/")
+        data = StdLib.file_data(@project, from[(game_dir.size + 1)..])
+      end
+      raise ExprError, "FileNotFoundError: #{args[0]}: no such game file" if data.nil?
+      if File.directory?(to)
+        raise ExprError, "IsADirectoryError: #{args[1]}" if fn == "copyfile"
+        to = "#{to}/#{from.split('/')[-1]}"
+      end
+      raise ExprError, "OSError: #{args[0]} and #{args[1]} are the same file" if from == to && fn != "move"
+      return args[1] if from == to
+      begin
+        File.open(to, "wb") { |f| f.write(data) }
+        File.delete(from) if fn == "move"
+      # StandardError: this mruby build defines no SystemCallError (CI).
+      rescue StandardError => e
+        raise ExprError, "OSError: shutil.#{fn} to #{args[1]}: #{e.message}"
+      end
+      $stderr.puts "[RENPY-PY] shutil.#{fn}: #{from} -> #{to}"
+      to
+    end
+
+    # p under the base directory; any other path is refused.
+    def self.own_path(p, fn)
+      raise ExprError, "TypeError: expected str, not #{Expr.type_name(p)}" unless p.is_a?(String)
+      raise UnsupportedCall, "shutil.#{fn}(#{Expr.repr(p)}): no game loaded" if @project.nil?
+      base = normpath(@project.dir)
+      full = normpath(p)
+      full = normpath("#{base}/#{full}") unless full.start_with?("/") || full.start_with?("#{base}/")
+      return full if full.start_with?("#{base}/")
+      raise UnsupportedCall, "shutil.#{fn}(#{Expr.repr(p)}): outside the game's directory"
     end
 
     # exists/isfile/isdir: a path under the base directory, on disk or in an

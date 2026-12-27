@@ -3925,7 +3925,7 @@ Dir.mktmpdir do |tmp|
    '[RENPY-SCREEN] main_menu pick "Start"', "[RENPY-SCREEN] action Start()"].each do |want_line|
     screen_errors.push "main_menu log lacks #{want_line}" unless log.include?(want_line)
   end
-  { "    areapicker:\n" => "main_menu: not drawable (main_menu: areapicker (line 10)); built-in title",
+  { "    webinput:\n" => "main_menu: not drawable (main_menu: webinput (line 10)); built-in title",
     "" => nil }.each do |extra, want_line|
     File.write("#{tmp}/game/screens.rpy", menu_src.sub("Start()", "NullAction()") + extra)
     got = :unset
@@ -6493,6 +6493,165 @@ Dir.mktmpdir do |tmp|
   if errors.empty?
     puts "== rotating slots"
     puts "  ok: autosaves at choices, by count, on leaving and from a game stopped; quick saves; pictures follow their slots"
+  else
+    errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# An autosave at renpy.input, called straight or through functions: loading
+# it runs the whole statement again, from the variables it started with.
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game")
+  File.write("#{tmp}/game/script.rpy", <<~'RPY')
+    default n = 1
+    default names = []
+    init python:
+        def ask(what):
+            return renpy.input(what)
+        def twice():
+            names.append("twice")
+            return ask("Second?")
+    label start:
+        "one"
+        $ n += 1
+        python:
+            n += 10
+            who = renpy.input("First?")
+        "two"
+        $ other = twice()
+        "three"
+        return
+  RPY
+  errors = []
+  want = ->(what, got, expected) { errors.push "#{what}: #{got.inspect}, not #{expected.inspect}" unless got == expected }
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  key = lambda do |k, t = ""|
+    RGSS::Input.key = k
+    RGSS::Input.text = t
+    scene.update
+    RGSS::Input.key = nil
+    RGSS::Input.text = ""
+  end
+  store = -> { scene.instance_variable_get(:@store) }
+  quietly do
+    scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {})
+    key.call(RGSS::Input::C)
+  end
+  want.call("asking", [store.call["n"], scene.instance_variable_get(:@text_input).nil?], [12, false])
+  want.call("an autosave", Renpy::Saves.names(tmp), %w[auto-1])
+  first = Renpy.parse_save(tmp, "auto-1")
+  want.call("before the block", first["vars"].to_h["n"], "2")
+  quietly do
+    key.call(nil, "Ann\n")
+    key.call(RGSS::Input::C)
+  end
+  want.call("the answer", store.call["who"], "Ann")
+  want.call("asking in a function", store.call["names"], ["twice"])
+  want.call("a second autosave", Renpy::Saves.names(tmp), %w[auto-1 auto-2])
+  quietly { scene.send(:load_over, "auto-1") }
+  want.call("loaded", [store.call["names"], scene.instance_variable_get(:@text_input)[0]], [["twice"], "Second?"])
+  quietly { scene.send(:load_over, "auto-2") }
+  want.call("the first loaded", [store.call["n"], scene.instance_variable_get(:@text_input)[0]], [12, "First?"])
+  want.call("a load does not autosave", Renpy::Saves.names(tmp), %w[auto-1 auto-2])
+  before = Renpy::Saves.names(tmp).size
+  quietly do
+    proj2 = Renpy::Project.new(tmp)
+    scene = RenpyVN::PlayScene.new(proj2, proj2.stmts, proj2.labels["start"], -> {})
+    store.call["config.autosave_on_input"] = false
+    key.call(RGSS::Input::C)
+  end
+  want.call("switched off", Renpy::Saves.names(tmp).size, before)
+  if errors.empty?
+    puts "== autosave at an input"
+    puts "  ok: at renpy.input, straight or in a function; a load asks again from the statement's start"
+  else
+    errors.each { |m| warn "  FAIL #{m}" }
+    exit 1
+  end
+end
+
+# areapicker, and shutil inside the game's directory.
+Dir.mktmpdir do |tmp|
+  FileUtils.mkdir_p("#{tmp}/game/sub")
+  File.binwrite("#{tmp}/game/a.txt", "hello\x00")
+  File.write("#{tmp}/game/script.rpy", <<~'RPY')
+    default log = []
+    init python:
+        import shutil
+        def say(kind):
+            def f(v):
+                log.append((kind, v))
+            return f
+        def tries(a, b):
+            try:
+                shutil.copy(a, b)
+                return "ok"
+            except FileNotFoundError:
+                return "missing"
+            except IOError:
+                return "same"
+    screen pick():
+        fixed:
+            pos (100, 100) xysize (200, 100)
+            areapicker:
+                rows 4
+                cols 2
+                position say("at")
+                changed say("changed")
+                finished say("finished")
+                add Solid("#f00")
+        textbutton "end" ypos 300 action Return(1)
+    label start:
+        $ d = config.gamedir
+        $ shutil.copy(d + "/a.txt", d + "/b.txt")
+        $ shutil.copy(d + "/a.txt", d + "/sub")
+        $ shutil.move(d + "/b.txt", d + "/c.txt")
+        $ res = [tries(d + "/none", d + "/x"), tries(d + "/a.txt", d + "/a.txt")]
+        $ shutil.copy(d + "/a.txt", d + "/../../out.txt")
+        call screen pick
+        return
+  RPY
+  errors = []
+  want = ->(what, got, expected) { errors.push "#{what}: #{got.inspect}, not #{expected.inspect}" unless got == expected }
+  proj = Renpy::Project.new(tmp)
+  scene = nil
+  log = quietly { scene = RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["start"], -> {}) }
+  want.call("copied and moved", Dir.glob("**/*.txt", base: "#{tmp}/game").sort, %w[a.txt c.txt sub/a.txt])
+  want.call("the bytes", File.binread("#{tmp}/game/c.txt"), "hello\x00")
+  want.call("what fails", scene.instance_variable_get(:@store)["res"], %w[missing same])
+  want.call("outside", [File.exist?("#{tmp}/../out.txt"), log.include?("outside the game's directory")], [false, true])
+  view = scene.instance_variable_get(:@called)
+  view ||= scene.instance_variables.map { |v| scene.instance_variable_get(v) }.find { |v| v.is_a?(RenpyVN::ScreenView) }
+  frame = lambda do |x, y, down|
+    RGSS::Input.mouse_x = x
+    RGSS::Input.mouse_y = y
+    RGSS::Input.mouse_down = down
+    RenpyVN::Pointer.poll
+    scene.update
+  end
+  box = -> { view.items.select { |it| it.kind == :cdd }.map { |it| [it.x, it.y, it.w, it.h] } }
+  boxes = []
+  quietly do
+    frame.call(400, 400, false)
+    frame.call(110, 110, false)
+    boxes.push(box.call)
+    frame.call(110, 110, true)
+    frame.call(210, 160, true)
+    boxes.push(box.call)
+    frame.call(210, 160, false)
+    frame.call(400, 400, false)
+    boxes.push(box.call)
+  end
+  got = scene.instance_variable_get(:@store)["log"]
+  want.call("the area shown", boxes, [[[100, 100, 50, 50]], [[100, 100, 150, 100]], []])
+  want.call("finished", got.select { |k, _| k == "finished" }.map { |_, v| v.to_a }, [[0, 0, 150, 100]])
+  want.call("changed", got.select { |k, _| k == "changed" }.map { |_, v| v.to_a }, [[0, 0, 50, 50], [0, 0, 150, 100]])
+  want.call("position", got.find { |k, _| k == "at" }&.last&.to_a, [10, 10])
+  if errors.empty?
+    puts "== area picker and shutil"
+    puts "  ok: hover, drag and release on a grid; copy and move inside the game only"
   else
     errors.each { |m| warn "  FAIL #{m}" }
     exit 1

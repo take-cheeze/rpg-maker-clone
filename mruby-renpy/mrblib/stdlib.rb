@@ -1096,6 +1096,10 @@ class RenpyVN
         @screen_call = nil
         view.dispose
       end
+      unless @text_input.nil?
+        [@text_input[2], @text_input[4]].compact.each { |w| w.dispose }
+        @text_input = nil
+      end
       unless @choices_win.nil?
         @choices_win.dispose
         @choices_win = nil

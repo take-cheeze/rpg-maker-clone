@@ -426,7 +426,10 @@ class RenpyVN
       apply_say_screen
       restore_state(state) unless state.nil?
       init_replay(replay)
+      # A load counts as a rollback: what it comes back to does not autosave.
+      @rolling_back = !state.nil?
       advance
+      @rolling_back = false
     end
 
     def update
@@ -1041,12 +1044,17 @@ class RenpyVN
 
     # Saves at the line or menu on screen, so loading shows it again: step
     # has already moved @pc past it, and the last rollback record holds it.
-    def save_shown(slot, extra = nil)
+    # at: another statement's "pc" and "vars" to save instead.
+    def save_shown(slot, extra = nil, at = nil)
       pc = @pc
-      @pc = @rollback.last["pc"] unless @rollback.empty?
+      store = @store
+      from = at || @rollback.last
+      @pc = from["pc"] unless from.nil?
+      @store = store.select { |name, _| @constants[name] || Renpy.unrolled?(name) }.merge(at["vars"].to_h) unless at.nil?
       save_state(slot, extra)
     ensure
       @pc = pc
+      @store = store
     end
 
     def save_state(slot = Renpy::AUTO_SLOT, extra = nil)
@@ -1265,6 +1273,7 @@ class RenpyVN
     # waits pauses the block in @py_task for step to resume. True while it
     # waits.
     def run_block_lines(lines, &body)
+      note_input(lines)
       ruby_task = lambda do
         Renpy::PyTask.new(lines, @store, lambda { |text, scope| python_hook(text, scope) },
                           lambda { |prompt, entry, pw, wn| open_text_input(prompt, entry, pw, wn) },
@@ -1790,6 +1799,7 @@ class RenpyVN
           break
         end
         s = @stmts[@pc]
+        @stmt_pc = @pc
         tl_id = s.tl.nil? ? nil : s.tl[0]
         unless s.tl.nil? || @tl_map.nil?
           # A translation of the group starting here: one say stands in for

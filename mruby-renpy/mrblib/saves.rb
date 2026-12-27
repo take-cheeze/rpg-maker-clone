@@ -9,7 +9,7 @@ module Renpy
 
     # config's values a game has not set.
     CONFIG = { "has_autosave" => true, "has_quicksave" => true, "quicksave_slots" => 10, "autosave_slots" => 10,
-               "autosave_frequency" => 200, "autosave_on_choice" => true, "autosave_on_quit" => true, "autosave_prefix_callback" => nil,
+               "autosave_frequency" => 200, "autosave_on_choice" => true, "autosave_on_input" => true, "autosave_on_quit" => true, "autosave_prefix_callback" => nil,
                "thumbnail_width" => 256,
                "thumbnail_height" => 144, "file_slotname_callback" => nil, "linear_saves_page_size" => nil,
                "has_sync" => false, "file_pages_per_folder" => 100 }.freeze
@@ -213,19 +213,56 @@ class RenpyVN
 
     # quick-1 or auto-1 written, the ones before it moved on. Under a menu the
     # picture is the one taken as it opened.
-    def save_rotated(prefix, count)
+    def save_rotated(prefix, count, at = nil)
       take_screenshot if @prefs.nil? || @shot.nil?
       Renpy::Saves.cycle(@project.dir, prefix, count)
-      save_shown("#{prefix}1")
+      save_shown("#{prefix}1", nil, at)
     end
 
-    # why: the config switch that asks for it, nil when the game itself does.
-    def force_autosave(why = nil)
+    # Before renpy.input asks. The save is of the start of the statement that
+    # asks (note_input): loading runs all of it again.
+    def autosave_at_input
+      at = @input_from
+      @input_from = nil
+      force_autosave("autosave_on_input", at) unless at.nil? || @rolling_back
+    end
+
+    # Keeps the state a python statement that may ask for input starts from.
+    def note_input(lines)
+      @input_from = nil
+      return unless lines.any? { |l| input_words.any? { |w| l[1].include?(w) } }
+      @input_from = { "pc" => @stmt_pc, "vars" => live_vars }
+    end
+
+    # "renpy.input" and the game's functions that come to it.
+    def input_words
+      return @input_words unless @input_words.nil?
+      words = ["renpy.input"]
+      defs = []
+      @stmts.each_with_index do |s, i|
+        m = s.text.to_s.match(/\Adef\s+(\w+)/)
+        next if m.nil?
+        n = i + 1
+        n += 1 while n < @stmts.size && @stmts[n].indent > s.indent
+        defs.push([m[1], @stmts[(i + 1)...n].map { |b| "#{b.who} #{b.text}" }.join("\n")])
+      end
+      found = true
+      while found
+        found = defs.select { |name, body| !words.include?("#{name}(") && words.any? { |w| body.include?(w) } }
+        found.each { |name, _| words.push("#{name}(") }
+        found = !found.empty?
+      end
+      @input_words = words
+    end
+
+    # why: the config switch that asks for it, nil when the game itself does;
+    # at: save_shown's.
+    def force_autosave(why = nil, at = nil)
       @since_autosave = 0
       return unless [why, "has_autosave"].compact.all? { |n| Renpy::Expr.truthy?(Renpy::Saves.config(n)) }
-      return if @probe || !@replay.nil? || @rollback.empty? || !Renpy::Expr.truthy?(@store.fetch("_autosave", true))
+      return if @probe || !@replay.nil? || (at.nil? && @rollback.empty?) || !Renpy::Expr.truthy?(@store.fetch("_autosave", true))
       f = Renpy::Saves.config("autosave_prefix_callback")
-      save_rotated(f.nil? ? "auto-" : Renpy::Python.call_value(f, [], [], @store), Renpy::Saves.config("autosave_slots"))
+      save_rotated(f.nil? ? "auto-" : Renpy::Python.call_value(f, [], [], @store), Renpy::Saves.config("autosave_slots"), at)
     end
 
     # An autosave every config.autosave_frequency lines.

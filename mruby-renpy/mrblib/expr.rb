@@ -4052,12 +4052,13 @@ module Renpy
     # A bare `yield` right side; a parenthesized one is an Expr node.
     YIELD_RHS = /\Ayield\b(.*)\z/m
     # Modules whose names Expr already provides: importing one is a no-op.
-    MODULES = %w[renpy random store itertools math re datetime os os.path time pygame renpy.uguu renpy.gl2.gl2mesh2].freeze
+    MODULES = %w[renpy random store itertools math re datetime os os.path shutil time pygame renpy.uguu renpy.gl2.gl2mesh2].freeze
     # `from renpy.uguu import`: GL's numbers for a shader's GL properties.
     UGUU = { "GL_REPEAT" => 0x2901, "GL_CLAMP_TO_EDGE" => 0x812F, "GL_MIRRORED_REPEAT" => 0x8370 }.freeze
     # The names `from m import` binds, as the builtins "m.name".
     FROM_NAMES = { "random" => %w[randint choice random shuffle uniform randrange sample], "itertools" => %w[islice count],
                    "math" => %w[floor ceil sqrt cos], "datetime" => %w[date datetime timedelta],
+                   "shutil" => %w[copy copy2 copyfile move],
                    "re" => %w[compile match search fullmatch sub subn findall finditer split escape],
                    "os.path" => %w[join basename dirname split splitext exists isfile isdir normpath] }.freeze
     IDENT = /\A[A-Za-z_]\w*\z/
@@ -4070,9 +4071,13 @@ module Renpy
                    "AttributeError" => "Exception", "RuntimeError" => "Exception",
                    "RecursionError" => "RuntimeError", "NotImplementedError" => "RuntimeError",
                    "AssertionError" => "Exception", "StopIteration" => "Exception",
+                   # Python's IOError is OSError itself.
+                   "IOError" => "Exception", "OSError" => "IOError", "FileNotFoundError" => "OSError",
+                   "IsADirectoryError" => "OSError",
                    "GeneratorExit" => "BaseException" }.freeze
     # Which Python exception an evaluation failure is, by its message.
-    EXC_MESSAGES = [[/\AKeyError/, "KeyError"], [/division by zero/, "ZeroDivisionError"],
+    EXC_MESSAGES = [[/\AFileNotFoundError/, "FileNotFoundError"], [/\AIsADirectoryError/, "IsADirectoryError"],
+                    [/\AOSError/, "OSError"], [/\AKeyError/, "KeyError"], [/division by zero/, "ZeroDivisionError"],
                     [/out of range/, "IndexError"], [/is not defined/, "NameError"],
                     [/\AAttributeError/, "AttributeError"], [/recursion depth/, "RecursionError"],
                     [/invalid literal|could not convert|is not in list|empty sequence|empty range|unpack/,

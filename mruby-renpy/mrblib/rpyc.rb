@@ -832,7 +832,7 @@ module Renpy
       "Viewport" => "viewport", "sl2vpgrid" => "vpgrid", "Grid" => "grid", "Side" => "side",
       "Input" => "input", "Timer" => "timer", "OnEvent" => "on", "_key" => "key",
       "Transform" => "transform", "_imagemap" => "imagemap", "_hotspot" => "hotspot",
-      "_hotbar" => "hotbar", "MouseArea" => "mousearea", "Drag" => "drag", "DragGroup" => "draggroup"
+      "_hotbar" => "hotbar", "MouseArea" => "mousearea", "Drag" => "drag", "DragGroup" => "draggroup", "AreaPicker" => "areapicker"
     }.freeze
 
     def sl_word(c)

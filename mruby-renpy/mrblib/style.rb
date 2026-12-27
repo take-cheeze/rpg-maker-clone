@@ -1256,7 +1256,9 @@ class RenpyVN
       init_store
       restore_state(st)
       kept.each { |name, v| @store[name] = v }
+      @rolling_back = true
       advance
+      @rolling_back = false
     end
   end
 end
