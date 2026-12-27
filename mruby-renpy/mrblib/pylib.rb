@@ -1322,6 +1322,19 @@ module Renpy
       held.each { |o| @periodics.push(o) if own_method?(o, "periodic") && @periodics.none? { |p| Python.getattr(p, "__dict__") == Python.getattr(o, "__dict__") } }
     end
 
+    # The tooltip a button's actions give when it has none itself.
+    def self.action_tooltip(src, scope)
+      return nil if src.nil?
+      objs = action_objects(src, scope) || []
+      objs = objs.flat_map { |o| o.cls.name == "ActionList" ? Python.getattr(o, "action") : [o] }
+      objs.each do |o|
+        next unless own_method?(o, "get_tooltip")
+        ok, v = screen_call(Python.getattr(o, "get_tooltip"), [], scope, "#{o.cls.name}.get_tooltip")
+        return v if ok && !v.nil?
+      end
+      nil
+    end
+
     def self.ask(obj, meth, scope)
       ok, v = screen_call(Python.getattr(obj, meth), [], scope, "#{obj.cls.name}.#{meth}")
       ok ? Expr.truthy?(v) : nil

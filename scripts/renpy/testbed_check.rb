@@ -6706,7 +6706,15 @@ end
 Dir.mktmpdir do |tmp|
   FileUtils.mkdir_p("#{tmp}/game")
   File.write("#{tmp}/game/script.rpy", <<~'RPY')
+    transform cut(box):
+        crop box
+        linear .1 crop (box[0], 0, 8, 8)
     init python:
+        class Tipped(Action):
+            def __call__(self):
+                pass
+            def get_tooltip(self):
+                return "from the action"
         log = []
         def say(x):
             renpy.log(x)
@@ -6756,6 +6764,8 @@ Dir.mktmpdir do |tmp|
         text "[zone]" ypos 140
         textbutton "drop" pos (50, 200) action CaptureFocus("dd")
         textbutton "end" ypos 240 action Return(1)
+        textbutton "tip" pos (400, 200) action Tipped() alternate SetVariable("zone", "other")
+        text "tip: [GetTooltip()]"
         viewport:
             id "vp"
             area (0, 300, 100, 50)
@@ -6846,6 +6856,22 @@ Dir.mktmpdir do |tmp|
   end
   under = at.call("drop")
   want.call("mousearea, nearrect and dismiss", got, ["in", "out", [under.x, under.y + under.h], ["item"], "picked", true, true])
+  heard = []
+  quietly do
+    tip = at.call("tip")
+    2.times { frame.call(tip.x + 1, tip.y + 1, false) }
+    heard.push(Renpy::PyLib.tooltip)
+    frame.call(tip.x + 1, tip.y + 1, false, RGSS::Input::B)
+    heard.push(Renpy::PyRef.store["zone"])
+    off = at.call("toggle")
+    2.times { frame.call(off.x + 1, off.y + 1, false) }
+    heard.push(Renpy::PyLib.tooltip)
+  end
+  want.call("an action's tooltip and an alternate", heard, ["from the action", "other", nil])
+  cut = Renpy::ATL.new(Renpy::ATL.bind(proj.transforms["cut"], [[1, 2, 3, 4]], {}, "cut"), "cut", 1280, 720, 20, 20).advance(0.0)
+  crops = [cut.sprite.last]
+  crops.push(cut.advance(0.2).sprite.last)
+  want.call("a crop by argument", crops, [[1, 2, 3, 4], [1, 0, 8, 8]])
   spots = []
   map = ->(*) { [at.call("map").x, at.call("map").y] }
   quietly do

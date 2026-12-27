@@ -1190,7 +1190,7 @@
   `show layer master at t` and `camera at t` (or an ATL block) move, zoom,
   turn, fade, colour, shade, blur and blend the background and sprites, `show layer screens` the drawn
   screens (pointer hits stay put); they are kept in saves and rollback.
-  Other layers are logged.
+  Other layers take them too.
   The desktop program built with FFmpeg plays video (RPG Maker 2000/2003's
   Play Movie too, over the map with its sound): a `Movie(play=...)`
   image (looping unless `loop=False`, at `size=` or its own size, its sound

@@ -1128,6 +1128,10 @@ class RenpyVN
     def overlay_input
       overlay_hover if Pointer.moved?
       return overlay_click if Pointer.click?
+      pick_views.reverse_each do |v|
+        other = v.alternate_item
+        return overlay_run(v, other) unless other.nil?
+      end
       return false unless @choices_win.nil?
       dir = RGSS::Input.trigger?(RGSS::Input::LEFT) ? -1 : (RGSS::Input.trigger?(RGSS::Input::RIGHT) ? 1 : 0)
       unless dir.zero?

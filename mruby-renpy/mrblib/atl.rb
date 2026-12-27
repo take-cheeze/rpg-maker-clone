@@ -916,10 +916,8 @@ module Renpy
           pairs.push([name, nil])
         elsif name == "crop"
           m = arg.match(/\A\(\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*,\s*([^,\s]+)\s*\)\z/)
-          return nil if m.nil?
-          q = [m[1], m[2], m[3], m[4]].map { |c| number(c) }
-          return nil if q.any? { |c| c.nil? }
-          pairs.push(["crop", q])
+          q = m.nil? ? [nil] : [m[1], m[2], m[3], m[4]].map { |c| number(c) }
+          pairs.push(["crop", q.any?(&:nil?) ? [:mexpr, arg] : q])
         elsif name == "subpixel" || name == "events"
           # Sub-pixel placement only refines drawing; sprites sit on whole
           # pixels. events: a still takes none either way.
@@ -1499,6 +1497,7 @@ module Renpy
           end
           pairs.each do |p, v|
             if p == "crop"
+              v = crop_of(v)
               @crop = v.nil? ? nil : crop_px(v)
             elsif p == "rotate" && v.nil?
               @rotates = false
@@ -2142,6 +2141,17 @@ module Renpy
       f.abs < 0.000001 ? [:px, px] : [:both, px, f]
     end
 
+    # A crop that is not written out, by its value now; nil: the whole image.
+    def crop_of(v)
+      return v unless v.is_a?(Array) && v[0] == :mexpr
+      scope = (PyRef.store || {}).dup
+      (v[2] || {}).each { |k, x| scope[k] = x }
+      q = Expr.value(v[1], scope)
+      return q if q.nil? || (q.is_a?(Array) && q.size == 4 && q.all? { |n| n.is_a?(Numeric) })
+      $stderr.puts "[RENPY-ATL] #{@label}: crop #{v[1]} is no (x, y, width, height); not applied"
+      nil
+    end
+
     # A Float is a fraction of the image (crop_relative False: pixels), an
     # Integer pixels.
     def crop_px(q)
@@ -2196,7 +2206,8 @@ module Renpy
         end
         if p == "crop"
           # From the last crop, else the whole image.
-          th[:crop] = [@crop || [0, 0, *tiled], crop_px(v)]
+          v = crop_of(v)
+          th[:crop] = [@crop || [0, 0, *tiled], v.nil? ? [0, 0, *tiled] : crop_px(v)]
           next
         end
         set_prop(p, v)

@@ -558,6 +558,13 @@ class RenpyVN
       !@held.nil?
     end
 
+    # `alternate` of what the pointer is on. The right button comes as Cancel.
+    def alternate_item
+      return nil unless Pointer.active? && RGSS::Input.trigger?(RGSS::Input::B)
+      it = @items.reverse.find { |o| o.props.key?("alternate") && over?(o) }
+      it.nil? ? nil : Renpy::ScreenItem.new(:alternate, 0, 0, 0, 0, "", it.props["alternate"], it.scope, {}, nil)
+    end
+
     # The click a `dismiss` takes: one on nothing above it.
     def dismiss_item
       it = @items.reverse.find { |o| o.kind == :dismiss }

@@ -1850,6 +1850,8 @@ class RenpyVN
       typed = type_text(RGSS::Input.text)
       return typed if typed.is_a?(Renpy::ScreenItem)
       return nil if typed
+      other = alternate_item
+      return other unless other.nil?
       r = drag_input
       return r.is_a?(Renpy::ScreenItem) ? r : nil unless r.nil?
       return nil if drag_viewport || wheel(RGSS::Input.scroll_y)
@@ -1964,7 +1966,8 @@ class RenpyVN
         end
         src = it.nil? ? nil : it.props["hovered"]
         fired = Renpy::ScreenItem.new(:hover, 0, 0, 0, 0, "", src, it.scope, {}, nil) unless src.nil?
-        tell_tooltip(it) unless it.nil? && was[1].props["tooltip"].nil?
+        tip = it.nil? && was[2].nil? ? nil : tell_tooltip(it)
+        @told.push(tip) unless it.nil?
       end
       refresh(@store) if @reads_tip && @tip_seen != Renpy::PyLib.tooltip
       @tip_seen = Renpy::PyLib.tooltip
@@ -1974,10 +1977,12 @@ class RenpyVN
     def tell_tooltip(it)
       src = it.nil? ? nil : it.props["tooltip"]
       v = src.nil? ? nil : Renpy::Expr.value(src, it.scope)
+      v = Renpy::PyLib.action_tooltip(it.action, it.scope) if src.nil? && !it.nil?
       Renpy::PyLib.tooltip = v
-      return if v.nil?
+      return nil if v.nil?
       Renpy::PyLib.last_tooltip = v
       Renpy::PyLib.focus_rects["tooltip"] = shown_rect(it)
+      v
     end
 
     # Moves each animating bar (Renpy.screen_animated_bar) a frame on and
@@ -2118,7 +2123,7 @@ class RenpyVN
     end
 
     def dispose
-      tell_tooltip(nil) unless @told.nil? || @told[1].props["tooltip"].nil?
+      tell_tooltip(nil) unless @told.nil? || @told[2].nil?
       Renpy::PyLib.views.delete(self)
       drop_sprites
       @groups = nil
