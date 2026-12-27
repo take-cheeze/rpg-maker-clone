@@ -25,6 +25,9 @@ void rpg_maker_init_rpgxp_gem(mrb_state* M);
 #ifdef GEM_TEST_INIT
 void GEM_TEST_INIT(mrb_state* M);
 #endif
+#ifdef GEM_TEST_INIT_DECLS
+GEM_TEST_INIT_DECLS
+#endif
 }
 
 static mrb_value body(mrb_state* M, void* data) {
@@ -36,6 +39,9 @@ static mrb_value body(mrb_state* M, void* data) {
   mrb_mruby_nscr_gem_init(M);
 #ifdef GEM_TEST_INIT
   GEM_TEST_INIT(M);
+#endif
+#ifdef GEM_TEST_INIT_CALLS
+  GEM_TEST_INIT_CALLS
 #endif
 #ifdef GEM_TEST_XP
   rpg_maker_init_rpgxp_gem(M);

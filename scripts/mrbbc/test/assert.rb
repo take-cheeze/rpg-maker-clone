@@ -9,9 +9,20 @@ $mt_ko = 0
 $mt_crash = 0
 $mt_skip = 0
 $mt_warn = 0
+$mt_any_fail = false
 # one frame per open `assert`: [name, failures, assertion count]
 $mt_frames = []
 $mt_report = []
+
+def mt_reset
+  $mt_ok = 0
+  $mt_ko = 0
+  $mt_crash = 0
+  $mt_skip = 0
+  $mt_warn = 0
+  $mt_frames.clear
+  $mt_report.clear
+end
 
 class MRubyTestSkip < NotImplementedError; end
 
@@ -170,9 +181,20 @@ rescue Exception => e # rubocop:disable Lint/RescueException -- any raise fails 
 end
 
 # Prints the results (mruby's report format) and, with finish, ends the program: status 0 when nothing failed or crashed.
+# Without finish (a combined multi-gem binary), records any failure and resets counters for the next gem.
 def mt_report(gem, finish = true)
   $mt_report.each { |line| puts line }
   puts "#{gem} on mrbbc: Total: #{$mt_ok + $mt_ko + $mt_crash + $mt_warn + $mt_skip} OK: #{$mt_ok} KO: #{$mt_ko} " \
        "Crash: #{$mt_crash} Warning: #{$mt_warn} Skip: #{$mt_skip}"
-  exit($mt_ko.zero? && $mt_crash.zero? && $mt_ok.positive?) if finish
+  failed = $mt_ko.positive? || $mt_crash.positive? || $mt_ok.zero?
+  $mt_any_fail = true if failed
+  if finish
+    exit(!$mt_any_fail)
+  else
+    mt_reset
+  end
+end
+
+def mt_finish
+  exit(!$mt_any_fail)
 end

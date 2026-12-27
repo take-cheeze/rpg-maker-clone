@@ -9,8 +9,7 @@ Every engine runs on nfcxx's `mrbbc` runtime ([mrbbc.md](mrbbc.md)); no job buil
 
 | Job | What it covers |
 | --- | --- |
-| `build` | the desktop binary (`cmake -S . -B build` under `bundle exec`: mrbc_rb reads the bundle's prism), CTest without the gem tests, and every engine's smokes on that binary: RPG2000/2003 (boot, battle, allocation regression), RPG XP (script host, battle, save; two games), RGSSAD packed assets, MV and MZ (every `--mv_*` and `MZ_MODE` pass), Ren'Py (boot, choice, refusal, rpyc, continue), NScripter, U2U and WOLF RPG Editor; pre-commit |
-| `mruby-test` | every gem's unit tests (`mruby-*/test`) compiled by mrbbc with its engine's world (`scripts/mrbbc/gem_test.rb`, CTest's `mruby_test`) |
+| `build` | the desktop binary (`cmake -S . -B build` under `bundle exec`: mrbc_rb reads the bundle's prism), CTest including the combined `mruby_test` gem suite (`scripts/mrbbc/gem_test.rb`), and every engine's smokes on that binary: RPG2000/2003 (boot, battle, allocation regression), RPG XP (script host, battle, save; two games), RGSSAD packed assets, MV and MZ (every `--mv_*` and `MZ_MODE` pass), Ren'Py (boot, choice, refusal, rpyc, continue), NScripter, U2U and WOLF RPG Editor; pre-commit |
 | `dll-hosts` | the emulator for games' Windows DLLs, interpreted and translated ahead of time (`tools/dynrpg-emu/test.bash`, `tools/rgss-dll-host/test.bash`) |
 | `ruby-checks` | the CRuby-hosted checks over `mruby-*/mrblib` and the repository's scripts, and the Ruby coverage report |
 | `wasm` | the browser page: the JSPI build, the Asyncify fallback (`asyncify/`) and the XP / VX script compiler (`xp-tools.*`), the 25 MiB per-file check, and each engine's game in headless Chrome (three chains of smokes at once). A pull request skips the Asyncify build and its smokes. Its artifact is what `deploy-pages` and `preview-cloudflare` publish |
@@ -51,7 +50,7 @@ continue to select their backend through SDL's usual configuration.
 The binary picks the engine from the game. RPG Maker XP, VX and VX Ace run an engine compiled ahead of time, and the
 game's own scripts are compiled when the game starts and run in nfcxx's nfcast-rb, by the two programs in `xp-tools/`
 next to the binary (copy that directory along with it); it needs no Ruby. A gem test the runtime cannot pass yet is
-listed in `scripts/mrbbc/test/known_failures.txt`; `mruby-test` fails on any other failure and on a listed test that
+listed in `scripts/mrbbc/test/known_failures.txt`; `mruby_test` fails on any other failure and on a listed test that
 passes.
 
 ## Device jobs
@@ -106,7 +105,7 @@ owner has to turn the protection on** (Settings, not code):
 
 1. **Preferred: a merge queue.** Settings, Rules, Rulesets (or Branches, branch
    protection rule for `master`): enable **Require merge queue**. Keep the
-   required status checks (at least `build`, `mruby-test`, `ruby-checks` and `wasm`) and
+   required status checks (at least `build`, `ruby-checks` and `wasm`) and
    set a build concurrency of 1 to 3. The queue then runs this workflow on each
    PR merged onto the current `master` and the PRs ahead of it, and merges only
    on success. Auto-merge keeps working: it enqueues the PR.

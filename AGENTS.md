@@ -80,7 +80,7 @@ checked out here as the `3rd/nfcxx` submodule. There is no mruby VM in this repo
 The Ruby here runs on nfcxx's mrbbc runtime, which implements the methods of mruby's core classes and core gems
 (`Array#-`, `Integer#zero?`, ...) as builtins. If your Ruby uses such a method, **do not hand-roll a workaround**
 (e.g. `reject`/`==` instead of `-`/`zero?`) — use the real method. A method the runtime lacks shows up as an
-`undefined method` in the gem tests (`mruby-test` job, `scripts/mrbbc/gem_test.rb`): add it to the runtime in an nfcxx
+`undefined method` in the gem tests (`build` job's `mruby_test`, `scripts/mrbbc/gem_test.rb`): add it to the runtime in an nfcxx
 PR instead of avoiding it here.
 
 ### `mrb_int` is 32-bit on the cross targets — keep bignums out of C conversions

@@ -132,15 +132,64 @@ link = lambda do |exe, objs, lib|
   run!(cxx, '-rdynamic', '-o', exe, *objs, '-Wl,--whole-archive', lib, '-Wl,--no-whole-archive', *libs, '-ldl',
        '-lpthread')
 end
-# Builds GEM's test program. Returns the command that runs it.
-build = lambda do |gem|
-  dir = File.join(out, gem)
+# Compiles and links one closed-world mrbbc test executable for +srcs+ and +test_natives+.
+compile_closed = lambda do |dir, srcs, test_natives, init_flags|
   FileUtils.mkdir_p(dir)
+  exe = File.join(dir, 'test')
+  program = File.join(dir, 'test.rb')
+  text = srcs.map { |p| "#{p}\n#{File.read(p)}" }.join
+  inputs = srcs + test_natives + [main_src, archive, lower, __FILE__]
+  return [exe] if File.exist?(exe) && File.exist?(program) && File.read(program) == text &&
+                  inputs.all? { |p| File.mtime(p) <= File.mtime(exe) }
+
+  File.write(program, text)
+  natives = File.read(File.join(desk_work, 'natives.txt')).split("\n") +
+            test_natives.flat_map { |p| File.read(p).scan(native_name).flatten }
+  # the files as one program, with their positions (as desktop.rb's world)
+  run!(mrbc, '-g', '-o', File.join(dir, 'test.mrb'), *srcs)
+  ir = run!(lower, '--value=8', '--pointer=8', '--source-positions', '--sym-names', *natives.uniq.map { |n| "--native-method=#{n}" },
+            File.join(dir, 'test.mrb'))
+  File.write(File.join(dir, 'test.ir'), ir)
+  world_c = File.join(dir, 'world.c')
+  File.write(world_c, run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(dir, 'test.ir')))
+  entry = ->(n) { "closed_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}" }
+  run!(cc, '-std=gnu99', '-O1', '-w', *defines, "-I#{RT}", *ENTRIES.map { |n| "-D#{n}=#{entry.call(n)}" }, '-c', world_c,
+       '-o', File.join(dir, 'world.c.o'))
+  # the program's other symbols stay local: the archive has the XP engine's world
+  run!(ENV.fetch('OBJCOPY', 'objcopy'), *ENTRIES.flat_map { |n| ['--keep-global-symbol', entry.call(n)] },
+       File.join(dir, 'world.c.o'), File.join(dir, 'world.o'))
+  objs = [File.join(dir, 'world.o'), File.join(dir, 'main.o')]
+  run!(cxx, '-std=gnu++17', '-O1', *defines, *init_flags, *includes, '-c', main_src, '-o', objs.last)
+  test_natives.each_with_index do |src, i|
+    if src.end_with?('.c')
+      # mruby_compat's C API is C++: the C file compiles as C++, its functions with C linkage, its mruby headers
+      # included first so that they stay C++
+      wrapper = File.join(dir, "native#{i}.cxx")
+      File.write(wrapper, File.read(src).scan(/^#include <mruby[^>]*>$/).join("\n") +
+                          "\nextern \"C\" {\n#include #{src.inspect}\n}\n")
+      src = wrapper
+    end
+    objs << File.join(dir, "native#{i}.o")
+    run!(cxx, '-std=gnu++17', '-O1', '-w', *defines, *includes, '-c', src, '-o', objs.last)
+  end
+  link.call(exe, objs, archive)
+  [exe]
+end
+
+gem_tests = lambda do |gem|
   # native_py_test.rb tests nfcast-py, which the desktop leaves out (native_py_off.rb); it calls methods only a build
   # with it defines, which a closed world cannot lower
   tests = Dir[File.join(ROOT, gem, 'test/*.rb')].sort.reject { |p| p.end_with?('/mruby-renpy/test/native_py_test.rb') }
   # MRBBC_GEM_TESTS=FILE:FILE runs those files in the gem's world instead (to try one test)
   tests = ENV['MRBBC_GEM_TESTS'].split(':').map { |p| File.expand_path(p) } unless ENV.fetch('MRBBC_GEM_TESTS', '').empty?
+  tests
+end
+
+# Builds GEM's test program. Returns the command that runs it.
+build = lambda do |gem|
+  dir = File.join(out, gem)
+  FileUtils.mkdir_p(dir)
+  tests = gem_tests.call(gem)
   test_natives = Dir[File.join(ROOT, gem, 'test/*.{c,cxx}')].sort
   report = "mt_report(#{gem.inspect})\n"
   exe = File.join(dir, 'test')
@@ -164,62 +213,71 @@ build = lambda do |gem|
     end
     next [exe, *sections]
   end
-  program = File.join(dir, 'test.rb')
   report_rb = File.join(dir, 'report.rb')
   File.write(report_rb, report) unless File.exist?(report_rb) && File.read(report_rb) == report
   srcs = prelude + WORLDS.fetch(gem) + [File.join(__dir__, 'test/assert.rb')] + tests + [report_rb]
-  text = srcs.map { |p| "#{p}\n#{File.read(p)}" }.join
-  inputs = srcs + test_natives + [main_src, archive, lower, __FILE__]
-  next [exe] if File.exist?(exe) && File.exist?(program) && File.read(program) == text &&
-                inputs.all? { |p| File.mtime(p) <= File.mtime(exe) }
-
-  File.write(program, text)
-  natives = File.read(File.join(desk_work, 'natives.txt')).split("\n") +
-            test_natives.flat_map { |p| File.read(p).scan(native_name).flatten }
-  # the files as one program, with their positions (as desktop.rb's world)
-  run!(mrbc, '-g', '-o', File.join(dir, 'test.mrb'), *srcs)
-  ir = run!(lower, '--value=8', '--pointer=8', '--source-positions', '--sym-names', *natives.uniq.map { |n| "--native-method=#{n}" },
-            File.join(dir, 'test.mrb'))
-  File.write(File.join(dir, 'test.ir'), ir)
-  world_c = File.join(dir, 'world.c')
-  File.write(world_c, run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(dir, 'test.ir')))
-  entry = ->(n) { "closed_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}" }
-  run!(cc, '-std=gnu99', '-O1', '-w', *defines, "-I#{RT}", *ENTRIES.map { |n| "-D#{n}=#{entry.call(n)}" }, '-c', world_c,
-       '-o', File.join(dir, 'world.c.o'))
-  # the program's other symbols stay local: the archive has the XP engine's world
-  run!(ENV.fetch('OBJCOPY', 'objcopy'), *ENTRIES.flat_map { |n| ['--keep-global-symbol', entry.call(n)] },
-       File.join(dir, 'world.c.o'), File.join(dir, 'world.o'))
-  objs = [File.join(dir, 'world.o'), File.join(dir, 'main.o')]
   init = test_natives.empty? ? [] : ["-DGEM_TEST_INIT=mrb_#{gem.tr('-', '_')}_gem_test"]
-  run!(cxx, '-std=gnu++17', '-O1', *defines, *init, *includes, '-c', main_src, '-o', objs.last)
-  test_natives.each_with_index do |src, i|
-    if src.end_with?('.c')
-      # mruby_compat's C API is C++: the C file compiles as C++, its functions with C linkage, its mruby headers
-      # included first so that they stay C++
-      wrapper = File.join(dir, "native#{i}.cxx")
-      File.write(wrapper, File.read(src).scan(/^#include <mruby[^>]*>$/).join("\n") +
-                          "\nextern \"C\" {\n#include #{src.inspect}\n}\n")
-      src = wrapper
+  compile_closed.call(dir, srcs, test_natives, init)
+end
+
+# Combines all closed-world gems into one mrbbc binary so shared mrblib (mruby-rgss, mruby-lcf, prelude) is lowered,
+# compiled and linked once instead of per gem. MRBBC_COMBINED_TESTS=0 falls back to one binary per gem.
+closed_gems = gems.reject { |g| XP_GEMS.include?(g) }
+xp_gems = gems.select { |g| XP_GEMS.include?(g) }
+combine = closed_gems.size > 1 && ENV.fetch('MRBBC_GEM_TESTS', '').empty? && ENV['MRBBC_COMBINED_TESTS'] != '0'
+
+build_combined = lambda do |cgems|
+  dir = File.join(out, 'combined')
+  FileUtils.mkdir_p(dir)
+  mrblib = []
+  cgems.each { |g| WORLDS.fetch(g).each { |p| mrblib << p unless mrblib.include?(p) } }
+  srcs = prelude + mrblib + [File.join(__dir__, 'test/assert.rb')]
+  test_natives = []
+  init_fns = []
+  cgems.each do |g|
+    marker_rb = File.join(dir, "begin_#{g}.rb")
+    marker = "puts \"=== MT_GEM: #{g} ===\"\n"
+    File.write(marker_rb, marker) unless File.exist?(marker_rb) && File.read(marker_rb) == marker
+    report_rb = File.join(dir, "report_#{g}.rb")
+    report = "mt_report(#{g.inspect}, false)\n"
+    File.write(report_rb, report) unless File.exist?(report_rb) && File.read(report_rb) == report
+    srcs << marker_rb
+    srcs.concat(gem_tests.call(g))
+    srcs << report_rb
+    tn = Dir[File.join(ROOT, g, 'test/*.{c,cxx}')].sort
+    unless tn.empty?
+      test_natives.concat(tn)
+      init_fns << "mrb_#{g.tr('-', '_')}_gem_test"
     end
-    objs << File.join(dir, "native#{i}.o")
-    run!(cxx, '-std=gnu++17', '-O1', '-w', *defines, *includes, '-c', src, '-o', objs.last)
   end
-  link.call(exe, objs, archive)
-  [exe]
+  finish_rb = File.join(dir, 'finish.rb')
+  File.write(finish_rb, "mt_finish\n") unless File.exist?(finish_rb) && File.read(finish_rb) == "mt_finish\n"
+  srcs << finish_rb
+  init_flags = []
+  unless init_fns.empty?
+    hdr = File.join(dir, 'combined_init.h')
+    decls = init_fns.map { |f| "void #{f}(mrb_state* M);" }.join(' ')
+    calls = init_fns.map { |f| "#{f}(M);" }.join(' ')
+    body = "#define GEM_TEST_INIT_DECLS #{decls}\n#define GEM_TEST_INIT_CALLS #{calls}\n"
+    File.write(hdr, body) unless File.exist?(hdr) && File.read(hdr) == body
+    init_flags = ['-include', hdr]
+  end
+  compile_closed.call(dir, srcs, test_natives, init_flags)
 end
 
 # The lowering of one world takes a few GB, so few run at once.
 failures = []
 queue = Queue.new
-gems.each { |g| queue << g }
+queue << :combined if combine
+(combine ? xp_gems : gems).each { |g| queue << g }
 exes = {}
 Array.new([Etc.nprocessors, Integer(ENV.fetch('MRBBC_TEST_JOBS', '3'))].min) do
   Thread.new do
-    while (gem = (queue.pop(true) rescue nil)) # rubocop:disable Style/RescueModifier -- an empty queue ends the worker
+    while (item = (queue.pop(true) rescue nil)) # rubocop:disable Style/RescueModifier -- an empty queue ends the worker
       begin
-        exes[gem] = build.call(gem)
+        exes[item] = item == :combined ? build_combined.call(closed_gems) : build.call(item)
       rescue RuntimeError => e
-        failures << "#{gem}: build failed: #{e.message.lines.first(30).join}"
+        failures << "#{item}: build failed: #{e.message.lines.first(30).join}"
       end
     end
   end
@@ -240,19 +298,37 @@ data_link = File.join(out, 'run/data')
 FileUtils.ln_s(File.join(ROOT, 'data'), data_link) unless File.symlink?(data_link)
 # the XP engine compiles a game's scripts with the desktop's tools (scripts/mrbbc/xp_world.cxx)
 tools = { 'NFCAST_RB_MRBC' => File.join(xp_tools, 'mrbc_rb'), 'NFCAST_RB_LOWER' => File.join(xp_tools, 'mrbbc_lower') }
-gems.each do |gem|
-  next unless exes[gem]
-
-  output, status = Open3.capture2e(tools, *exes[gem], chdir: cwd)
-  puts output
-  output = output.scrub
+check_gem_output = lambda do |gem, output, status|
   unless output.match?(/^#{Regexp.escape(gem)} on mrbbc: Total: /)
     failures << "#{gem}: the program ended before its report (status #{status.exitstatus.inspect})"
-    next
+    return
   end
   failed = output.scan(/^Fail: (.*?)(?: did not load)?$/).flatten.map { |n| section_names[gem].fetch(n, n) }.to_set
   (failed - known[gem]).each { |n| failures << "#{gem}: failed: #{n}" }
   (known[gem] - failed).each { |n| failures << "#{gem}: passes now, take it off known_failures.txt: #{n}" }
+end
+if combine && exes[:combined]
+  output, status = Open3.capture2e(tools, *exes[:combined], chdir: cwd)
+  puts output
+  output = output.scrub
+  sections = {}
+  cur = nil
+  output.each_line do |line|
+    if (m = line.match(/\A=== MT_GEM: (.+) ===\s*\z/))
+      cur = m[1]
+      sections[cur] = +''
+    elsif cur
+      sections[cur] << line
+    end
+  end
+  closed_gems.each { |gem| check_gem_output.call(gem, sections.fetch(gem, ''), status) }
+end
+(combine ? xp_gems : gems).each do |gem|
+  next unless exes[gem]
+
+  output, status = Open3.capture2e(tools, *exes[gem], chdir: cwd)
+  puts output
+  check_gem_output.call(gem, output.scrub, status)
 end
 unless failures.empty?
   warn failures.join("\n")
