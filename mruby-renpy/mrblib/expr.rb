@@ -1204,13 +1204,12 @@ module Renpy
       end
       return PyRef.transition_call(name, args, kwargs) if PyRef::TRANSITION_CALLS.include?(name)
       return PyRef.character_call(name, args, kwargs) if PyRef::CHARACTER_CALLS.include?(name)
-      return nil if NO_EFFECT_CALLS.include?(name) || name.start_with?("build.")
+      # build.* configures distribution packaging.
+      return nil if name.start_with?("build.")
+      lib, f = PyLib.lookup(name, store)
+      return Python.call_value(f, args, kwargs, store) if lib && Python.callable?(f)
       raise UnsupportedCall, "call to #{name}() not supported"
     end
-
-    # Calls with nothing to do in this player, answered None: build.*
-    # configures distribution packaging; a menu ends skipping on its own.
-    NO_EFFECT_CALLS = %w[renpy.choice_for_skipping].freeze
 
     def self.builtin(name, args, store, kwargs)
       return PyLib.call(name, args, kwargs, store) if PyLib.call?(name)
@@ -5103,6 +5102,16 @@ module Renpy
       binds.each { |n, a| locals[n] = Expr.evaluate(a, store) }
       # renpy.pause is True only when the player ended it.
       [run_hooked(text, hook, node[1] == "renpy.pause" ? false : nil)]
+    end
+
+    # A hooked call made through a value (Function(renpy.jump, "x")): its
+    # arguments go to the hook as scratch locals.
+    def self.hook_value(name, args, kwargs, store)
+      locals = {}
+      text = StdLib.call_source(name, args, kwargs, locals)
+      hook = @task.nil? ? nil : @task.hook.call(text, Scope.new(locals, store))
+      raise UnsupportedCall, "call to #{name}() not supported here" if hook.nil?
+      run_hooked(text, hook, name == "renpy.pause" ? false : nil)
     end
 
     def self.hook_arg(a, binds)

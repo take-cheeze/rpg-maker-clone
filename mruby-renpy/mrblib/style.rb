@@ -811,22 +811,9 @@ end
 class RenpyVN
   # ---- The say screen at its own places, the game font and the quick menu.
   class PlayScene
-    QUICK_ACTIONS = (%w[Rollback Skip Preference QuickSave QuickLoad] + Renpy::VOICE_ACTIONS).freeze
     # Properties that place the say screen's `what` text itself; without
     # one the built-in window only takes the screen's window geometry.
     SAY_TEXT_PLACE = %w[xpos ypos pos xalign xcenter xsize xysize xmaximum area].freeze
-
-    # Whether an overlay (quick menu) button can run every action in src.
-    def self.quick_runs?(src)
-      Renpy.screen_actions(src).all? do |name, args|
-        next false if args.nil?
-        case name
-        when "Preference" then Renpy.pref_name?(Renpy.literal_of(args[0].to_s))
-        when "ShowMenu" then %w[save history preferences].include?(Renpy.show_menu_screen(args))
-        else QUICK_ACTIONS.include?(name)
-        end
-      end
-    end
 
     private
 
@@ -1039,7 +1026,7 @@ class RenpyVN
           $stderr.puts "[RENPY-SCREEN] overlay #{n}: no such screen"
           next
         end
-        v = ScreenView.new(@project, osc, @store, false, nil, lambda { |src| PlayScene.quick_runs?(src) })
+        v = ScreenView.new(@project, osc, @store, false, nil, lambda { |src| PlayScene.runs?(src) })
         v.checked = lambda { |src| action_checked?(src) }
         v.visible = false
         @overlays.push(v)
@@ -1064,10 +1051,19 @@ class RenpyVN
       @overlays.each { |v| v.visible = vis }
     end
 
+    # The views whose buttons take input over the game: the shown screens,
+    # then the overlays while they show; a modal one leaves the rest out.
+    def pick_views
+      shown = @screens_shown.values
+      top = shown.rindex { |v| v.modal? }
+      return shown[top..] unless top.nil?
+      @overlay_vis ? shown + @overlays : shown
+    end
+
     # The overlays' buttons in order, as [view, stop] pairs.
     def overlay_stops
       out = []
-      @overlays.each { |v| v.active.each_index { |k| out.push([v, k]) } }
+      pick_views.each { |v| v.active.each_index { |k| out.push([v, k]) } }
       out
     end
 
@@ -1079,18 +1075,36 @@ class RenpyVN
       @overlay_focus = n
       @overlay_keys = keys && !n.nil?
       at = n.nil? ? nil : stops[n]
-      @overlays.each { |v| v.focus = !at.nil? && at[0].equal?(v) ? at[1] : nil }
+      (@screens_shown.values + @overlays).each { |v| v.focus = !at.nil? && at[0].equal?(v) ? at[1] : nil }
     end
 
-    # The quick menu at a line or menu: hovering highlights a button, a
-    # click runs it; at a line LEFT/RIGHT focus a button, confirm runs it
-    # and cancel leaves it. True when it took this frame's input.
+    # The shown screens and the quick menu at a line, pause or menu: hovering
+    # highlights a button, a click runs it; at a line or pause LEFT/RIGHT
+    # focus a button, confirm runs it and cancel leaves it. True when it took
+    # this frame's input, as a modal screen always does.
     def overlay_pick
-      return false if @overlays.empty? || !@history_win.nil? || !@prefs.nil? || !@overlay_vis
-      return false unless @waiting || @choices_win
+      return false if !@history_win.nil? || !@prefs.nil?
+      return false unless @waiting || @choices_win || @pausing
+      views = pick_views
+      return false if views.empty?
+      overlay_key(views) || overlay_input || views[0].modal?
+    end
+
+    # A `key` of a shown screen.
+    def overlay_key(views)
+      views.each do |v|
+        it = v.key_item
+        next if it.nil?
+        overlay_run(v, it)
+        return true
+      end
+      false
+    end
+
+    def overlay_input
       overlay_hover if Pointer.moved?
       return overlay_click if Pointer.click?
-      return false if !@waiting || !@choices_win.nil?
+      return false unless @choices_win.nil?
       dir = RGSS::Input.trigger?(RGSS::Input::LEFT) ? -1 : (RGSS::Input.trigger?(RGSS::Input::RIGHT) ? 1 : 0)
       unless dir.zero?
         n = overlay_stops.size
@@ -1099,7 +1113,7 @@ class RenpyVN
         set_overlay_focus((cur + dir) % n, true)
         return true
       end
-      return false unless @overlay_keys
+      return false unless @overlay_keys && !@overlay_focus.nil?
       if RGSS::Input.trigger?(RGSS::Input::B)
         set_overlay_focus(nil)
         return true
@@ -1112,7 +1126,7 @@ class RenpyVN
     def overlay_hover
       hit = nil
       n = 0
-      @overlays.each do |v|
+      pick_views.each do |v|
         k = v.stop_at_pointer
         hit = n + k unless k.nil?
         n += v.active.size
@@ -1123,12 +1137,12 @@ class RenpyVN
     # A click on an overlay button runs it (one this backend cannot run
     # does nothing); false when no button is under the pointer.
     def overlay_click
-      @overlays.each do |v|
-        v.items.each do |it|
+      pick_views.reverse_each do |v|
+        on = v.active
+        v.items.each_with_index do |it, i|
           next unless (it.kind == :button || it.kind == :imagebutton) && !it.action.nil?
           next unless v.over?(it)
-          return true unless PlayScene.quick_runs?(it.action)
-          return overlay_run(v, it)
+          return on.include?(i) ? overlay_run(v, it) : true
         end
       end
       false
@@ -1136,8 +1150,9 @@ class RenpyVN
 
     def overlay_run(v, it)
       $stderr.puts "[RENPY-SCREEN] #{v.name} pick #{it.text.inspect}"
-      run_screen_item(it, v)
-      v.refresh(@store)
+      ending = run_screen_item(it, v)
+      (@screens_shown.values + @overlays).each { |o| o.refresh(@store) }
+      end_with(ending)
       true
     end
 
@@ -1183,19 +1198,7 @@ class RenpyVN
       end
       $stderr.puts "[RENPY-LOAD] slot=#{Renpy::QUICK_SLOT} pc=#{st['pc']}"
       drop_python("load")
-      @waiting = false
-      @say.visible = false
-      @center.visible = false
-      @side.visible = false unless @side.nil?
-      @say_pages = nil
-      @say_stages = nil
-      @say_wait = nil
-      @reveal_page = nil
-      unless @choices_win.nil?
-        @choices_win.dispose
-        @choices_win = nil
-      end
-      @menu_end = nil
+      drop_line
       clear_shown
       blank_background
       @nvl_lines = []

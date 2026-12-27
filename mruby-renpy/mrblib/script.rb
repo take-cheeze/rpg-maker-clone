@@ -1819,6 +1819,7 @@ module Renpy
       @compiled = []
       @compiled_failed = []
       load_scripts
+      StdLib.add_screens(self)
     end
 
     # A loose file shadows the archives, as in Ren'Py; a name that only an

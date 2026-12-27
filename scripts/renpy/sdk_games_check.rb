@@ -50,7 +50,7 @@ end
 games = args.empty? ? %w[the_question tutorial] : args
 
 mrblib = File.expand_path('../../mruby-renpy/mrblib', __dir__)
-%w[script atl stage expr archive rpyc image layer screen style statement pylib model displayable].each { |f| load File.join(mrblib, "#{f}.rb") }
+%w[script atl stage expr archive rpyc image layer screen style statement pylib stdlib model displayable].each { |f| load File.join(mrblib, "#{f}.rb") }
 load File.join(__dir__, 'rgss_stubs.rb')
 %w[runtime transition controls channel audio native_py].each { |f| load File.join(mrblib, "#{f}.rb") }
 

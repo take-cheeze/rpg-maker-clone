@@ -1,0 +1,806 @@
+# Ren'Py's own Python library: the actions and functions of common/*.rpy a
+# game uses as values, in Python, and the renpy.* calls the engine answers.
+
+module Renpy
+  # What an action's call does to the interaction it runs in: kind :return
+  # (value: the result), :jump or :call (args: [label, positional, keyword]).
+  # Not an ExprError, so a game's `except` does not stop it, as in Ren'Py.
+  class ScreenLeave < StandardError
+    attr_reader :kind, :value
+
+    def initialize(kind, value)
+      super("the interaction ends (#{kind})")
+      @kind = kind
+      @value = value
+    end
+  end
+
+  module StdLib
+    # Actions the interpreter runs from their source (run_screen_action); as
+    # a Python value each is an object that hands its arguments over there.
+    NATIVE = (%w[Return Jump Call Show ShowTransient ToggleScreen Hide NullAction ShowMenu Quit MainMenu Preference Language
+                 Rollback Skip QuickSave QuickLoad] + Action::DATA + VOICE_ACTIONS).freeze
+
+    NATIVE_SOURCE = "
+class NAME(Action, DictEquality):
+    def __init__(self, *args, **kwargs):
+        self.args = args
+        self.kwargs = kwargs
+    def __call__(self):
+        return renpy._run_native('NAME', self.args, self.kwargs)
+    def get_selected(self):
+        return renpy._native_selected('NAME', self.args, self.kwargs)
+    def get_sensitive(self):
+        return renpy._native_sensitive('NAME', self.args, self.kwargs)
+"
+
+    SOURCE = "
+class NoRollback:
+    pass
+
+class DictEquality:
+    def __eq__(self, o):
+        return self is o or (type(self) is type(o) and self.__dict__ == o.__dict__)
+    def __ne__(self, o):
+        return not (self == o)
+    def __hash__(self):
+        rv = 0
+        for v in self.__dict__.values():
+            rv ^= hash(v)
+        return rv
+
+class FieldEquality:
+    equality_fields = []
+    identity_fields = []
+    def __eq__(self, o):
+        if type(self) is not type(o):
+            return False
+        for k in self.equality_fields:
+            if self.__dict__.get(k) != o.__dict__.get(k):
+                return False
+        for k in self.identity_fields:
+            if self.__dict__.get(k) is not o.__dict__.get(k):
+                return False
+        return True
+    def __ne__(self, o):
+        return not (self == o)
+    def __hash__(self):
+        rv = 0
+        for k in self.equality_fields:
+            rv ^= hash(self.__dict__.get(k))
+        return rv
+
+class Play(Action, DictEquality):
+    def __init__(self, channel, file, selected=None, **kwargs):
+        self.channel = channel
+        self.file = file
+        self.kwargs = kwargs
+        self.can_be_selected = renpy.music.is_music(channel) if selected is None else selected
+    def __call__(self):
+        renpy.music.play(self.file, channel=self.channel, **self.kwargs)
+        renpy.restart_interaction()
+    def get_selected(self):
+        return self.can_be_selected and renpy.music.get_playing(self.channel) == self.file
+
+class Queue(Action, DictEquality):
+    def __init__(self, channel, file, **kwargs):
+        self.channel = channel
+        self.file = file
+        self.kwargs = kwargs
+    def __call__(self):
+        renpy.music.queue(self.file, channel=self.channel, **self.kwargs)
+        renpy.restart_interaction()
+
+class Stop(Action, DictEquality):
+    def __init__(self, channel, **kwargs):
+        self.channel = channel
+        self.kwargs = kwargs
+    def __call__(self):
+        renpy.music.stop(channel=self.channel, **self.kwargs)
+        renpy.restart_interaction()
+
+class PauseAudio(Action, DictEquality):
+    def __init__(self, channel, value=True):
+        self.channel = channel
+        self.value = value
+    def __call__(self):
+        value = not renpy.music.get_pause(self.channel) if self.value == 'toggle' else self.value
+        renpy.music.set_pause(value, channel=self.channel)
+        renpy.restart_interaction()
+    def get_selected(self):
+        return self.value != 'toggle' and renpy.music.get_pause(self.channel) == self.value
+
+class SetMixer(Action, DictEquality):
+    def __init__(self, mixer, volume):
+        self.mixer = mixer
+        self.volume = volume
+    def __call__(self):
+        renpy._set_volume(self.mixer, self.volume)
+        renpy.restart_interaction()
+    def get_selected(self):
+        return renpy._get_volume(self.mixer) == self.volume
+
+class SetMute(Action, DictEquality):
+    def __init__(self, mixer, mute):
+        self.mixers = [mixer] if isinstance(mixer, str) else mixer
+        self.mute = mute
+    def __call__(self):
+        for i in self.mixers:
+            renpy._set_mute(i, self.mute)
+        renpy.restart_interaction()
+    def get_selected(self):
+        return all(renpy._get_mute(i) == self.mute for i in self.mixers)
+
+class ToggleMute(Action, DictEquality):
+    def __init__(self, mixer):
+        self.mixers = [mixer] if isinstance(mixer, str) else mixer
+    def __call__(self):
+        mute = not self.get_selected()
+        for i in self.mixers:
+            renpy._set_mute(i, mute)
+        renpy.restart_interaction()
+    def get_selected(self):
+        return all(renpy._get_mute(i) for i in self.mixers)
+
+class Function(Action):
+    update_screens = True
+    def __init__(self, callable, *args, **kwargs):
+        self.callable = callable
+        self.args = args
+        self.update_screens = kwargs.pop('_update_screens', True)
+        self.kwargs = kwargs
+    def __eq__(self, o):
+        return type(self) is type(o) and self.callable == o.callable and self.args == o.args and self.kwargs == o.kwargs
+    def __call__(self):
+        rv = self.callable(*self.args, **self.kwargs)
+        if self.update_screens:
+            renpy.restart_interaction()
+        return rv
+
+class With(Action, DictEquality):
+    def __init__(self, transition):
+        self.transition = transition
+    def __call__(self):
+        renpy.transition(self.transition)
+        renpy.restart_interaction()
+
+class Notify(Action, DictEquality):
+    def __init__(self, message):
+        self.message = message
+    def __call__(self):
+        renpy.notify(self.message)
+
+class OpenURL(Action, DictEquality):
+    def __init__(self, url):
+        self.url = url
+    def __call__(self):
+        renpy.open_url(self.url)
+
+class Confirm(Action, DictEquality):
+    def __init__(self, prompt, yes, no=None, confirm_selected=False, **kwargs):
+        self.prompt = prompt
+        self.yes = yes
+        self.no = no
+        self.confirm_selected = confirm_selected
+        self.kwargs = kwargs
+    def __call__(self):
+        if self.get_selected() and not self.confirm_selected:
+            return renpy.run(self.yes)
+        renpy._ask(self.prompt, self.yes, self.no)
+    def get_sensitive(self):
+        return self.yes is not None and renpy.is_sensitive(self.yes)
+    def get_selected(self):
+        return renpy.is_selected(self.yes)
+
+class SetFieldAction(Action, FieldEquality):
+    def __call__(self):
+        self.write(self.value_to_set())
+        renpy.restart_interaction()
+    def current_value(self):
+        if self.kind == 'Dict':
+            return self.object[self.name]
+        if self.kind == 'Field':
+            return getattr(self.object, self.name)
+        return renpy._get_name(self.kind, self.name)
+    def write(self, value):
+        if self.kind == 'Dict':
+            self.object[self.name] = value
+        elif self.kind == 'Field':
+            setattr(self.object, self.name, value)
+        else:
+            renpy._set_name(self.kind, self.name, value)
+
+class CycleAction(SetFieldAction):
+    equality_fields = ['kind', 'name', 'values', 'loop']
+    identity_fields = ['object']
+    def __init__(self, kind, object, name, values, reverse=False, loop=True):
+        self.kind = kind
+        self.object = object
+        self.name = name
+        self.values = list(values)[::-1] if reverse else list(values)
+        self.loop = loop
+    def value_to_set(self):
+        v = self.current_value()
+        if v not in self.values:
+            return self.values[0]
+        return self.values[(self.values.index(v) + 1) % len(self.values)]
+    def get_sensitive(self):
+        if not self.values:
+            return False
+        return self.loop or self.current_value() != self.values[-1]
+
+class IncrementAction(SetFieldAction):
+    equality_fields = ['kind', 'name', 'amount']
+    identity_fields = ['object']
+    def __init__(self, kind, object, name, amount=1):
+        self.kind = kind
+        self.object = object
+        self.name = name
+        self.amount = amount
+    def value_to_set(self):
+        return self.current_value() + self.amount
+
+def CycleVariable(name, *args, **kwargs):
+    return CycleAction('Variable', None, name, *args, **kwargs)
+
+def CycleScreenVariable(name, *args, **kwargs):
+    return CycleAction('ScreenVariable', None, name, *args, **kwargs)
+
+def CycleLocalVariable(name, *args, **kwargs):
+    return CycleAction('ScreenVariable', None, name, *args, **kwargs)
+
+def CycleField(object, field, *args, **kwargs):
+    return CycleAction('Field', object, field, *args, **kwargs)
+
+def CycleDict(dict, key, *args, **kwargs):
+    return CycleAction('Dict', dict, key, *args, **kwargs)
+
+def IncrementVariable(name, *args, **kwargs):
+    return IncrementAction('Variable', None, name, *args, **kwargs)
+
+def IncrementScreenVariable(name, *args, **kwargs):
+    return IncrementAction('ScreenVariable', None, name, *args, **kwargs)
+
+def IncrementLocalVariable(name, *args, **kwargs):
+    return IncrementAction('ScreenVariable', None, name, *args, **kwargs)
+
+def IncrementField(object, field, *args, **kwargs):
+    return IncrementAction('Field', object, field, *args, **kwargs)
+
+def IncrementDict(dict, key, *args, **kwargs):
+    return IncrementAction('Dict', dict, key, *args, **kwargs)
+
+class ActionList(Action, DictEquality):
+    def __init__(self, action):
+        self.action = action
+    def __call__(self):
+        return renpy.run(self.action)
+    def get_selected(self):
+        return renpy.is_selected(self.action)
+    def get_sensitive(self):
+        return renpy.is_sensitive(self.action)
+
+class SelectedIf(ActionList):
+    def get_selected(self):
+        return self.action if renpy._not_action(self.action) else renpy.is_selected(self.action)
+    def get_sensitive(self):
+        return True if renpy._not_action(self.action) else renpy.is_sensitive(self.action)
+
+class SensitiveIf(ActionList):
+    def get_selected(self):
+        return False if renpy._not_action(self.action) else renpy.is_selected(self.action)
+    def get_sensitive(self):
+        return self.action if renpy._not_action(self.action) else renpy.is_sensitive(self.action)
+
+class InvertSelected(ActionList):
+    def get_selected(self):
+        return not renpy.is_selected(self.action)
+
+def If(expression, true=None, false=None):
+    return true if expression else false
+
+class ScreenDisplayable:
+    def __init__(self, name, scope):
+        self.screen_name = [name]
+        self.scope = scope
+
+class GenericValue(BarValue, FieldEquality):
+    identity_fields = ['object']
+    equality_fields = ['name', 'range', 'max_is_zero', 'style', 'offset', 'step']
+    def setup(self, object, name, range=None, max_is_zero=False, style='bar', offset=0, step=None, action=None, force_step=False, min=None, max=None):
+        if max is not None and min is not None:
+            range = max - min
+            offset = min
+        self.object = object
+        self.name = name
+        self.range = range
+        self.max_is_zero = max_is_zero
+        self.style = style
+        self.offset = offset
+        self.step = step
+        self.action = action
+        self.force_step = force_step
+    def changed(self, value):
+        if self.max_is_zero:
+            value = 0 if value == self.range else value + 1
+        self.set_value(value + self.offset)
+        renpy.restart_interaction()
+        return renpy.run(self.action)
+    def get_adjustment(self):
+        value = self.get_value() - self.offset
+        if self.max_is_zero:
+            value = self.range if value == 0 else value - 1
+        return ui.adjustment(range=self.range, value=value, changed=self.changed, step=self.step)
+    def get_style(self):
+        return self.style, 'v' + self.style
+
+class DictValue(GenericValue):
+    def __init__(self, dict, key, *args, **kwargs):
+        self.setup(dict, key, *args, **kwargs)
+    def get_value(self):
+        return self.object[self.name]
+    def set_value(self, value):
+        self.object[self.name] = value
+
+class FieldValue(GenericValue):
+    def __init__(self, object, field, *args, **kwargs):
+        self.setup(object, field, *args, **kwargs)
+    def get_value(self):
+        return getattr(self.object, self.name)
+    def set_value(self, value):
+        setattr(self.object, self.name, value)
+
+class MixerValue(BarValue, DictEquality):
+    def __init__(self, mixer, step=None, force_step=False):
+        self.mixer = mixer
+        self.step = step
+        self.force_step = force_step
+    def set_volume(self, volume):
+        renpy._set_volume(self.mixer, volume)
+        renpy.restart_interaction()
+    def get_adjustment(self):
+        return ui.adjustment(range=1.0, value=renpy._get_volume(self.mixer), changed=self.set_volume, step=self.step)
+    def get_style(self):
+        return 'slider', 'vslider'
+"
+
+    # The screen renpy.notify shows when the game has none of its own.
+    NOTIFY = "transform _notify_transform:
+    xalign .02 yalign .015
+    on show:
+        alpha 0
+        linear .25 alpha 1.0
+    on hide:
+        linear .5 alpha 0.0
+
+screen notify(message):
+    zorder 100
+    text \"[message!tq]\" at _notify_transform
+    timer 3.25 action Hide('notify')
+"
+
+    # name => [header, body lines] of each class and function above.
+    def self.table
+      return @table unless @table.nil?
+      @table = {}
+      read_source(SOURCE)
+      NATIVE.each { |n| read_source(NATIVE_SOURCE.gsub("NAME", n)) }
+      @table
+    end
+
+    def self.read_source(src)
+      body = nil
+      src.split("\n").each do |line|
+        text = line.strip
+        next if text.empty?
+        if line.start_with?("class ") || line.start_with?("def ")
+          body = []
+          @table[line[/\A\w+ (\w+)/, 1]] = [text, body]
+        else
+          body.push([(line.size - line.lstrip.size) / 4 - 1, text])
+        end
+      end
+    end
+
+    def self.key?(name)
+      table.key?(name)
+    end
+
+    # The class or function called name, made once.
+    def self.value(name)
+      @made = {} if @made.nil?
+      return @made[name] if @made.key?(name)
+      header, body = table[name]
+      Python.run([[0, header]] + body.map { |n, text| [n + 1, text] }, @made)
+      @made[name]
+    end
+
+    # Calls whose work is done elsewhere here (prediction, caches, rollback
+    # marks): answered None.
+    IDLE_CALLS = %w[checkpoint fix_rollback suspend_rollback retain_after_load free_memory predict predict_screen start_predict
+                    stop_predict start_predict_screen stop_predict_screen cache_pin cache_unpin choice_for_skipping
+                    pure const not_const maximum_framerate set_mouse_pos force_full_redraw add_python_directory
+                    clear_keymap_cache set_autoreload].map { |n| "renpy.#{n}" }.freeze
+    # Calls that need no running game.
+    PROJECT_CALLS = %w[has_label has_screen has_image get_all_labels list_images loadable exists open_url log substitute run
+                       is_selected is_sensitive _not_action can_load].map { |n| "renpy.#{n}" }.freeze
+    # Calls the running scene answers (PlayScene#engine_call).
+    SCENE_CALLS = %w[notify get_screen current_screen get_screen_variable set_screen_variable showing get_attributes
+                     get_showing_tags get_skipping is_skipping in_rollback can_rollback block_rollback get_physical_size quit
+                     vibrate save_persistent dynamic invoke_in_new_context end_interaction _run_native _native_selected
+                     _native_sensitive _ask _get_volume _set_volume _get_mute _set_mute _get_name
+                     _set_name].map { |n| "renpy.#{n}" }.freeze
+    # Calls that are statements of the running block (PlayScene#python_hook);
+    # as values (Function(renpy.jump, "x")) they go through its hook.
+    HOOK_CALLS = %w[pause say jump call show hide scene show_screen hide_screen call_screen full_restart transition
+                    with_statement change_language movie_cutscene].map { |n| "renpy.#{n}" }.freeze
+    CALLS = (IDLE_CALLS + PROJECT_CALLS + SCENE_CALLS + HOOK_CALLS).freeze
+
+    def self.call(name, args, kw, store)
+      return nil if IDLE_CALLS.include?(name)
+      return Python.hook_value(name, args, kw, store) if HOOK_CALLS.include?(name)
+      return project_call(name, args, kw, store) if PROJECT_CALLS.include?(name)
+      scene = PyLib.scene
+      return scene.engine_call(name[6..], args, kw, store) unless scene.nil?
+      case name
+      when "renpy.end_interaction" then raise ScreenLeave.new(:return, args[0])
+      when "renpy.invoke_in_new_context" then Python.call_value(args[0], args[1..], kw.to_a, store)
+      when "renpy.quit" then exit
+      when "renpy.get_physical_size" then [RGSS::Graphics.width, RGSS::Graphics.height]
+      when "renpy._get_volume" then Renpy.pref_volume(store, mixer(args[0]))
+      when "renpy._get_mute" then Renpy.pref_muted?(store, mixer(args[0]))
+      when "renpy.in_rollback", "renpy.is_skipping", "renpy.can_rollback", "renpy.showing" then false
+      when "renpy.get_screen", "renpy.current_screen", "renpy.get_skipping", "renpy.get_attributes" then nil
+      else raise UnsupportedCall, "call to #{name}() needs a running game"
+      end
+    end
+
+    def self.mixer(name)
+      name == "sound" ? "sfx" : name.to_s
+    end
+
+    def self.project_call(name, args, kw, store)
+      project = PyLib.project
+      case name
+      when "renpy.run"
+        run(args[0], store)
+      when "renpy.is_selected" then state(args[0], "get_selected", "SelectedIf", store) { |list| list.any? }
+      when "renpy.is_sensitive"
+        !args[0].nil? && state(args[0], "get_sensitive", "SensitiveIf", store) { |list| list.all? }
+      when "renpy._not_action" then !(args[0].is_a?(Array) || Python.callable?(args[0]))
+      when "renpy.substitute" then Renpy.interpolate(args[0].to_s, args[1].is_a?(Hash) ? Scope.new(args[1], store) : store)
+      when "renpy.log" then $stderr.puts("[RENPY-LOG] #{args[0]}")
+      when "renpy.open_url" then $stderr.puts("[RENPY] open_url #{args[0].inspect}: no browser is opened from here")
+      when "renpy.has_label" then !project.nil? && project.labels.key?(args[0])
+      when "renpy.get_all_labels" then project.nil? ? [] : project.labels.keys
+      when "renpy.has_screen" then !project.nil? && project.screens.key?(args[0])
+      when "renpy.can_load"
+        slot = Renpy.file_slot(args[0])
+        !project.nil? && !slot.nil? && !Renpy.parse_save(project.dir, slot).nil?
+      when "renpy.loadable", "renpy.exists"
+        return false if project.nil?
+        dir = args[1] || kw["directory"]
+        file = dir.nil? ? args[0] : "#{dir}/#{args[0]}"
+        PyLib.game_files(project).include?(file)
+      when "renpy.list_images" then image_names(project)
+      when "renpy.has_image"
+        want = args[0].is_a?(Array) ? args[0].join(" ") : args[0].to_s
+        exact = args.size > 1 ? args[1] : kw["exact"]
+        image_names(project).any? { |n| n == want || (!Expr.truthy?(exact) && n.start_with?("#{want} ")) }
+      end
+    end
+
+    def self.image_names(project)
+      return [] if project.nil?
+      return @images[1] if !@images.nil? && @images[0].equal?(project)
+      @images = [project, Renpy.image_names(project).sort]
+      @images[1]
+    end
+
+    # renpy.run: an action or a list of them; the last result that is not
+    # None.
+    def self.run(action, store)
+      return nil if action.nil?
+      return Python.call_value(action, [], [], store) unless action.is_a?(Array)
+      out = nil
+      action.each do |a|
+        r = run(a, store)
+        out = r unless r.nil?
+      end
+      out
+    end
+
+    # An action's get_selected / get_sensitive; one wrapped in `wrapper`
+    # answers for its whole list, else the block folds the answers.
+    def self.state(action, meth, wrapper, store, &fold)
+      unless action.is_a?(Array)
+        return meth == "get_sensitive" unless action.is_a?(PyInstance) && action.cls.find(meth)[0]
+        return Expr.truthy?(Python.call_value(Python.getattr(action, meth), [], [], store))
+      end
+      one = action.find { |a| a.is_a?(PyInstance) && a.cls.name == wrapper }
+      return state(one, meth, wrapper, store, &fold) unless one.nil?
+      fold.call(action.map { |a| state(a, meth, wrapper, store, &fold) })
+    end
+
+    # Adds the screens Ren'Py has of its own to a game without them.
+    def self.add_screens(project)
+      return if project.screens.key?("notify")
+      sc = Renpy::Script.parse(NOTIFY, "<notify>")
+      project.screens["notify"] = sc.screens["notify"]
+      sc.transforms.each { |name, t| project.transforms[name] = t unless project.transforms.key?(name) }
+    end
+
+    # The source of a call of name with these values: a value with no
+    # literal of its own is a scratch name in locals.
+    def self.call_source(name, args, kw, locals)
+      parts = args.map { |v| arg_source(v, locals) }
+      kw.each { |k, v| parts.push("#{k}=#{arg_source(v, locals)}") }
+      "#{name}(#{parts.join(', ')})"
+    end
+
+    def self.arg_source(v, locals)
+      return Expr.repr(v) if v.is_a?(String) || v.is_a?(Integer) || v.nil? || v == true || v == false
+      return v.name if v.is_a?(PyRef) && v.kind == :transition
+      n = "_renpy_arg#{locals.size}"
+      locals[n] = v
+      n
+    end
+  end
+end
+
+class RenpyVN
+  class PlayScene
+    # A renpy.* call the running game answers (StdLib::SCENE_CALLS).
+    def engine_call(name, args, kw, store)
+      case name
+      when "notify"
+        show_screen("notify", nil, [[], { "message" => Renpy.interpolate(args[0].to_s, @store) }])
+        nil
+      when "get_screen"
+        names = args[0].is_a?(Array) ? args[0] : [args[0]]
+        hit = names.find { |n| @screens_shown.key?(n) || (!@screen_call.nil? && @screen_call.name == n) }
+        hit.nil? ? nil : screen_object(@screens_shown[hit] || @screen_call)
+      when "current_screen" then screen_object(@action_view || @screen_call)
+      when "get_screen_variable" then variable_view(args[1] || kw["screen"])&.locals.to_h[args[0]]
+      when "set_screen_variable"
+        v = variable_view(args[2] || kw["screen"])
+        return nil if v.nil?
+        v.locals[args[0]] = args[1]
+        v.refresh(@store)
+        nil
+      when "showing"
+        want = args[0].is_a?(Array) ? args[0] : args[0].to_s.split
+        have = shown_name(want[0]).to_s.split
+        !want.empty? && have[0, want.size] == want
+      when "get_attributes"
+        have = shown_name(args[0].to_s)
+        have.nil? ? args[2] || kw["if_hidden"] : have.split[1..]
+      when "get_showing_tags" then @shown.keys
+      when "get_skipping" then skipping_now? ? "slow" : nil
+      when "is_skipping" then skipping_now?
+      when "in_rollback" then false
+      when "can_rollback" then @rollback.size > 1
+      when "block_rollback"
+        @rollback.clear
+        nil
+      when "get_physical_size" then [RGSS::Graphics.width, RGSS::Graphics.height]
+      when "quit" then exit
+      when "vibrate"
+        $stderr.puts "[RENPY] vibrate(#{Renpy::Expr.repr(args[0])}): nothing here vibrates"
+      when "save_persistent"
+        Renpy.save_persistent(@project.dir, @store)
+        nil
+      when "dynamic"
+        args.each { |n| bind_param(n, @store[n]) }
+        kw.each { |n, v| bind_param(n, v) }
+        nil
+      when "invoke_in_new_context" then Renpy::Python.call_value(args[0], args[1..], kw.to_a, store)
+      when "end_interaction" then raise Renpy::ScreenLeave.new(:return, args[0])
+      when "_run_native" then run_native(args[0], args[1], args[2])
+      when "_native_selected", "_native_sensitive" then native_state(name, args[0], args[1], args[2])
+      when "_ask" then ask_action(args[0], args[1], args[2], store)
+      when "_get_volume" then Renpy.pref_volume(@store, Renpy::StdLib.mixer(args[0]))
+      when "_get_mute" then Renpy.pref_muted?(@store, Renpy::StdLib.mixer(args[0]))
+      when "_set_volume"
+        Renpy.set_pref_volume(@store, @project.dir, Renpy::StdLib.mixer(args[0]), args[1])
+        follow_music_volume
+        nil
+      when "_set_mute"
+        Renpy.set_pref_mute(@store, @project.dir, [Renpy::StdLib.mixer(args[0])], Renpy::Expr.truthy?(args[1]))
+        follow_music_volume
+        nil
+      when "_get_name" then Renpy::Action.read(args[0], [Renpy::Expr.repr(args[1])], @store, @store, action_locals)
+      when "_set_name"
+        Renpy::Action.write(args[0], [Renpy::Expr.repr(args[1])], @store, @store, action_locals, args[2])
+        @constants.delete(args[1])
+        nil
+      end
+    end
+
+    private
+
+    def screen_object(view)
+      return nil if view.nil?
+      Renpy::Python.instantiate(Renpy::StdLib.value("ScreenDisplayable"), [view.name, view.locals], [], @store)
+    end
+
+    # The view a screen variable call means: the named one, else the one
+    # whose action runs.
+    def variable_view(name)
+      return @action_view || @screen_call if name.nil?
+      return @screen_call if !@screen_call.nil? && @screen_call.name == name
+      @screens_shown[name]
+    end
+
+    def action_locals
+      v = @action_view || @screen_call
+      v.nil? ? {} : v.locals
+    end
+
+    def skipping_now?
+      @skip_on == true || RGSS::Input.press?(RGSS::Input::CTRL)
+    end
+
+    # A NATIVE action called as an object: run from source, and what it does
+    # to the interaction raised past the Python that called it.
+    def run_native(name, args, kw)
+      locals = {}
+      src = Renpy::StdLib.call_source(name, args, kw, locals)
+      call = Renpy.screen_actions(src)[0]
+      ending = run_screen_action(call[0], call[1], Renpy::Scope.new(locals, @store), @action_view)
+      raise Renpy::ScreenLeave.new(:ending, ending) unless ending.nil?
+      nil
+    end
+
+    def native_state(what, name, args, kw)
+      locals = {}
+      src = Renpy::StdLib.call_source(name, args, kw, locals)
+      scope = Renpy::Scope.new(locals, @store)
+      return Renpy::Action.sensitive?(src, scope) if what == "_native_sensitive"
+      Renpy::Action.selected?(src, scope, @store, action_locals) { |p| action_checked?(p) }
+    end
+
+    # Confirm(): the prompt, then the picked action object.
+    def ask_action(prompt, yes, no, store)
+      view = @action_view
+      run = lambda do |act|
+        r = act.nil? ? nil : with_action_view(view) { Renpy::PyLib.run_objects(act, store) }
+        end_with(action_ending(r)) unless r.nil?
+      end
+      ask_message(Renpy.interpolate(prompt.to_s, @store), lambda { run.call(yes) }, lambda { run.call(no) })
+      nil
+    end
+
+    def with_action_view(view)
+      was = @action_view
+      @action_view = view
+      yield
+    ensure
+      @action_view = was
+    end
+
+    # What a Python action's result (PyLib.run_objects) does to the
+    # interaction: :return, the pc to go on at, or nil.
+    def action_ending(r)
+      case r[0]
+      when :return
+        @store["_return"] = r[1]
+        @constants.delete("_return")
+        :return
+      when :ending then r[1]
+      when :jump, :call then label_ending(r[0], r[1])
+      end
+    end
+
+    # Jump or Call from an action: the label's pc; a Call returns to the
+    # statement after the one on screen.
+    def label_ending(kind, leave)
+      label, pos, kw = leave
+      target = label.is_a?(String) ? @project.labels[label] : nil
+      if target.nil?
+        $stderr.puts "[RENPY-SCREEN] #{kind}: unknown label #{Renpy::Expr.repr(label)}"
+        return nil
+      end
+      if kind == :call
+        $stderr.puts "[RENPY-CALL] action -> #{label}"
+        @call_args = pos.empty? && kw.empty? ? nil : [pos, kw]
+        @call_stack.push(@choices_win.nil? || @menu_end.nil? ? @pc : @menu_end)
+        @call_scopes.push({})
+      end
+      target
+    end
+
+    # An action of a shown screen (or a confirm prompt over one) ended the
+    # interaction: a label to go to, or a result, which moves the line on.
+    def end_with(ending)
+      return if ending.nil?
+      return finish_screen_call(ending) unless @screen_call.nil?
+      if ending == :return
+        if @pausing
+          @pausing = false
+          @py_result = true
+          return advance
+        end
+        return finish_say if @waiting
+        $stderr.puts "[RENPY-SCREEN] Return from a shown screen: no line or pause to end; ignored"
+        return
+      end
+      drop_python("Jump") unless @py_task.nil?
+      drop_line
+      @pc = ending
+      advance
+    end
+
+    # Takes the line, menu, pause, input or called screen on show down
+    # without running on.
+    def drop_line
+      @waiting = false
+      @pausing = false
+      @say.visible = false
+      @center.visible = false
+      @side.visible = false unless @side.nil?
+      @say_pages = nil
+      @say_stages = nil
+      @say_wait = nil
+      @reveal_page = nil
+      unless @screen_call.nil?
+        view = @screen_call
+        @screen_call = nil
+        view.dispose
+      end
+      unless @choices_win.nil?
+        @choices_win.dispose
+        @choices_win = nil
+        hide_caption
+      end
+      @menu_end = nil
+    end
+
+    # renpy.call_screen(name, *args, **kwargs): waits; what the screen
+    # returns is its value.
+    def python_call_screen(src, scope)
+      pos, kw = Renpy.call_values(src, scope)
+      name = pos.shift
+      drop_screen_options(kw, "renpy.call_screen")
+      return false unless call_screen(name, nil, [pos, kw])
+      @waiting = true
+    end
+
+    # Show, ShowTransient, ToggleScreen and Hide: the screen's name, the
+    # transition, then what the screen takes.
+    def screen_action(name, args, scope)
+      srcs = args.reject { |a| a.match?(/\Atransition\s*=(?!=)/) }
+      trans = args.find { |a| a.match?(/\Atransition\s*=(?!=)/) }
+      trans = trans[(trans.index("=") + 1)..].strip unless trans.nil?
+      trans = srcs.delete_at(1) if trans.nil? && srcs.size > 1 && !srcs[1].match?(/\A[A-Za-z_]\w*\s*=(?!=)/) && !srcs[1].start_with?("*")
+      pos, kw = Renpy.call_values(srcs.join(", "), scope)
+      scr = pos.shift || kw.delete("screen")
+      scr = @action_view.name if scr.nil? && name == "Hide" && !@action_view.nil?
+      unless scr.is_a?(String)
+        $stderr.puts "[RENPY-SCREEN] #{name}: needs a screen name string"
+        return
+      end
+      run_transition_call(["transition", scoped_transition(trans, scope), nil]) unless trans.nil? || trans == "None"
+      return hide_screen(scr) if name == "Hide" || (name == "ToggleScreen" && @screens_shown.key?(scr))
+      drop_screen_options(kw, name)
+      show_screen(scr, nil, [pos, kw])
+      (@transient ||= []).push(scr) if name == "ShowTransient"
+    end
+
+    # Screens shown for the interaction that ends now.
+    def drop_transient
+      return if @transient.nil?
+      names = @transient
+      @transient = nil
+      names.each { |n| hide_screen(n) if @screens_shown.key?(n) }
+    end
+
+    # The options Ren'Py's own keywords (_layer, _zorder ..) give a screen.
+    def drop_screen_options(kw, what)
+      kw.keys.select { |k| k.start_with?("_") }.each do |k|
+        $stderr.puts "[RENPY-SCREEN] #{what}: #{k}= not supported; ignored" unless k == "_transient"
+        kw.delete(k)
+      end
+    end
+  end
+end

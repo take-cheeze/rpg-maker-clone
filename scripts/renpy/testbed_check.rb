@@ -29,6 +29,7 @@ load File.join(mrblib, 'screen.rb')
 load File.join(mrblib, 'style.rb')
 load File.join(mrblib, 'statement.rb')
 load File.join(mrblib, 'pylib.rb')
+load File.join(mrblib, 'stdlib.rb')
 load File.join(mrblib, 'model.rb')
 load File.join(mrblib, 'displayable.rb')
 
@@ -5384,7 +5385,7 @@ Dir.mktmpdir do |tmp|
   log += quietly { scene.send(:run_control_action, "SetVoiceMute", ['"eileen"', "False"]) }
   log += quietly { scene.send(:run_control_action, "PlayCharacterVoice", ['"eileen"', '"v.ogg"']) }
   more_errors.push "character voice #{log.inspect}" unless log.include?("voice v.ogg muted (voice_tag eileen)") &&
-                                                           log.include?("play voice -> v.ogg (length unknown") &&
+                                                           log.include?("play voice -> v.ogg") &&
                                                            !Renpy.voice_muted?(store, "eileen")
   disk = {}
   quietly { Renpy.load_persistent(tmp, disk) }
@@ -5492,8 +5493,7 @@ Dir.mktmpdir do |tmp|
   scene.instance_variable_set(:@playlist, ["a.ogg"])
   scene.instance_variable_set(:@voice_on, :bgs)
   log = quietly { scene.send(:emphasize_follow) }
-  scene.instance_variable_set(:@voice_left, 1)
-  log += quietly { scene.send(:tick_voice) }
+  log += quietly { scene.send(:voice_ended) }
   hud_errors.push "emphasize #{log.inspect}" unless log.include?("music at 80 under the voice (emphasize audio)") &&
                                                     log.include?("music at 100 (emphasize audio)")
   quietly { scene.send(:change_preference, "emphasize audio", "disable") }

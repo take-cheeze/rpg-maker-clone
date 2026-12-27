@@ -1216,7 +1216,7 @@ module Renpy
     ScreenBox.new(w, h, items)
   end
 
-  BAR_VALUES = %w[StaticValue AnimatedValue VariableValue ScreenVariableValue FieldValue Preference].freeze
+  BAR_VALUES = %w[StaticValue AnimatedValue VariableValue ScreenVariableValue LocalVariableValue FieldValue Preference].freeze
   # Voice actions (audio.rb), run wherever a Preference button runs.
   VOICE_ACTIONS = %w[SetVoiceMute ToggleVoiceMute VoiceReplay PlayCharacterVoice].freeze
   BAR_THICK = 16
@@ -1249,7 +1249,7 @@ module Renpy
       elsif m[1].end_with?("VariableValue")
         name = pos[0] || kw["variable"]
         spec[:var] = name if name.is_a?(String)
-        spec[:screen] = m[1] == "ScreenVariableValue"
+        spec[:screen] = m[1] != "VariableValue"
         spec[:value] = scope[name] if name.is_a?(String)
         spec[:range] = pos[1] || kw["range"]
         spec[:step] = kw["step"]
@@ -1340,6 +1340,7 @@ module Renpy
       v += spec[:offset] unless spec[:offset].nil?
       return "Preference(#{Expr.repr(spec[:pref])}, #{Expr.repr(v)})"
     end
+    return Expr.repr(v) unless spec[:changed].nil?
     fn = spec[:screen] ? "SetScreenVariable" : "SetVariable"
     "#{fn}(#{Expr.repr(spec[:var])}, #{Expr.repr(v)})"
   end
@@ -1607,7 +1608,10 @@ class RenpyVN
       @modal = modal
       @live = live
       @index = 0
-      @z = Z
+      # Over the choice window's and under the preferences' and history's.
+      z = screen.root.props["zorder"]
+      z = z.nil? ? 0 : Renpy::Expr.value(z, store)
+      @z = Z + (z.is_a?(Integer) ? [[z, 90].min, -40].max : 0)
       @checked = nil
       # A non-modal view's focused stop (an index into active), nil: none.
       @focus = nil
@@ -1752,13 +1756,8 @@ class RenpyVN
       typed = type_text(RGSS::Input.text)
       return typed if typed.is_a?(Renpy::ScreenItem)
       return nil if typed || drag_viewport || wheel(RGSS::Input.scroll_y)
-      if RGSS::Input.trigger?(RGSS::Input::B)
-        @keys.each do |n, s|
-          next unless %w[K_ESCAPE game_menu mouseup_3].include?(Renpy.literal_of(n.arg).to_s)
-          act = Renpy.screen_action_of(n, s)
-          return Renpy::ScreenItem.new(:key, 0, 0, 0, 0, Renpy.literal_of(n.arg), act, s, n.props, nil) unless act.nil?
-        end
-      end
+      hit = key_item
+      return hit unless hit.nil?
       act = active
       return nil if act.empty?
       picked = pointer_update(act)
@@ -1776,6 +1775,26 @@ class RenpyVN
         return @items[act[@index]]
       end
       nil
+    end
+
+    # The `key` whose event came this frame, as an item, or nil.
+    def key_item
+      return nil if @keys.empty?
+      evs = Renpy::PyLib.frame_events.map { |e| Renpy::PyNative.new(:event, e) }
+      return nil if evs.empty?
+      @keys.each do |n, s|
+        name = Renpy.literal_of(n.arg)
+        next if name.nil? || evs.none? { |e| Renpy::PyLib.maps_event?(e, name) }
+        act = Renpy.screen_action_of(n, s)
+        return Renpy::ScreenItem.new(:key, 0, 0, 0, 0, name, act, s, n.props, nil) unless act.nil?
+      end
+      nil
+    end
+
+    # Whether the screen keeps input from what is under it.
+    def modal?
+      src = @screen.root.props["modal"]
+      !src.nil? && Renpy::Expr.truthy?(Renpy::Expr.value(src, Renpy::ScreenScope.new(@locals, @store, @store)))
     end
 
     # Steps the screen's timers a frame; a timer that runs out comes back as
@@ -2076,7 +2095,7 @@ class RenpyVN
     end
 
     def bar_adjustable?(it)
-      !it.extra[:var].nil? && (@live.nil? || @live.call(Renpy.screen_bar_action(it.extra, 0)))
+      !it.extra[:var].nil? && (@live.nil? || !it.extra[:changed].nil? || @live.call(Renpy.screen_bar_action(it.extra, 0)))
     end
 
     def held?(key)
@@ -2638,15 +2657,12 @@ class RenpyVN
   end
 
   class PlayScene
-    GAME_ACTIONS = (%w[Return Jump NullAction Show Hide ShowMenu Quit MainMenu Preference Language] +
-                    Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
-
-    # Whether a called or shown screen can run every action in src.
+    # Whether a screen over the game can run every action in src.
     def self.runs?(src)
       Renpy.screen_actions(src).all? do |name, args|
-        next false if args.nil? || !GAME_ACTIONS.include?(name)
+        next false if args.nil? || !Renpy::StdLib::NATIVE.include?(name)
         next Renpy.pref_name?(Renpy.literal_of(args[0].to_s)) if name == "Preference"
-        name != "ShowMenu" || %w[save preferences].include?(Renpy.show_menu_screen(args))
+        name != "ShowMenu" || %w[save history preferences].include?(Renpy.show_menu_screen(args))
       end
     end
 
@@ -2655,13 +2671,13 @@ class RenpyVN
     # `call screen`: modal until a Return or Jump action ends it. A screen
     # that is missing, or has neither a button to pick nor a timer, would
     # wait forever, so it is logged and the script goes on.
-    def call_screen(name, args = nil)
+    def call_screen(name, args = nil, values = nil)
       sc = @project.screens[name]
       if sc.nil?
         $stderr.puts "[RENPY-SCREEN] call: no screen #{name.inspect}"
         return false
       end
-      view = ScreenView.new(@project, sc, @store, true, Renpy.screen_arg_values(args, @store),
+      view = ScreenView.new(@project, sc, @store, true, values || Renpy.screen_arg_values(args, @store),
                             lambda { |src| PlayScene.runs?(src) })
       if view.active.empty? && !view.timed?
         $stderr.puts "[RENPY-SCREEN] call #{name}: no button with an action; continuing"
@@ -2682,10 +2698,13 @@ class RenpyVN
         $stderr.puts "[RENPY-SCREEN] show: no screen #{name.inspect}"
         return
       end
+      tag = sc.root.props["tag"]
+      @screens_shown.keys.each { |n| hide_screen(n) if n != name && @project.screens[n].root.props["tag"] == tag } unless tag.nil?
       old = @screens_shown[name]
       old.dispose unless old.nil?
       @screens_shown[name] = ScreenView.new(@project, sc, @store, false, values || Renpy.screen_arg_values(args, @store),
                                             lambda { |src| PlayScene.runs?(src) }, old)
+      @screens_shown[name].checked = lambda { |src| action_checked?(src) }
       bars = @screens_shown[name].items.count { |it| it.kind == :bar }
       adj = @screens_shown[name].adjustable_bars.size
       $stderr.puts "[RENPY-SCREEN] show #{name}#{bars.zero? ? '' : " (#{bars} bars, #{adj} adjustable over the game)"}"
@@ -2721,23 +2740,18 @@ class RenpyVN
           return false
         end
         pos, kw = Renpy.call_values(args[1..].join(", "), scope)
-        kw.keys.select { |k| k.start_with?("_") }.each do |k|
-          $stderr.puts "[RENPY-SCREEN] renpy.show_screen: #{k}= not supported; ignored"
-          kw.delete(k)
-        end
+        drop_screen_options(kw, "renpy.show_screen")
         show_screen(name, nil, [pos, kw])
         false
       end
     end
 
-    # Timers of shown screens run every frame; Return and Jump only end a
-    # called screen, so from here they are logged and dropped.
+    # Timers of shown screens run every frame.
     def tick_screens
       @screens_shown.values.each do |v|
         it = v.tick
         next if it.nil? || it.action.nil?
-        ending = run_screen_item(it, v)
-        $stderr.puts "[RENPY-SCREEN] #{v.name}: Return/Jump outside call screen; ignored" unless ending.nil?
+        end_with(run_screen_item(it, v))
       end
     end
 
@@ -2750,8 +2764,9 @@ class RenpyVN
         r = v.bar_input
         next if r.nil?
         if r.is_a?(Renpy::ScreenItem)
-          $stderr.puts "[RENPY-SCREEN] #{v.name}: Return/Jump outside call screen; ignored" unless run_screen_item(r, v).nil?
+          ending = run_screen_item(r, v)
           @screens_shown.each_value { |o| o.refresh(@store) }
+          end_with(ending)
         end
         return true
       end
@@ -2766,10 +2781,9 @@ class RenpyVN
       @screens_shown.values.each do |v|
         r = v.type_text(typed)
         next if r.nil?
-        if r.is_a?(Renpy::ScreenItem)
-          $stderr.puts "[RENPY-SCREEN] #{v.name}: Return/Jump outside call screen; ignored" unless run_screen_item(r, v).nil?
-        end
+        ending = r.is_a?(Renpy::ScreenItem) ? run_screen_item(r, v) : nil
         @screens_shown.each_value { |o| o.refresh(@store) unless o.equal?(v) }
+        end_with(ending)
         return true
       end
       false
@@ -2779,21 +2793,31 @@ class RenpyVN
     # `step until @waiting ...` stops; it is cleared when the call ends.
     def update_screen_call
       return update_prefs unless @prefs.nil?
+      return update_history if @history_win
       it = @screen_call.update
       return if it.nil? || it.action.nil?
       $stderr.puts "[RENPY-SCREEN] call pick #{it.text.inspect}" if it.kind == :button || it.kind == :imagebutton
       ending = run_screen_item(it, @screen_call)
-      if ending.nil?
-        @screen_call.refresh(@store)
-        @screens_shown.each_value { |v| v.refresh(@store) }
-        return
-      end
+      return finish_screen_call(ending) unless ending.nil?
+      # The action may have taken the screen down (a load, a rollback).
+      @screen_call.refresh(@store) unless @screen_call.nil?
+      @screens_shown.each_value { |v| v.refresh(@store) }
+    end
+
+    # The called screen is left: the script goes on, at the pc ending names
+    # or, for :return, where it called.
+    def finish_screen_call(ending)
       run_screen_event(@screen_call, "hide")
       retire_view(@screen_call)
       @screen_call = nil
       collect_gens("called screen's")
       @waiting = false
-      @pc = ending if ending.is_a?(Integer)
+      if ending.is_a?(Integer)
+        drop_python("Jump") unless @py_task.nil?
+        @pc = ending
+      else
+        @py_result = @store["_return"] unless @py_task.nil?
+      end
       @screens_shown.each_value { |v| v.refresh(@store) }
       advance
     end
@@ -2802,9 +2826,16 @@ class RenpyVN
     # call, the last one wins.
     def run_screen_item(it, view)
       ending = nil
-      Renpy.screen_actions(it.action).each do |name, args|
-        r = run_screen_action(name, args, it.scope, view)
-        ending = r unless r.nil?
+      changed = it.extra.is_a?(Hash) ? it.extra[:changed] : nil
+      with_action_view(view) do
+        if changed.nil?
+          Renpy.screen_actions(it.action).each do |name, args|
+            r = run_screen_action(name, args, it.scope, view)
+            ending = r unless r.nil?
+          end
+        else
+          ending = action_ending(Renpy::PyLib.tell_bar(changed, it.action, it.scope))
+        end
       end
       collect_gens("dropped")
       ending
@@ -2822,13 +2853,10 @@ class RenpyVN
         @constants.delete("_return")
         :return
       when "Jump"
-        label = Renpy.literal_of(args[0].to_s)
-        target = label.nil? ? nil : @project.labels[label]
-        if target.nil?
-          $stderr.puts "[RENPY-SCREEN] Jump: unknown label #{args[0].to_s.inspect}"
-          return nil
-        end
-        target
+        label_ending(:jump, [Renpy::Expr.value(args[0].to_s, scope), [], {}])
+      when "Call"
+        pos, kw = Renpy.call_values(args.join(", "), scope)
+        label_ending(:call, [pos.shift || kw.delete("label"), pos, kw])
       when *Renpy::Action::DATA
         var = Renpy::Action.run(name, args, scope, @store, view.locals)
         unless var.nil?
@@ -2836,15 +2864,8 @@ class RenpyVN
           $stderr.puts "[RENPY-VAR] #{var} = #{Renpy::Expr.repr(@store[var])}"
         end
         nil
-      when "Show", "Hide"
-        scr = Renpy.literal_of(args[0].to_s)
-        if scr.nil?
-          $stderr.puts "[RENPY-SCREEN] #{name}: needs a screen name string"
-        elsif name == "Show"
-          show_screen(scr)
-        else
-          hide_screen(scr)
-        end
+      when "Show", "Hide", "ShowTransient", "ToggleScreen"
+        screen_action(name, args, scope)
         nil
       when "ShowMenu"
         if Renpy.show_menu_screen(args) == "save" && @picker.nil?

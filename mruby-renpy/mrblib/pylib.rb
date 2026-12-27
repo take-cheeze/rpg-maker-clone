@@ -95,9 +95,18 @@ module Renpy
       m.nil? || !AUDIO_CALLS.include?(m[2]) ? nil : [m[1], m[2]]
     end
 
-    # The scene with the channels; outside of play only registering works.
+    # The playing scene, with the channels; outside of play only registering
+    # them works.
     def self.bind_audio(scene)
       @audio = scene
+    end
+
+    def self.scene
+      @audio
+    end
+
+    def self.project
+      @project
     end
 
     def self.run_audio(mod, fn, args, kw)
@@ -135,7 +144,7 @@ module Renpy
 
     def self.call?(name)
       CALLS.include?(name) || name.start_with?("<") || WIDGET_CALLS.include?(name) || ALIASES.key?(name) ||
-        !base_method(name).nil? || !warper(name).nil? || !audio_call(name).nil?
+        !base_method(name).nil? || !warper(name).nil? || !audio_call(name).nil? || StdLib::CALLS.include?(name)
     end
 
     # The ATL warper `_warper.ease` names, or nil.
@@ -180,7 +189,8 @@ module Renpy
       return [true, base_class(name)] if BASES.key?(name)
       return [true, object_class] if OBJECTS.include?(name)
       mixin = name[((name.rindex(".") || -1) + 1)..]
-      return [true, mixin_class(mixin)] if MIXINS.key?(mixin) && (mixin == name || name.start_with?("renpy."))
+      return [true, StdLib.value(mixin)] if StdLib.key?(mixin) && (mixin == name || name.start_with?("renpy."))
+      return [true, function_value(name)] if name.start_with?("renpy.") && call?(name)
       return [true, ignore_event] if name == "renpy.IgnoreEvent"
       dot = name.index(".")
       return [false, nil] if dot.nil?
@@ -214,6 +224,13 @@ module Renpy
       [false, nil]
     end
 
+    # A renpy.* function as a value, one per name so two compare equal.
+    def self.function_value(name)
+      @functions = {} if @functions.nil?
+      @functions[name] = PyFunc.new(name, [], {}, [], name) unless @functions.key?(name)
+      @functions[name]
+    end
+
     def self.base_class(name)
       @bases = {} if @bases.nil?
       return @bases[name] if @bases.key?(name)
@@ -225,60 +242,10 @@ module Renpy
     # The __init__s BASES gives classes that have none in Ren'Py.
     NO_INIT = ["<Action>.__init__", "<BarValue>.__init__", "<InputValue>.__init__"].freeze
     OBJECTS = %w[object python_object renpy.store.object renpy.revertable.RevertableObject renpy.python.RevertableObject].freeze
-    # Ren'Py's own Python classes that games mix in (common/00action_data.rpy).
-    MIXINS = {
-      "NoRollback" => [[0, "pass"]],
-      # common/00action_audio.rpy
-      "Play" => [
-        [0, "def __init__(self, channel, file, selected=None, **kwargs):"], [1, "self.channel = channel"], [1, "self.file = file"],
-        [1, "self.kwargs = kwargs"], [1, "self.can_be_selected = renpy.music.is_music(channel) if selected is None else selected"],
-        [0, "def __call__(self):"], [1, "renpy.music.play(self.file, channel=self.channel, **self.kwargs)"],
-        [1, "renpy.restart_interaction()"],
-        [0, "def get_selected(self):"], [1, "return self.can_be_selected and renpy.music.get_playing(self.channel) == self.file"]
-      ],
-      "Queue" => [
-        [0, "def __init__(self, channel, file, **kwargs):"], [1, "self.channel = channel"], [1, "self.file = file"], [1, "self.kwargs = kwargs"],
-        [0, "def __call__(self):"], [1, "renpy.music.queue(self.file, channel=self.channel, **self.kwargs)"], [1, "renpy.restart_interaction()"]
-      ],
-      "Stop" => [
-        [0, "def __init__(self, channel, **kwargs):"], [1, "self.channel = channel"], [1, "self.kwargs = kwargs"],
-        [0, "def __call__(self):"], [1, "renpy.music.stop(channel=self.channel, **self.kwargs)"], [1, "renpy.restart_interaction()"]
-      ],
-      "PauseAudio" => [
-        [0, "def __init__(self, channel, value=True):"], [1, "self.channel = channel"], [1, "self.value = value"],
-        [0, "def __call__(self):"],
-        [1, "value = not renpy.music.get_pause(self.channel) if self.value == 'toggle' else self.value"],
-        [1, "renpy.music.set_pause(value, channel=self.channel)"], [1, "renpy.restart_interaction()"],
-        [0, "def get_selected(self):"], [1, "return self.value != 'toggle' and renpy.music.get_pause(self.channel) == self.value"]
-      ],
-      "DictEquality" => [
-        [0, "def __eq__(self, o):"], [1, "return self is o or (type(self) is type(o) and self.__dict__ == o.__dict__)"],
-        [0, "def __ne__(self, o):"], [1, "return not (self == o)"],
-        [0, "def __hash__(self):"], [1, "rv = 0"], [1, "for v in self.__dict__.values():"], [2, "rv ^= hash(v)"], [1, "return rv"]
-      ],
-      "FieldEquality" => [
-        [0, "equality_fields = []"], [0, "identity_fields = []"],
-        [0, "def __eq__(self, o):"], [1, "if type(self) is not type(o):"], [2, "return False"],
-        [1, "for k in self.equality_fields:"], [2, "if self.__dict__.get(k) != o.__dict__.get(k):"], [3, "return False"],
-        [1, "for k in self.identity_fields:"], [2, "if self.__dict__.get(k) is not o.__dict__.get(k):"], [3, "return False"],
-        [1, "return True"],
-        [0, "def __ne__(self, o):"], [1, "return not (self == o)"],
-        [0, "def __hash__(self):"], [1, "rv = 0"], [1, "for k in self.equality_fields:"], [2, "rv ^= hash(self.__dict__.get(k))"],
-        [1, "return rv"]
-      ]
-    }.freeze
-
-    MIXIN_ACTIONS = %w[Play Queue Stop PauseAudio].freeze
 
     def self.object_class
       @object_class = PyClass.new("object", [], {}, nil) if @object_class.nil?
       @object_class
-    end
-
-    def self.mixin_class(name)
-      @mixins = {} if @mixins.nil?
-      Python.define_class(name, MIXIN_ACTIONS.include?(name) ? "Action, DictEquality" : "", MIXINS[name], "class #{name}:", @mixins, []) unless @mixins.key?(name)
-      @mixins[name]
     end
 
     def self.ignore_event
@@ -303,6 +270,7 @@ module Renpy
       return native_call(name, args, kw, store) if name.start_with?("<")
       sound = audio_call(name)
       return run_audio(sound[0], sound[1], args, kw) unless sound.nil?
+      return StdLib.call(name, args, kw, store) if StdLib::CALLS.include?(name)
       return widget_call(name, args, kw, store) if WIDGET_CALLS.include?(name)
       unless warper(name).nil?
         Expr.want_args(name, args, 1, 1)
@@ -1217,11 +1185,16 @@ module Renpy
     # serves calls that return at once. [ok, value]; renpy.IgnoreEvent is ok
     # with :ignore; a failure is logged.
     def self.screen_call(fn, args, store, what, kwargs = [])
-      task = PyTask.new([], store, lambda { |text, scope| @hook.nil? ? nil : @hook.call(text, scope) })
+      in_screen(store, what) { Python.call_value(fn, args, kwargs, store) }
+    end
+
+    # The block's Python under screen_call's task.
+    def self.in_screen(store, what)
+      task = PyTask.new([], store, lambda { |text, scope| screen_hook(text, scope) })
       outer = Python.state
       Python.restore_state([nil, nil, nil, nil, task])
       begin
-        [true, Python.call_value(fn, args, kwargs, store)]
+        [true, yield]
       rescue PyException => e
         return [true, :ignore] if e.names.include?("renpy.IgnoreEvent")
         $stderr.puts "[RENPY-PY] #{what}: #{e.message}"
@@ -1234,17 +1207,41 @@ module Renpy
       end
     end
 
+    # What screen-side Python may call of the running game: a jump or a call
+    # ends the interaction; nothing else can wait there.
+    def self.screen_hook(text, scope)
+      m = text.match(/\Arenpy\.(jump|call|pause|say|call_screen|display_menu)\((.*)\)\z/m)
+      return @hook.nil? ? nil : @hook.call(text, scope) if m.nil?
+      lambda do
+        raise UnsupportedCall, "renpy.#{m[1]}() cannot wait in a screen's action" unless m[1] == "jump" || m[1] == "call"
+        pos, kw = Renpy.call_values(m[2], scope)
+        raise ScreenLeave.new(m[1].to_sym, [pos.shift, pos, kw])
+      end
+    end
+
     # The Action object an action source names: `MyAction(args)` with
     # MyAction a class with __call__, or a name holding a callable object.
     def self.action_object(name, args, scope)
       found, f = Expr.resolve(name, scope)
+      found, f = [true, StdLib.value(name)] if !found && StdLib.key?(name) && !StdLib::NATIVE.include?(name)
       return nil unless found
+      if !args.nil? && f.is_a?(PyFunc)
+        # A function that makes the action (CycleVariable, a game's own).
+        ok, obj = in_screen(scope, name) { Expr.value("#{name}(#{args.join(', ')})", scope) }
+        return ok ? held_action(obj, scope) : nil
+      end
       if args.nil?
-        return f.is_a?(PyInstance) && Python.callable?(f) ? f : nil
+        return held_action(f, scope)
       end
       return nil unless f.is_a?(PyClass) && f.find("__call__")[0]
       obj = Expr.value("#{name}(#{args.join(', ')})", scope)
       obj.is_a?(PyInstance) ? obj : nil
+    end
+
+    # A value as one action: a callable object, or a list of them.
+    def self.held_action(v, scope)
+      return Python.instantiate(StdLib.value("ActionList"), [v], [], scope) if v.is_a?(Array) && !v.empty?
+      v.is_a?(PyInstance) && Python.callable?(v) ? v : nil
     end
 
     def self.action_objects(src, scope)
@@ -1274,13 +1271,20 @@ module Renpy
       !objs.nil? && !objs.empty? && objs.all? { |o| ask(o, "get_selected", scope) }
     end
 
-    # Runs one action if it is a Python object: nil when it is not, else
-    # [:done] or [:return, value] (a non-None result ends the interaction).
+    # Runs one action if it is a Python object: nil when it is not, else as
+    # run_objects.
     def self.run_action(name, args, scope)
       obj = action_object(name, args, scope)
-      return nil if obj.nil?
-      ok, v = screen_call(obj, [], scope, "#{obj.cls.name}()")
+      obj.nil? ? nil : run_objects(obj, scope)
+    end
+
+    # Runs an action object or a list of them: [:done], [:return, value] (a
+    # result ends the interaction) or [kind, value] of a ScreenLeave.
+    def self.run_objects(action, scope)
+      ok, v = in_screen(scope, action.is_a?(PyInstance) ? "#{action.cls.name}()" : "action") { StdLib.run(action, scope) }
       ok && !v.nil? ? [:return, v] : [:done]
+    rescue ScreenLeave => e
+      [e.kind, e.value]
     end
 
     # What `add src` shows when it is a displayable object, an image name
@@ -1383,7 +1387,21 @@ module Renpy
       end
       spec[:value] = adj.data["value"]
       spec[:range] = adj.data["range"]
+      spec[:step] = adj.data["step"]
+      # Adjustable by the player, who tells `changed` the new value.
+      unless adj.data["changed"].nil?
+        spec[:var] = "_changed"
+        spec[:changed] = adj.data["changed"]
+      end
       true
+    end
+
+    # A moved bar's `changed`, told the value src: as run_objects.
+    def self.tell_bar(changed, src, scope)
+      ok, v = screen_call(changed, [Expr.value(src, scope)], scope, "bar changed")
+      ok && !v.nil? ? [:return, v] : [:done]
+    rescue ScreenLeave => e
+      [e.kind, e.value]
     end
 
     # An input value object: [:py, object], else nil.
@@ -1429,11 +1447,7 @@ class RenpyVN
     # ending], ending :return when its result ends a called screen.
     def run_py_action(name, args, scope)
       r = Renpy::PyLib.run_action(name, args, scope)
-      return [false, nil] if r.nil?
-      return [true, nil] if r[0] == :done
-      @store["_return"] = r[1]
-      @constants.delete("_return")
-      [true, :return]
+      r.nil? ? [false, nil] : [true, action_ending(r)]
     end
   end
 end

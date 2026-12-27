@@ -2329,11 +2329,11 @@ assert "Renpy Image backgrounds, outlines, fonts and overlay screens" do
   assert_nil Renpy.style_outline(nil)
   sc = Renpy::Script.parse("init python:\n    config.overlay_screens.append(\"quick_menu\")\nlabel start:\n    return\n")
   assert_equal ["quick_menu"], Renpy.overlay_screens(sc.stmts)
-  assert_true RenpyVN::PlayScene.quick_runs?("QuickSave()")
-  assert_true RenpyVN::PlayScene.quick_runs?("Preference(\"auto-forward\", \"toggle\")")
-  assert_true RenpyVN::PlayScene.quick_runs?("ShowMenu('history')")
-  assert_true RenpyVN::PlayScene.quick_runs?("ShowMenu('preferences')")
-  assert_false RenpyVN::PlayScene.quick_runs?("ShowMenu('about')")
+  assert_true RenpyVN::PlayScene.runs?("QuickSave()")
+  assert_true RenpyVN::PlayScene.runs?("Preference(\"auto-forward\", \"toggle\")")
+  assert_true RenpyVN::PlayScene.runs?("ShowMenu('history')")
+  assert_true RenpyVN::PlayScene.runs?("ShowMenu('preferences')")
+  assert_false RenpyVN::PlayScene.runs?("ShowMenu('about')")
   assert_equal Renpy::SAVE_SLOTS + 1, Renpy::QUICK_SLOT
 end
 

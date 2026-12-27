@@ -252,19 +252,7 @@ class RenpyVN
       end
       @rollback.pop
       st = @rollback.pop
-      @waiting = false
-      @say.visible = false
-      @center.visible = false
-      @side.visible = false unless @side.nil?
-      @say_pages = nil
-      @say_stages = nil
-      @say_wait = nil
-      @reveal_page = nil
-      unless @choices_win.nil?
-        @choices_win.dispose
-        @choices_win = nil
-      end
-      @menu_end = nil
+      drop_line
       drop_python("rollback")
       clear_shown
       if st["bg"] == @bg_rel
@@ -565,6 +553,11 @@ class RenpyVN
     def ask_confirm(what, on_yes, on_no = nil)
       msg = Renpy::Expr.to_str(Renpy::Expr.lookup("layout.#{what}", @store))
       $stderr.puts "[RENPY-CONFIRM] layout.#{what}: #{msg.inspect}"
+      ask_message(msg, on_yes, on_no)
+    end
+
+    def ask_message(msg, on_yes, on_no = nil)
+      $stderr.puts "[RENPY-CONFIRM] prompt: #{msg.inspect}"
       if @probe
         # Not on_no: the caller goes on as if no prompt had been up.
         shown = @project.screens.key?("confirm") ? "the game's confirm screen" : "the built-in prompt"
@@ -1580,6 +1573,7 @@ class RenpyVN
         next false if args.nil?
         case name
         when "Skip" then @skip_on == true
+        when "Show", "ShowTransient", "ToggleScreen" then @screens_shown.key?(Renpy.literal_of(args[0].to_s))
         when "Language" then Renpy.language == Renpy.language_arg(args, @store)
         when "SetVoiceMute", "ToggleVoiceMute" then Renpy.voice_action_selected?(@store, name, args)
         when "Preference"

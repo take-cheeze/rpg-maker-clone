@@ -504,6 +504,7 @@ class RenpyVN
     end
 
     def advance
+      drop_transient
       step until @waiting || @pausing || @choices_win || @trans || @text_input || @confirm || done?
       widgets_interact
       start_queued_transition
@@ -1315,6 +1316,7 @@ class RenpyVN
       end
       screen = python_screen_hook(text, scope)
       return screen unless screen.nil?
+      return lambda { python_call_screen(text[18, text.size - 19], scope) } if text.match?(/\Arenpy\.call_screen\(.*\)\z/m)
       act = Renpy.menu_action_call(text)
       return lambda { python_menu_action(act, text, scope) } unless act.nil?
       if text.match?(/\Arenpy\.full_restart\(.*\)\z/m)
@@ -1820,7 +1822,8 @@ class RenpyVN
           @pc = take ? next_pc(@pc) : leave(@pc, block_end(@pc))
         when :assign
           @pc = next_pc(@pc)
-          if s.who.include?("renpy.input") || s.who.include?("renpy.display_menu")
+          # A call may wait for the player, itself or inside a game function.
+          if s.who.include?("(") && !s.text.start_with?("preferences.")
             return if run_block_lines([[0, "#{s.text} = #{s.who}"]])
           else
             run_assign(s.text, s.who)
