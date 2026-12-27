@@ -992,7 +992,7 @@ module Renpy
     kids.each do |n, s, b|
       screen_shift(b, pl + screen_place(screen_placing(n, b), s, "x", b.w, cw), pt + screen_place(screen_placing(n, b), s, "y", b.h, ch), items)
     end
-    ScreenBox.new(w, h, items)
+    ScreenBox.new(w, h, items + screen_foreground(node, nil, scope, w, h))
   end
 
   # The properties that place node's box: an added displayable's carry its
@@ -1082,11 +1082,15 @@ module Renpy
   def self.screen_button_value(node, args, scope, ctx, aw, ah)
     child, action, front, more = args
     more.each { |k, v| node.props[k] ||= Expr.repr(v) if PyLib::PLACE_PROPS.include?(k) }
-    inner = ScreenScope.new({ "_btn_child" => child, "_btn_action" => action, "_btn_front" => front }, scope, ctx[:store])
+    names = { "_btn_child" => child, "_btn_action" => action, "_btn_front" => front }
+    fronts = more.reject { |k, v| v.nil? || !k.end_with?("_foreground") }
+    fronts.each { |k, v| names["_btn_#{k}"] = v }
+    inner = ScreenScope.new(names, scope, ctx[:store])
     adds = [child.nil? ? nil : "_btn_child", front.nil? ? nil : "_btn_front"].compact.map { |n| ScreenNode.new(:add, n, {}, [], node.line_no) }
     size = adds.empty? ? ScreenBox.new(0, 0, []) : screen_measure(adds[0], inner, ctx, aw, ah)
     face = ScreenNode.new(:fixed, nil, { "xysize" => "(#{size.w}, #{size.h})" }, adds, node.line_no)
     props = { "background" => "None", "padding" => "(0, 0, 0, 0)" }
+    fronts.each_key { |k| props[k] = "_btn_#{k}" }
     props["action"] = "_btn_action" unless action.nil?
     screen_measure(ScreenNode.new(:button, nil, props, [face], node.line_no), inner, ctx, aw, ah)
   end
@@ -1275,8 +1279,16 @@ module Renpy
     kids.each do |n, s, b|
       screen_shift(b, pad + screen_place(screen_placing(n, b), s, "x", b.w, cw), pad + screen_place(screen_placing(n, b), s, "y", b.h, ch), items)
     end
+    items.concat(screen_foreground(node, items[0], scope, w, h))
     items[0].extra[:kids] = items.size - 1
     ScreenBox.new(w, h, items)
+  end
+
+  # A `foreground` goes over what the frame or button holds.
+  def self.screen_foreground(node, owner, scope, w, h)
+    return [] unless node.props.any? { |k, _| k.end_with?("foreground") }
+    owner ||= ScreenItem.new(:frame, 0, 0, w, h, nil, nil, scope, node.props, nil)
+    [ScreenItem.new(:foreground, 0, 0, w, h, nil, nil, scope, {}, nil, nil, { owner: owner }, nil)]
   end
 
   BAR_VALUES = %w[StaticValue AnimatedValue VariableValue ScreenVariableValue LocalVariableValue FieldValue Preference].freeze
@@ -2580,6 +2592,8 @@ class RenpyVN
       case it.kind
       when :frame
         draw_background(c, it, x, y, selected)
+      when :foreground
+        paint_prop(c, it.extra[:owner], "foreground", x, y, it.w, it.h, selected)
       when :bar, :viewport
         draw_element(c, it, x, y, selected)
       when :cdd
@@ -2614,6 +2628,7 @@ class RenpyVN
           draw_caret(c, it, x + pl, y + pt, it.w - pl - pr, row, align, lines) if caret
         end
         c.font.size = old unless size.nil?
+        paint_prop(c, it, "foreground", x, y, it.w, it.h, selected) if button
       when :image, :imagebutton
         return draw_hotspot(c, it, x, y, selected) if it.extra.is_a?(Hash) && !it.extra[:map].nil?
         name = it.kind == :imagebutton && selected && !it.image.nil? && !image(it.image).nil? ? it.image : it.text
@@ -2624,7 +2639,8 @@ class RenpyVN
         end
         b = name.nil? ? nil : image(name)
         c.blt(x, y, b, RGSS::Rect.new(0, 0, b.width, b.height)) unless b.nil?
-        c.fill_rect(x, y + it.h - 2, it.w, 2, RGSS::Color.new(255, 255, 255, 160)) if selected && name == it.text
+        framed = it.kind == :imagebutton && paint_prop(c, it, "foreground", x, y, it.w, it.h, selected)
+        c.fill_rect(x, y + it.h - 2, it.w, 2, RGSS::Color.new(255, 255, 255, 160)) if selected && !framed && name == it.text
       end
     end
 

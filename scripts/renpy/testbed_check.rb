@@ -6443,6 +6443,7 @@ Dir.mktmpdir do |tmp|
     init python:
         g = Gallery()
         g.locked_button = "lock"
+        g.hover_border = Solid("#0f0")
         g.navigation = True
         g.button("one")
         g.unlock_image("red", show_extra=3)
@@ -6551,6 +6552,13 @@ Dir.mktmpdir do |tmp|
   log = quietly do
     pick.call("Gallery")
     shown.push(texts.call.include?("1/3"))
+    border = view.call.items.find { |i| i.kind == :foreground }
+    border.w = border.h = 10
+    painted = []
+    canvas = RGSS::Bitmap.new(1, 1)
+    canvas.define_singleton_method(:fill_rect) { |*a| painted.push(:fill) if a.last.is_a?(RGSS::Color) }
+    [false, true].each { |on| painted.push(on) && view.call.send(:draw_item, canvas, border, 0, 0, on) }
+    want.call("the hover border", painted, [false, true, :fill])
     pick.call("_btn_action")
     shown.push(texts.call.include?("red"))
     pick.call("next")
@@ -6561,6 +6569,22 @@ Dir.mktmpdir do |tmp|
   end
   want.call("the gallery", shown, [true] * 4)
   want.call("its images", log.scan(/^\[RENPY-GALLERY\].*/), ["[RENPY-GALLERY] image 1 of 2", "[RENPY-GALLERY] image 2 of 2 (locked)"])
+  gal = vn.instance_variable_get(:@scene).instance_variable_get(:@store)["g"].attrs
+  gal["transition"] = Renpy::Expr.value("dissolve", Renpy::PyRef.store)
+  gal["intra_transition"] = nil
+  gal["exit_transition"] = Renpy::Expr.value("Fade(.1, 0, .1)", Renpy::PyRef.store)
+  log = quietly do
+    pick.call("Gallery")
+    pick.call("_btn_action")
+    40.times { key.call(nil) }
+    pick.call("next")
+    pick.call("return")
+    20.times { key.call(nil) }
+    pick.call("Back")
+  end
+  want.call("its transitions", log.scan(/^\[RENPY-(?:WITH|GALLERY)\].*/),
+            ["[RENPY-GALLERY] image 1 of 2", "[RENPY-WITH] dissolve 30 frames (transition)", "[RENPY-WITH] done at 30/30",
+             "[RENPY-GALLERY] image 2 of 2 (locked)", "[RENPY-WITH] fade 6+0+6 frames (transition)", "[RENPY-WITH] done at 12/12"])
   tips = []
   log = quietly do
     pick.call("Music")

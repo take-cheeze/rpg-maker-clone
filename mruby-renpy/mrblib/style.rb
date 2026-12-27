@@ -31,7 +31,8 @@ module Renpy
                     selected_idle_color selected_hover_color idle_background hover_background selected_background
                     selected_idle_background selected_hover_background insensitive_background
                     left_bar right_bar top_bar bottom_bar base_bar thumb outlines hover_underline
-                    size_group] + PADDING_KEYS).freeze
+                    size_group foreground idle_foreground hover_foreground selected_foreground selected_idle_foreground
+                    selected_hover_foreground insensitive_foreground] + PADDING_KEYS).freeze
   # gui.* and translation calls Expr reaches through Renpy.gui_call.
   GUI_CALLS = %w[_ __ _p renpy.translate_string renpy.known_languages renpy.variant SideImage Borders gui.init].freeze
 
@@ -710,8 +711,11 @@ class RenpyVN
       return false if src.nil? || src == "None"
       spec = state_spec(src, it.scope, states)
       if spec.nil?
-        note("#{key} #{src}: not drawable")
-        return false
+        d = Renpy::PyLib.displayable_of(src, it.scope)
+        r = d.nil? ? nil : Renpy::PyLib.safe_render(d, w, h, 0.0, it.scope)
+        paint_render(c, r, x, y) unless r.nil?
+        note("#{key} #{src}: not drawable") if r.nil?
+        return !r.nil?
       end
       RenpyVN.paint(c, spec, x, y, w, h, lambda { |n| image(n) })
     end

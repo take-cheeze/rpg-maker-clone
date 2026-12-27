@@ -165,8 +165,11 @@ class Gallery:
         action = self.Action(name)
         if action is None:
             unlocked = self.locked_button if locked is None else locked
-        border = self.idle_border if idle_border is None else idle_border
-        return Button(unlocked, action=action, foreground=border, **properties)
+        if hover_border is None:
+            hover_border = self.hover_border
+        if idle_border is None:
+            idle_border = self.idle_border
+        return Button(unlocked, action=action, hover_foreground=hover_border, idle_foreground=idle_border, **properties)
     def get_fraction(self, name, format='{seen}/{total}'):
         images = self.buttons[name].images if name is not None else [i for b in self.button_list for i in b.images]
         seen = 0
@@ -213,6 +216,8 @@ class Gallery:
             return False
         self.at = images[index]
         return True
+    def _transition(self, kind):
+        return getattr(self, kind + '_transition', self.transition)
     def Return(self):
         return _Answer('return')
     def Next(self, unlocked=False):
@@ -475,11 +480,13 @@ class RenpyVN
       @store = store
       @gallery = gallery
       @view = nil
-      open
+      @blend = PlayScene::Blend.new(project, store)
+      turn("enter") { open }
     end
 
     # :close once the last image is left.
     def update
+      return @blend.update || !@view.nil? ? nil : :close if @blend.running?
       it = @view.update
       return go("return") if it.nil? && RGSS::Input.trigger?(RGSS::Input::B)
       return RGSS::Input.trigger?(RGSS::Input::C) || Pointer.click? ? go("next") : nil if it.nil? || it.action.nil?
@@ -506,9 +513,19 @@ class RenpyVN
 
     def go(result)
       ok, on = ask("_go", [result])
-      return open if ok && on
-      dispose
-      :close
+      return turn("intra") { open } if ok && on
+      turn("exit") { dispose }
+      @blend.running? ? nil : :close
+    end
+
+    # The block's change under one of the gallery's transitions.
+    def turn(kind)
+      ok, trans = ask("_transition", [kind])
+      return yield if !ok || trans.nil?
+      old = RGSS::Graphics.snap_to_bitmap
+      r = yield
+      @blend.start(old, trans)
+      r
     end
 
     # The view of the image the gallery is at; :close when there is none.
@@ -530,12 +547,50 @@ class RenpyVN
   end
 
   class PlayScene
+    # A transition over a menu: no script waits for it, and nothing of the
+    # game's own moves.
+    class Blend < PlayScene
+      def initialize(project, store)
+        @project = project
+        @store = store
+        @shown = {}
+        @atl = {}
+        @trans = nil
+      end
+
+      def running?
+        !@trans.nil?
+      end
+
+      # Whether it goes on.
+      def update
+        update_transition
+        running?
+      end
+
+      def start(old, trans)
+        spec = trans.is_a?(Renpy::PyRef) ? transition_for(trans.src) : nil
+        spec ||= Renpy::PyLib.transition_value(trans, "transition", @project.defines, @store)
+        @trans_old = old
+        run_transition("transition", spec)
+      end
+
+      private
+
+      def done?
+        false
+      end
+
+      def advance; end
+    end
+
     # Sounds outside of a game (the title's menus): the channels alone.
     class Sounds < PlayScene
       def initialize(project, store)
         @project = project
         @store = store
         init_channels
+        bind_painter
         Renpy::PyLib.sounds = self
       end
 
