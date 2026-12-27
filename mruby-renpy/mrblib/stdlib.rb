@@ -679,7 +679,7 @@ screen notify(message):
                        is_selected is_sensitive _not_action can_load load unlink_save copy_save rename_save
                        list_slots list_saved_games newest_slot slot_mtime slot_json slot_screenshot _file_page _file_page_name
                        _file_time seen_image seen_audio mark_image_seen mark_image_unseen mark_audio_seen mark_audio_unseen
-                       _show_gallery _button _tooltip capture_focus clear_capture_focus get_focus_rect get_widget _scroll add_layer call_replay end_replay _config _layout _menu_name _save_name _can_save].map { |n| "renpy.#{n}" }.freeze
+                       _show_gallery _button _tooltip capture_focus clear_capture_focus get_focus_rect get_widget _scroll add_layer translation.dialogue.create_dialogue_map call_replay end_replay _config _layout _menu_name _save_name _can_save].map { |n| "renpy.#{n}" }.freeze
     # Calls the running scene answers (PlayScene#engine_call).
     SCENE_CALLS = %w[notify get_screen current_screen get_screen_variable set_screen_variable showing get_attributes
                      get_showing_tags get_skipping is_skipping in_rollback can_rollback block_rollback get_physical_size quit
@@ -744,6 +744,7 @@ screen notify(message):
       when "renpy.capture_focus" then PyLib.capture_focus(args[0] || kw["name"] || "default")
       when "renpy.clear_capture_focus" then PyLib.clear_focus(args.empty? ? kw.fetch("name", "default") : args[0])
       when "renpy.get_focus_rect" then PyLib.focus_rects[args[0] || kw["name"] || "default"]
+      when "renpy.translation.dialogue.create_dialogue_map" then project.dialogue_map(args[0])
       when "renpy.add_layer" then Renpy.add_layer(store, args[0] || kw["layer"], args[1] || kw["above"], args[2] || kw["below"])
       when "renpy.get_widget" then PyLib.widget(args[0] || kw["screen"], args[1] || kw["id"])
       when "renpy._scroll" then PyLib.scroll(*args)

@@ -1880,6 +1880,19 @@ module Renpy
       nil
     end
 
+    # {text of a line => its translation}, of the lines that have one.
+    def dialogue_map(language)
+      blocks = @translations[language] || {}
+      out = {}
+      @stmts.each_with_index do |s, i|
+        next if s.tl.nil?
+        line = @stmts[i, s.tl[1]].find { |t| t.kind == :say }
+        said = (blocks[s.tl[0]] || []).find { |t| t.kind == :say }
+        out[line.text] = said.text unless line.nil? || said.nil?
+      end
+      out
+    end
+
     # The languages with a translate block, besides the game's own.
     def languages
       (@translations.keys + @tl_strings.keys + @tl_python.keys + @tl_styles.keys).uniq.reject { |l| l == "None" }.sort

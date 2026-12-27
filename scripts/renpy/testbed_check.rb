@@ -6233,6 +6233,8 @@ Dir.mktmpdir do |tmp|
   tl_errors.push "choices #{rows.inspect}" unless rows == ["Oui"]
   tl_errors.push "voice of the translation not played" unless log.include?("voice -> b.ogg")
   tl_errors.push "languages #{proj.languages.inspect}" unless proj.languages == ["french"]
+  map = proj.dialogue_map("french")
+  tl_errors.push "dialogue map #{map.inspect}" unless map == { "Hello, world." => "Bonjour.", "Second line." => "Deuxieme." } && proj.dialogue_map("german") == {}
   tl_errors.push "choice not kept" unless File.read(Renpy.persistent_path(tmp)).include?("language_chosen")
   tl_errors.push "style left on" unless proj.styles["say_dialogue"].nil? && proj.tl_styles["french"].key?("say_dialogue")
   resaid = quietly do
