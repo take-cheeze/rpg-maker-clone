@@ -4,8 +4,11 @@ module NScr
   # it (NSSleep, NSExec("print 1,1000"), a message box) is a wait of #run like
   # any other. Lua strings are Shift_JIS, as its scripts count on.
   class Interpreter
-    # The NS.. functions there are. The direct drawing ones (NSD..) are not.
-    LUA_FUNCTIONS = %w[
+    LUA_DRAWING = %w[
+      NSDClear NSDFill NSDLoad NSDDelete NSDGetSize NSDBlt NSDSp NSDSpAdd NSDSp2 NSDSp2Add NSDPresent
+      NSDPresentRect NSDCopyToBg NSDOffMode NSDTransition NSDTransitionF NSDDLL NSDCall NSDSetSprite
+    ].freeze
+    LUA_FUNCTIONS = (%w[
       NL_dofile NSPopInt NSPopIntRef NSPopStr NSPopStrRef NSPopLabel NSPopID NSPopComma NSCheckComma
       NSSetIntValue NSSetStrValue NSGetIntValue NSGetStrValue NSExec NSGoto NSGosub NSReturn NSDoEvents
       NSOkBox NSYesNoBox NSLuaAnimationInterval NSLuaAnimationMode NSTimer NSEnd NSClick NSGetWindowSize
@@ -13,7 +16,7 @@ module NScr
       NSUpdate NSSpLoad NSSpMove NSSpClear NSSpVisible NSSp2Load NSSp2Move NSSp2Clear NSSp2Visible NSSpGetInfo
       NSSp2GetInfo NSSpCell NSSpGetPos NSSp2GetPos NSOggLoad NSOggPlay NSOggPlay2 NSOggClose NSOggVolume
       NSOggIsPlaying NSOggFade NSLinear NSDefSpline NSSpline
-    ].freeze
+    ] + LUA_DRAWING).freeze
     LUA_CALLBACKS = %w[tag text0 text animation close end savepoint save load reset].freeze
     # Calls of the clock and the input in one frame before the frame ends by
     # itself: a loop that only polls them would never see them change.
@@ -26,7 +29,7 @@ module NScr
     end
 
     # `engine` is NSLua, or a stand-in; `host` answers read_file, file_info,
-    # key_down?, take_clicks and sprite_size. Runs the game's system.lua.
+    # key_down?, take_clicks, sprite_size and direct. Runs the game's system.lua.
     def start_lua(engine, host)
       @lua = engine
       @lua_host = host
@@ -91,6 +94,8 @@ module NScr
       @lua_inside = false
       return out unless out[0] == :lua_done
       @lua_fiber = nil
+      @ops << [:direct_end] if @lua_drew
+      @lua_drew = false
       if @lua_stop
         @lua_stop = false
         due = @lua_due
@@ -325,9 +330,7 @@ module NScr
     end
 
     def lua_ints(args, from, count)
-      out = []
-      count.times { |i| out << lua_int(args, from + i) }
-      out.join(",")
+      lua_int_list(args, from, count).join(",")
     end
 
     # The results of an NS.. function.
@@ -386,6 +389,7 @@ module NScr
       when "NSEnd"
         @ended = true
       else
+        return lua_draw(name, args) if LUA_DRAWING.include?(name)
         return lua_shell_function(name, args)
       end
       []
@@ -517,6 +521,88 @@ module NScr
         raise Error, "not supported"
       end
       []
+    end
+
+    # The direct drawing functions, for the host to draw. Rectangles are Windows':
+    # the right and bottom edges stay outside.
+    def lua_draw(name, args)
+      @lua_drew = true
+      case name
+      when "NSDClear"
+        @lua_host.direct([:clear])
+      when "NSDFill"
+        @lua_host.direct([:fill, lua_int_list(args, 0, 7)])
+      when "NSDLoad"
+        @lua_host.direct([:load, lua_int(args, 0), LCF.cp932_to_utf8(lua_string(args, 1))])
+      when "NSDDelete"
+        @lua_host.direct([:delete, lua_int(args, 0)])
+      when "NSDGetSize"
+        return @lua_host.direct([:size, lua_int(args, 0)]) || [0, 0]
+      when "NSDBlt"
+        @lua_host.direct([:blt, lua_int(args, 0), lua_int_list(args, 1, 6), 0, 255])
+      when "NSDSp", "NSDSpAdd"
+        mode = name == "NSDSp" ? 1 : 2
+        @lua_host.direct([:blt, lua_int(args, 0), lua_int_list(args, 1, 6), mode, lua_int(args, 7)])
+      when "NSDSp2", "NSDSp2Add"
+        mode = name == "NSDSp2" ? 1 : 2
+        place = lua_int_list(args, 1, 6)
+        3.times { |i| place << lua_number(args, 7 + i) }
+        @lua_host.direct([:turn, lua_int(args, 0), place, mode, lua_int(args, 10)])
+      when "NSDPresent"
+        @lua_host.direct([:present, nil])
+        lua_frame
+      when "NSDPresentRect"
+        @lua_host.direct([:present, lua_int_list(args, 0, 4)])
+        lua_poll
+      when "NSDCopyToBg"
+        @scene_ld = {}
+        @lua_host.direct([:to_bg])
+      when "NSDOffMode"
+        @lua_host.direct([:off, args[0] ? true : false])
+      when "NSDTransition", "NSDTransitionF"
+        lua_transition(args, name == "NSDTransition")
+      when "NSDDLL"
+        @lua_procs << [LCF.cp932_to_utf8(lua_string(args, 0)), lua_string(args, 1)]
+        return [@lua_procs.size - 1]
+      when "NSDCall"
+        no = lua_int(args, 2)
+        proc_of = no < 0 ? nil : @lua_procs[no]
+        raise Error, "#{no} is no function of NSDDLL" if proc_of.nil?
+        param = args[3].nil? ? nil : LCF.cp932_to_utf8(lua_string(args, 3))
+        @lua_host.direct([:call, lua_int(args, 0), LCF.cp932_to_utf8(lua_string(args, 1)), proc_of[0], proc_of[1],
+                          param])
+      when "NSDSetSprite"
+        lua_texture_sprite(lua_int(args, 0), lua_int(args, 1), args[2].nil? ? "" : lua_string(args, 2))
+      end
+      []
+    end
+
+    def lua_int_list(args, from, count)
+      out = []
+      count.times { |i| out << lua_int(args, from + i) }
+      out
+    end
+
+    # Without arguments, at once.
+    def lua_transition(args, skippable)
+      no = args[0].nil? ? 1 : lua_int(args, 0)
+      ms = args[1].nil? ? 0 : lua_int(args, 1)
+      mask = args[2].nil? ? nil : LCF.cp932_to_utf8(lua_string(args, 2))
+      effect = @effects[no] || [no, ms, mask]
+      @lua_host.direct([:transition, effect[0], effect[1], effect[2]])
+      lua_wait([:effect, skippable]) unless effect[0] <= 1 || effect[1] <= 0
+    end
+
+    # A texture has its own transparency, so only the cells of the tag count.
+    def lua_texture_sprite(no, texture, tag)
+      spec = @lua_host.direct([:spec, texture])
+      raise Error, "nothing is loaded in texture #{texture}" if spec.nil?
+      slash = tag.index("/")
+      semi = tag.index(";") || tag.size
+      cells = slash.nil? || slash > semi ? "" : tag[slash, semi - slash]
+      lua_exec("_lsp #{no},\":c#{cells};#{spec}\",#{LUA_OFFSCREEN},0")
+      # at once: the texture may be another one by the next line
+      @lua_host.sprite_size(no, false)
     end
 
     def lua_play(channel, looped)

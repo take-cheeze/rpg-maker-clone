@@ -61,6 +61,7 @@ class NScripter
   # Graphics flips the screen, as every other engine's main_loop does.
   def main_loop
     update unless @done
+    @screen.flush_direct
     RGSS::Input.update
     RGSS::Graphics.update
   end
@@ -106,6 +107,12 @@ class NScripter
   def sprite_size(no, second)
     apply_ops
     @screen.sprite_size(no, second)
+  end
+
+  # An NSD.. function, on the screen as the script has left it.
+  def direct(op)
+    apply_ops
+    @screen.direct(op)
   end
 
   private
@@ -195,6 +202,9 @@ class NScripter
       if trapped?(clicked)
         spring_trap
       elsif !@screen.fading?
+        answer
+      elsif @wait[1] && (clicked || confirm? || skipping?)
+        @screen.show_now
         answer
       end
     when :select
@@ -677,6 +687,7 @@ class NScripter
       @underline = height - 1
       draw_back("#999999", [0, 0, width - 1, height - 1])
       show_text(false)
+      init_direct
     end
 
     def fading?
@@ -715,6 +726,7 @@ class NScripter
 
     # The screen as it is, at w x h, for savescreenshot; 0 x 0 forgets it.
     def take_screenshot(w, h)
+      flush_direct
       @shot.dispose unless @shot.nil?
       @shot = nil
       return if w <= 0 || h <= 0
@@ -798,6 +810,7 @@ class NScripter
     def apply(op)
       case op[0]
       when :char
+        end_direct
         show_text(true)
         @page << op
         if @char_ms > 0
@@ -811,6 +824,7 @@ class NScripter
         @default_ms = op[1]
         @char_ms = op[1]
       when :clear
+        end_direct
         @reveal = []
         @reveal_ms = 0
         unless @page.empty?
@@ -824,9 +838,13 @@ class NScripter
         @bold = op[2]
         draw_back(op[4], op[5])
       when :texton
+        end_direct
         show_text(true)
       when :textoff
+        end_direct
         show_text(false)
+      when :direct_end
+        end_direct
       when :bg
         hold_screen
         set_background(op[1])
@@ -877,6 +895,7 @@ class NScripter
         hold_screen
         show_cell(op[1], op[2])
       when :effect
+        hold_screen if direct_open?
         run_effect(op[1], op[2], op[3])
       when :bgm
         $stderr.puts "[NSCR-BGM] #{op[1]}"
@@ -1091,9 +1110,11 @@ class NScripter
     # Keeps the screen as it is now above the changes that follow, until an
     # effect shows them. The text window goes with it, as NScripter's does.
     def hold_screen
-      return if @holding
+      flush_direct
+      return end_direct if @holding
       show_text(false)
       snap = RGSS::Graphics.snap_to_bitmap
+      end_direct
       return if snap.nil?
       @overlay.bitmap = snap
       @overlay.x = 0
@@ -1250,7 +1271,7 @@ class NScripter
       @layers.keys.sort.reverse.each do |no|
         sprite, layer = @layers[no]
         next unless sprite.visible
-        above = [@text, @back, @overlay, @blt, @filter, @btn_hover]
+        above = [@text, @back, @overlay, @blt, @filter, @btn_hover, @direct]
         @sprites2.each { |_other, sprite2| above << sprite2 }
         @sprites.each { |other, entry| above << entry[0] if other <= no || other >= NScr::Interpreter::OWN_SPRITES }
         snap = snap_without(above)
@@ -1292,7 +1313,7 @@ class NScripter
       @filter.bitmap = nil
       old.dispose unless old.nil?
       return if @monocro.nil? && @nega == 0
-      snap = snap_without([@text, @back, @overlay, @blt])
+      snap = snap_without([@text, @back, @overlay, @blt, @direct])
       if snap.nil?
         $stderr.puts "[NSCR] monocro / nega: the screen cannot be read here"
         return
@@ -1649,6 +1670,7 @@ class NScripter
       return text_image(tag, spec) if !tag.nil? && tag.start_with?("s")
       return box_image(tag, spec) if !tag.nil? && tag.start_with?("t/")
       return bar_image(tag, file) if !tag.nil? && tag.start_with?("b/")
+      return texture_image(file) if file.start_with?("nsd:")
       mode = Screen.trans_mode(tag, @transmode, file) if mode.nil?
       image = file.start_with?(">") ? Screen.filled(file) : RGSS::Bitmap.new(asset_path(file))
       return image if mode == "copy"
