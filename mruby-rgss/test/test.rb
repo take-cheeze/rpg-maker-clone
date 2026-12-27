@@ -3082,9 +3082,10 @@ def rgss_test_unreferenced_bitmap(path)
 end
 
 # Overwrite stale C stack slots left by rgss_test_unreferenced_bitmap so
-# conservative GC during the next Bitmap.new does not keep it pinned.
+# conservative GC during the next Bitmap.new does not keep it pinned (even at -O0).
 def rgss_test_scrub_stack(n)
-  return nil if n <= 0
+  a = b = c = d = e = f = g = h = 0
+  return a + b + c + d + e + f + g + h if n <= 0
   rgss_test_scrub_stack(n - 1)
 end
 
@@ -3122,7 +3123,7 @@ assert "RGSS::Bitmap pins a sourced ROM bitmap while it points into it" do
     # An unreferenced bitmap's pin goes with the collection the full source asks for. Made in a method, so that no
     # register of this block still holds it (a compiled block keeps its temporaries in its frame).
     rgss_test_unreferenced_bitmap("srcroot/Pics/b.png")
-    rgss_test_scrub_stack(16)
+    rgss_test_scrub_stack(64)
     assert_equal base + 2, RGSS::Bitmap._rom_bitmap_pins
     cc = RGSS::Bitmap.new("srcroot/Pics/c.png", true)
     assert_equal [4, 2], [cc.width, cc.height]

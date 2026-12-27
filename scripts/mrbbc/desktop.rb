@@ -275,8 +275,9 @@ closed_flags << '--no-core-natives' unless WASM
 # A whole-program optimization the lowering turned off, with the call that did it: one new call in any engine's Ruby slows
 # them all, and nothing else shows it. (The XP world is a module, which has none of them.)
 LOWER_NOTES = /: off \(|direct_static_sends: 0 sends/
-# As one C file the closed world takes the compiler minutes on 1 core: split and compile in parallel on both native and wasm.
-split_world = true
+# As one C file of 270 MB the closed world takes the compiler over 20 minutes and 10 GB: it is written and compiled in
+# pieces. (The browser's stays whole: it is lowered for size, and emcc's per-chunk overhead makes splitting slower.)
+split_world = !WASM
 worlds_to_lower = [[work, closed_srcs, closed_natives, closed_flags]]
 worlds_to_lower << [xp_work, xp_srcs, xp_natives, ['--module=0,0']]
 worlds_to_lower.map do |dir, srcs, natives, mode|
@@ -498,7 +499,7 @@ world_objects = worlds.map do |prefix, dir|
     split_cmd = [RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-split.rb'), "--cc=#{Shellwords.join(compile)}",
                  File.join(dir, 'world.ir'), pieces]
   else
-    # Queue the large single-file XP world first to minimize tail latency.
+    # Queue large single-file worlds first to minimize tail latency.
     jobs.unshift([*compile, '-c', File.join(dir, 'world.c'), '-o', obj])
   end
   [prefix, obj]
@@ -563,19 +564,13 @@ workers.each(&:join)
 abort "compile failures (#{failures.size}):\n#{failures.join("\n")}" unless failures.empty?
 # Run pathb-c-split.rb with the full machine after the C++ jobs so it does not compete for CPU/RAM.
 run!(*split_cmd) if split_cmd
-if split_world && !WASM
+if split_world
   run!(*CC, '-r', '-nostdlib', '-o', File.join(work, 'world.c.o'), "@#{File.join(pieces, 'objects.txt')}")
   FileUtils.rm_rf(pieces)
 end
 world_objects.each do |prefix, obj|
-  if WASM
-    if split_world && prefix == 'closed'
-      objects.concat(File.read(File.join(pieces, 'objects.txt')).split("\n"))
-    else
-      objects << obj
-    end
-    next
-  end
+  # the browser's XP world is local by its C (above)
+  next objects << obj if WASM
 
   local = File.join(File.dirname(obj), 'world.o')
   keep = ENTRIES.flat_map { |n| ['--keep-global-symbol', "#{prefix}_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}"] }
@@ -589,7 +584,6 @@ rx_objects = Dir[File.join(work, 'naraku/naraku/build/static/**/*.o')].sort
 lib = File.join(out, 'libmruby.a')
 FileUtils.rm_f(lib)
 run!(*tool('AR', 'ar'), 'rcs', lib, *objects, *rx_objects)
-FileUtils.rm_rf(pieces) if split_world && WASM
 # the archive's members: scripts/mrbbc/gem_test.rb links them with a gem's tests in place of a world
 File.write(File.join(work, 'objects.txt'), (objects + rx_objects).join("\n"))
 puts lib
