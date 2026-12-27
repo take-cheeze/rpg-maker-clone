@@ -32,6 +32,7 @@ file(
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-rpgu2u/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-wolf/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-nscr/mrblib/*.rb
+  ${CMAKE_CURRENT_SOURCE_DIR}/mruby-nscr/src/*
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-wolf/src/*
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-dante98/mrblib/*.rb
   ${CMAKE_CURRENT_SOURCE_DIR}/mruby-dante98/src/*
@@ -45,6 +46,8 @@ file(
   ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/lcf_modfn.cxx
   ${CMAKE_CURRENT_SOURCE_DIR}/scripts/mrbbc/include/nfcx_modfn_shims.h
   ${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/lib/ast/rb/*
+  ${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/lib/ast/*.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/3rd/nfcxx/lib/ast/*.hpp
   ${RPGMAKER_NFCAST_JS_DIR}/*
   ${MRBBC_RUNTIME_DIR}/*.c
   ${MRBBC_RUNTIME_DIR}/*.h

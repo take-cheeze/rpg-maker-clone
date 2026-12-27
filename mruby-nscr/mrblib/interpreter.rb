@@ -164,6 +164,33 @@ module NScr
       @esc_space = false
       @field_target = nil
       @dialog_target = nil
+      @dialog_yes = false
+      # what `luasub` and `luacall` name (lua.rb)
+      @lua = nil
+      @lua_host = nil
+      @lua_subs = {}
+      @lua_calls = {}
+      @lua_fiber = nil
+      @lua_function = nil
+      @lua_from = nil
+      @lua_after = false
+      @lua_moved = false
+      @lua_jump = false
+      @lua_inside = false
+      @lua_nowait = false
+      @lua_stop = false
+      @lua_tagged = false
+      @lua_text_from = nil
+      @lua_animating = false
+      @lua_animated = 0
+      @lua_interval = 15
+      @lua_frame = -1
+      @lua_polled = 0
+      @lua_sounds = {}
+      @lua_splines = {}
+      # callbacks for when the stopped function is gone
+      @lua_due = []
+      @statement_pos = 0
       @log = []
       @save_note = ""
       @trap = nil
@@ -222,8 +249,8 @@ module NScr
     #                      (btndef / btn); answer with #press
     #   [:bexec, sprites]  a bexec button; report the sprite under the pointer
     #                      with #bexec_hover and answer with #bexec_answer
-    #   [:dialog, text, title, ok]  a yes / no (ok: OK / Cancel) box; answer
-    #                      with #answer_dialog
+    #   [:dialog, text, title, ok]  a yes / no (ok: OK / Cancel; :ok: OK) box;
+    #                      answer with #answer_dialog
     #   [:textfield, text, title, rect, font, limit]  typing over `text` in
     #                      rect [x1, y1, x2, y2] (nil: a box of its own, with
     #                      the title), at most `limit` characters unless 0;
@@ -246,6 +273,12 @@ module NScr
           return @held
         end
         budget -= 1
+        unless @lua_fiber.nil?
+          wait = lua_step
+          return wait if !wait.nil? && wait[0] == :yield
+          @held = wait unless wait.nil?
+          next
+        end
         # a loadgame leaves the wait it restored in @held
         wait = @in_text ? run_text : step
         @held = wait unless wait.nil?
@@ -331,8 +364,8 @@ module NScr
     end
 
     def answer_dialog(yes)
-      raise Error, "no dialog" if @dialog_target.nil?
-      assign(@dialog_target, yes ? 1 : 0)
+      @dialog_yes = yes
+      assign(@dialog_target, yes ? 1 : 0) unless @dialog_target.nil?
       @dialog_target = nil
       @held = nil
     end
@@ -396,6 +429,8 @@ module NScr
     # Saves the game as it stands, a wait in progress included.
     def save_slot(slot)
       raise Error, "saves have nowhere to go" if @store.nil?
+      lua_notify("savepoint")
+      lua_notify("save", slot)
       @store.write(Interpreter.slot_file(slot), Save.dump(snapshot))
       flush_globals
     end
@@ -430,6 +465,7 @@ module NScr
       data = @store.nil? ? nil : @store.read(Interpreter.slot_file(slot))
       raise Error, "slot #{slot} has no save" if data.nil?
       restore(Save.load(data))
+      lua_notify("load", slot)
     end
 
     private
@@ -455,6 +491,7 @@ module NScr
       @src = i < @lines.size ? @lines[i] : ""
       @len = @src.bytesize
       @pos = 0
+      @lua_tagged = false
     end
 
     def next_line
@@ -547,6 +584,7 @@ module NScr
     end
 
     def jump_to(line, pos)
+      @lua_jump = true
       load_line(line)
       @pos = pos
       @jumped = true
@@ -890,9 +928,11 @@ module NScr
         @pos += 1
         return nil
       end
-      return command(read_ident) if ident_start?(b)
+      @statement_pos = @pos
+      return command(read_ident) if ident_start?(b) && !@lua_tagged
       @suppress_newline = false
-      unless @pretextgosub.nil?
+      return nil if !@lua_calls.empty? && lua_takes_text?
+      unless @pretextgosub.nil? || @lua_calls.key?("tag")
         @stack << [:gosub, @line, @pos, nil, nil, nil, true]
         jump_label(@pretextgosub)
         return nil
@@ -906,6 +946,9 @@ module NScr
       @jumped = false
       wait = if name.size > 1 && name.start_with?("_")
                dispatch(name[1, name.size - 1])
+             elsif @lua_subs.key?(name)
+               @jumped = lua_start("NSCOM_" + name, [], [@line, @statement_pos], true)
+               nil
              elsif @subs.key?(name)
                call_sub(name)
              else
@@ -1007,6 +1050,15 @@ module NScr
       when "defsub"
         skip_ws
         @subs[read_ident] = true
+      when "luasub"
+        skip_ws
+        @lua_subs[read_ident] = true
+      when "luacall"
+        skip_ws
+        kind = read_ident
+        raise Error, "no callback #{kind}" unless LUA_CALLBACKS.include?(kind)
+        report("luacall #{kind}: never called here") if kind == "close"
+        @lua_calls[kind] = true
       when "getparam"
         cmd_getparam
       when "effect"
@@ -1017,6 +1069,7 @@ module NScr
         mask = comma? ? str_expr : nil
         @effects[no] = [builtin, ms, mask]
       when "game"
+        lua_notify("reset")
         jump_label("start")
       when "goto"
         jump_label(label_arg)
@@ -1544,7 +1597,13 @@ module NScr
       targets << param_target while comma?
       here_line = @line
       here_pos = @pos
-      load_line(frame[3])
+      if frame[3].is_a?(String)
+        # a command in an NSExec
+        @src = frame[3]
+        @len = @src.bytesize
+      else
+        load_line(frame[3])
+      end
       @pos = frame[4]
       values = []
       targets.each_with_index do |target, i|
@@ -1790,6 +1849,7 @@ module NScr
     end
 
     def cmd_reset
+      lua_abandon
       border = @script.global_border
       @nums.delete_if { |no, _| no < border }
       @strs.delete_if { |no, _| no < border }
@@ -1807,6 +1867,7 @@ module NScr
       @scene_nega = 0
       @ops << [:reset]
       new_page
+      lua_notify("reset")
       jump_label("start")
     end
 
@@ -2535,12 +2596,14 @@ module NScr
     end
 
     def snapshot
+      # a waiting Lua function has no place in a save: its command runs again
+      lua = !@lua_fiber.nil?
       border = @script.global_border
       title = ""
       @page.each { |ch| title += ch[2] if title.size < 16 }
       now = Time.now
       {
-        title: title, note: @save_note, time: [now.year, now.month, now.day, now.hour, now.min], line: @line, pos: @pos, stack: @stack, arrays: @arrays,
+        title: title, note: @save_note, time: [now.year, now.month, now.day, now.hour, now.min], line: lua ? @lua_from[0] : @line, pos: lua ? @lua_from[1] : @pos, stack: @stack, arrays: @arrays,
         nums: @nums.select { |no, _| no < border }, strs: @strs.select { |no, _| no < border },
         window: [@win_x, @win_y, @cols, @rows, @fw, @fh, @sx, @sy], color: @color, tx: @tx, ty: @ty,
         clickstr: @clickstr.keys, clickstr_lines: @clickstr_lines, spbtns: @spbtns, trap: @trap,
@@ -2549,13 +2612,14 @@ module NScr
         text_wait: @text_wait, csel: @csel,
         in_text: @in_text, pending: @pending, after_click: @after_click, fresh_page: @fresh_page,
         suppress_newline: @suppress_newline, select: @select, button_target: @button_target,
-        held: @held, page: @page, bg: @scene_bg, ld: @scene_ld, sprites: @scene_sprites, sprites2: @scene_sprites2,
+        held: lua ? nil : @held, page: @page, bg: @scene_bg, ld: @scene_ld, sprites: @scene_sprites, sprites2: @scene_sprites2,
         bgm: @scene_bgm, scene_window: @scene_window, transmode: @scene_transmode,
         underline: @scene_underline, monocro: @scene_monocro, nega: @scene_nega
       }
     end
 
     def restore(d)
+      lua_abandon
       border = @script.global_border
       @nums.delete_if { |no, _| no < border }
       @strs.delete_if { |no, _| no < border }
