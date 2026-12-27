@@ -407,13 +407,23 @@ module Renpy
       end
       turn = turn.inject { |a, b| Stage.mul(b, a) }
       m = Stage.mul(Stage.offset(w / 2.0, h / 2.0, z), Stage.mul(turn, Stage.mul(Stage.offset(-w / 2.0, -h / 2.0, -z), m)))
-      m = Stage.mul(Stage.about(Stage.rotate(0, 0, -angle), w / 2.0, h / 2.0), m)
+      m = Stage.mul(Stage.about(Stage.rotate(0, 0, -@state["rotate"]), w / 2.0, h / 2.0), m)
       Stage.mul(placing(w, h, lens), m)
     end
 
     # The w x h box, its corner at (x, y) of the layer, in the layer's space.
-    # eye is where Camera() stands.
-    def stand(x, y, w, h, lens, eye)
+    # eye is where Camera() stands; at: see corner.
+    def stand(x, y, w, h, lens, eye, at = corner(*child_size))
+      x += at[0]
+      y += at[1]
+      Stage.mul(Stage.offset(x, y, 0), Stage.mul(standing(x - at[0], y - at[1], w, h, lens, eye), Stage.offset(-x, -y, 0)))
+    end
+
+    private
+
+    def standing(x, y, w, h, lens, eye)
+      own = lens(Renpy::PyRef.store || {})
+      return Stage.mul(ScreenGroup.projection(w, h, own), view(w, h, own)) unless own.nil?
       ax, ay = matrix_anchor(w, h)
       poi = @space["point_to"]
       poi = eye if poi == :camera
@@ -422,11 +432,8 @@ module Renpy
       m = Stage.mul(Stage.rotate(o[0], o[1], o[2]), m) unless o.nil?
       m = Stage.mul(Stage.rotate(@state["xrotate"], @state["yrotate"], @state["zrotate"]), m)
       m = Stage.mul(Stage.offset(0, 0, @state["zpos"]), Stage.about(m, ax, ay))
-      m = Stage.mul(placing(w, h, lens), m)
-      Stage.mul(Stage.offset(x, y, 0), Stage.mul(m, Stage.offset(-x, -y, 0)))
+      Stage.mul(placing(w, h, lens), m)
     end
-
-    private
 
     def matrix_anchor(w, h)
       a = @space["matrixanchor"] || [0.5, 0.5]
@@ -504,12 +511,13 @@ class RenpyVN
           %w[xpos ypos xanchor yanchor].each { |p| at[p] = pd[p] unless pd[p].nil? }
           off = [off[0] + pd["xoffset"], off[1] + pd["yoffset"]]
           nw, nh = pl.extent(cw, ch)
+          from = pl.corner(cw, ch)
           m = stage.mul(stage.offset(-cw / 2.0, -ch / 2.0, 0), m)
           m = stage.mul(stage.mul(stage.rotate(0, 0, pl.angle), stage.scale(pl.zoom, pl.zoom, 1)), m)
           m = stage.mul(stage.offset(nw / 2.0, nh / 2.0, 0), m)
           cw = nw
           ch = nh
-          m = stage.mul(pl.stand(0, 0, cw, ch, sp[:lens], sp[:eye]), m)
+          m = stage.mul(pl.stand(0, 0, cw, ch, sp[:lens], sp[:eye], from), m)
         else
           m = stage.mul(settled(at, off, cw, ch), m)
           at = {}
@@ -593,13 +601,14 @@ class RenpyVN
       save_sprite(spr, ox, oy)
       fade_sprite(spr, sp[:alpha])
       ws = [[0, 0], [w, 0], [w, h], [0, h]].map { |u, v| Renpy::Stage.point(map, u, v)[2] }
-      near, far = Renpy::Stage.range(sp[:lens])
+      lens = (live ? nil : sprite_player(spr)&.lens(@store)) || sp[:lens]
+      near, far = Renpy::Stage.range(lens)
       if ws.max < near || ws.min > far || Renpy::Stage.culled?(live ? sp[:cull] : sprite_cull(spr, sp), map)
         spr.visible = false
         return
       end
       heights = Renpy::Stage.heights(m, flat)
-      part = sp[:lens].nil? ? Renpy::Stage.slice(heights, w, h) : :whole
+      part = lens.nil? ? Renpy::Stage.slice(heights, w, h) : :whole
       if part == :none
         spr.visible = false
         return

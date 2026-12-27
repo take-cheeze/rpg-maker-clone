@@ -649,12 +649,12 @@ module Renpy
       lens = pl.lens(store)
       if lens.nil?
         x, y = place_at(placement(v).map { |n| n.nil? ? 0 : n }, rw, rh, w, h)
-        m = pl.stand(x, y, rw, rh, nil, [w / 2.0, h / 2.0, stage.lens(true, w, store)[1]])
-        m = stage.mul(stage.offset(-x, -y, 0), stage.mul(m, stage.offset(x, y, 0)))
+        eye = [w / 2.0, h / 2.0, stage.lens(true, w, store)[1]]
       else
-        m = stage.mul(stage.projection(rw, rh, lens), pl.view(rw, rh, lens))
+        x = y = 0
       end
-      m = stage.mul(stage.offset(ox, oy, 0), stage.mul(m, stage.offset(-ox, -oy, 0)))
+      m = pl.stand(x, y, rw, rh, nil, eye, [ox, oy])
+      m = stage.mul(stage.offset(-x, -y, 0), stage.mul(m, stage.offset(x, y, 0)))
       new_render(rw, rh, stand: [m, lens], cull: pl.space("gl_cull_face"), blits: [[r, 0, 0]])
     end
 
@@ -700,9 +700,10 @@ module Renpy
         zy = pl.mirror_y ? -pl.zoom_y : pl.zoom_y
       end
       ox = oy = 0.0
+      ox, oy = -q[0] * zx, -q[1] * zy unless q.nil? || (p["rotate"].is_a?(Numeric) && !p["perspective"])
       if zx != 1 || zy != 1
-        ox = r.data[:w] * -zx if zx < 0
-        oy = r.data[:h] * -zy if zy < 0
+        ox += r.data[:w] * -zx if zx < 0
+        oy += r.data[:h] * -zy if zy < 0
         r = new_render(r.data[:w] * zx.abs, r.data[:h] * zy.abs, zoom: [zx, zy], blits: [[r, 0, 0]])
       end
       deg = p["rotate"]
