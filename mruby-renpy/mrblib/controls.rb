@@ -1360,7 +1360,7 @@ class RenpyVN
   # built-in one. Modal; Return() or cancel closes it, ShowMenu() goes to
   # another.
   class PrefsMenu
-    ACTIONS = (%w[Preference Return Hide NullAction Language ShowMenu] + Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
+    ACTIONS = (%w[Preference Return NullAction Language ShowMenu] + ScreensOver::ACTIONS + Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
     Z = 250
     # Return leads, so the cursor starts on it and a confirm leaves as
     # cancel does.
@@ -1417,6 +1417,7 @@ class RenpyVN
       @on_change = on_change
       @on_voice = on_voice
       @checked = checked
+      @over = ScreensOver.new(project, store, lambda { |src| runs?(src) }, checked, Z + 1)
       open(name)
     end
 
@@ -1453,8 +1454,9 @@ class RenpyVN
         @gallery = nil unless @gallery.update.nil?
         return nil
       end
-      it = @view.update
+      it = @over.update(@view)
       if it.nil? || it.action.nil?
+        return nil if @over.input?
         return it.nil? && RGSS::Input.trigger?(RGSS::Input::B) ? close : nil
       end
       done = false
@@ -1465,11 +1467,16 @@ class RenpyVN
           @on_change.call(Renpy.literal_of(args[0].to_s), v)
         when "Language"
           @on_change.call("language", Renpy.language_arg(args, it.scope))
-        when "Return", "Hide"
+        when "Return"
           done = true
+        when *ScreensOver::ACTIONS
+          # Hide() of the menu's own screen closes it.
+          own = name == "Hide" && (args.empty? ? !@over.input? : Renpy::Expr.value(args[0], it.scope) == @view.name)
+          own ? done = true : @over.run(name, args, it.scope)
         when "NullAction"
           nil
         when "ShowMenu"
+          @over.dispose
           @view.dispose
           open(Renpy.show_menu_screen(args))
           return nil
@@ -1502,17 +1509,20 @@ class RenpyVN
         end
       end
       return close if done
+      @over.refresh
       @view.refresh(@store)
       nil
     end
 
     def dispose
+      @over.dispose
       @view.dispose
     end
 
     private
 
     def close
+      @over.dispose
       @view.dispose
       Renpy::PyLib.menu_name = nil
       $stderr.puts "[RENPY-PREFS] closed"

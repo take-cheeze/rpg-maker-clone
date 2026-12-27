@@ -6382,6 +6382,27 @@ Dir.mktmpdir do |tmp|
             textbutton "Gallery" action ShowMenu("gallery")
             textbutton "Music" action ShowMenu("music")
             textbutton "Replays" action ShowMenu("replays")
+            textbutton "About" action Show("about", None, 3)
+    screen about(n):
+        text "about [n]"
+        textbutton "Close" action Hide("about")
+    screen first():
+        tag t
+        on "show" action SetVariable("ev", ev + ["show"])
+        on "replaced" action SetVariable("ev", ev + ["replaced"])
+        on "hide" action SetVariable("ev", ev + ["hide"])
+    screen second():
+        tag t
+        on "show" action SetVariable("ev", ev + ["show 2"])
+        on "replace" action SetVariable("ev", ev + ["replace 2"])
+        on "hide" action SetVariable("ev", ev + ["hide 2"])
+    default ev = []
+    label events:
+        show screen first
+        show screen second
+        hide screen second
+        "events"
+        return
     screen gallery():
         add g.make_button("one", "thumb")
         add g.make_button("two", "thumb")
@@ -6490,6 +6511,18 @@ Dir.mktmpdir do |tmp|
   end
   want.call("a replay", [log.include?("[RENPY-DIALOGUE] I am replay"), log.include?("[RENPY-DIALOGUE] after"), replays], [true, false, [1, %w[A B]]])
   want.call("a replay saves nothing", File.read("#{tmp}/save/1.rpysave"), before)
+  over = []
+  quietly do
+    vn.send(:build_menu_scene)
+    pick.call("About")
+    over_view = vn.instance_variable_get(:@scene).instance_variable_get(:@over).instance_variable_get(:@views)
+    over.push(over_view["about"].items.map(&:text))
+    key.call(RGSS::Input::C)
+    over.push(over_view.size)
+    RenpyVN::PlayScene.new(proj, proj.stmts, proj.labels["events"], -> {})
+  end
+  want.call("Show at the title", over, [["about 3", "Close"], 0])
+  want.call("screen events", Renpy::PyRef.store["ev"], ["show", "replaced", "replace 2", "hide 2"])
   tl = Renpy::Script.parse("label start:\n    e \"Hi\" nointeract\ntranslate de x_1:\n    e \"Na?\" nointeract\n", "t.rpy")
   want.call("nointeract", [tl.stmts[1].text, tl.translations["de"]["x_1"].map { |st| [st.kind, st.text] }, tl.unknowns], ["Hi{nw}", [[:say, "Na?"]], []])
   if errors.empty?

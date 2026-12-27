@@ -542,6 +542,10 @@ module Renpy
     out
   end
 
+  def self.screen_tag(screen)
+    screen.root.props["tag"] || screen.name
+  end
+
   # Parameter name -> value for a screen shown with pos/kw values; a missing
   # one takes its default (evaluated against store) or None, logged.
   def self.screen_bind(screen, pos, kw, store)
@@ -1762,14 +1766,12 @@ class RenpyVN
       bar_key.zero? ? nil : bar_step(@items[hit])
     end
 
-    # The `on` items for event ("show" or "hide") that carry an action.
-    # There is no screen replacement here, so "replace"/"replaced" never
-    # fire (logged once).
+    # The `on` items for event ("show", "hide", "replace" or "replaced") that
+    # carry an action.
     def on_items(event)
       out = []
       @ons.each do |n, s|
         ev = Renpy.literal_of(n.arg).to_s
-        note("on #{n.arg}: no screen replacement here; not run") if ev == "replace" || ev == "replaced"
         next unless ev == event
         act = Renpy.screen_action_of(n, s)
         out.push(Renpy::ScreenItem.new(:on, 0, 0, 0, 0, ev, act, s, n.props, nil)) unless act.nil?
@@ -2549,10 +2551,78 @@ class RenpyVN
     end
   end
 
+  # What Show puts over a menu (the title, a ShowMenu screen). The last one
+  # with a button takes the input until it goes; the others only run.
+  class ScreensOver
+    ACTIONS = %w[Show ShowTransient Hide ToggleScreen].freeze
+
+    # live: as ScreenView's; z: over the menu's own.
+    def initialize(project, store, live, checked, z = ScreenView::Z + 20)
+      @project = project
+      @store = store
+      @live = live
+      @checked = checked
+      @z = z
+      @views = {}
+    end
+
+    # The item picked or fired this frame: in the menu's own view, or a
+    # screen over it.
+    def update(view)
+      top = @views.values.reverse.find { |v| v.modal? || !v.active.empty? }
+      @fired = nil
+      out = nil
+      ([view] + @views.values).each do |v|
+        it = v.equal?(top || view) ? v.update : v.tick
+        next if it.nil? || !out.nil?
+        out = it
+        @fired = v
+      end
+      out
+    end
+
+    # Whether a screen over the menu has the input.
+    def input?
+      @views.values.any? { |v| v.modal? || !v.active.empty? }
+    end
+
+    def run(kind, args, scope)
+      pos, kw = Renpy.call_values(args.reject { |a| a.match?(/\Atransition\s*=(?!=)/) }.join(", "), scope)
+      name = pos.shift || kw.delete("screen") || (@fired.nil? ? nil : @fired.name)
+      pos.shift if !pos.empty? && kind != "Hide"
+      return hide(name) if kind == "Hide" || (kind == "ToggleScreen" && @views.key?(name))
+      sc = @project.screens[name]
+      return $stderr.puts("[RENPY-SCREEN] #{kind}: no screen #{name.inspect}") if sc.nil?
+      @views.keys.each { |n| hide(n) if Renpy.screen_tag(@project.screens[n]) == Renpy.screen_tag(sc) }
+      v = ScreenView.new(@project, sc, @store, true, [pos, kw.reject { |k, _| k.start_with?("_") }], @live)
+      v.z = @z + @views.size
+      v.checked = @checked
+      v.refresh(@store)
+      @views[name] = v
+      $stderr.puts "[RENPY-SCREEN] show #{name} over the menu"
+    end
+
+    def hide(name)
+      v = @views.delete(name)
+      return if v.nil?
+      v.dispose
+      $stderr.puts "[RENPY-SCREEN] hide #{name}"
+    end
+
+    def refresh
+      @views.each_value { |v| v.refresh(@store) }
+    end
+
+    def dispose
+      @views.each_value { |v| v.dispose }
+      @views = {}
+    end
+  end
+
   # The game's `screen main_menu()` as the title: Start() runs the game,
   # ShowMenu("load") opens the Load slot picker, Quit() ends the run.
   class ScreenMenuScene
-    ACTIONS = (%w[Start ShowMenu Quit NullAction Continue Preference Language] + Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
+    ACTIONS = (%w[Start ShowMenu Quit NullAction Continue Preference Language] + ScreensOver::ACTIONS + Renpy::Action::DATA + Renpy::VOICE_ACTIONS).freeze
 
     # on_start takes the Start("label") argument (nil: start).
     # on_replay: what Replay() runs, given its [label, scope].
@@ -2567,6 +2637,8 @@ class RenpyVN
       @prefs = nil
       @view = ScreenView.new(project, screen, store, true, nil, lambda { |src| ScreenMenuScene.runs?(src) })
       @view.checked = lambda { |src| ScreenMenuScene.checked?(@store, src) }
+      @over = ScreensOver.new(project, store, lambda { |src| ScreenMenuScene.runs?(src) },
+                              lambda { |src| ScreenMenuScene.checked?(@store, src) })
     end
 
     # Runs the screen's `on "show"` actions once the title is in use.
@@ -2630,7 +2702,7 @@ class RenpyVN
         @prefs = nil if !done.nil? && @prefs.equal?(open)
         return
       end
-      it = @view.update
+      it = @over.update(@view)
       run(it) unless it.nil? || it.action.nil?
     end
 
@@ -2648,7 +2720,7 @@ class RenpyVN
         case args.nil? ? nil : name
         when "Start"
           label = args.empty? ? nil : Renpy.literal_of(args[0])
-          @view.dispose
+          leave
           @on_start.call(label)
           return
         when "Continue"
@@ -2670,6 +2742,8 @@ class RenpyVN
           Renpy.title_voice_action(@project, @store, name, args, it.scope)
         when "Quit"
           exit
+        when *ScreensOver::ACTIONS
+          @over.run(name, args, it.scope)
         when *Renpy::Action::DATA
           Renpy::Action.run(name, args, it.scope, @store, @view.locals)
         when "NullAction"
@@ -2683,6 +2757,7 @@ class RenpyVN
           $stderr.puts "[RENPY-SCREEN] action #{name}: not supported at the title; ignored"
         end
       end
+      @over.refresh
       @view.refresh(@store)
     end
 
@@ -2696,14 +2771,19 @@ class RenpyVN
       elsif Renpy.parse_save(@project.dir, r)
         @picker.dispose
         @picker = nil
-        @view.dispose
+        leave
         @on_load.call(r)
       end
     end
 
     def replay(what, menu)
-      @view.dispose
+      leave
       @on_replay.call(what, menu)
+    end
+
+    def leave
+      @over.dispose
+      @view.dispose
     end
 
     # Leaves the title for a slot; false when it is empty.
@@ -2712,7 +2792,7 @@ class RenpyVN
         $stderr.puts "[RENPY-SCREEN] Continue: slot #{slot} is empty"
         return false
       end
-      @view.dispose
+      leave
       @on_load.call(slot)
       true
     end
@@ -2787,8 +2867,9 @@ class RenpyVN
       end
       $stderr.puts "[RENPY-SCREEN] call #{name}"
       view.checked = lambda { |src| action_checked?(src) }
+      replaced = replace_screens(name)
       @screen_call = view
-      run_screen_event(view, "show")
+      run_screen_event(view, replaced ? "replace" : "show")
       true
     end
 
@@ -2799,10 +2880,8 @@ class RenpyVN
         $stderr.puts "[RENPY-SCREEN] show: no screen #{name.inspect}"
         return
       end
-      tag = sc.root.props["tag"]
-      @screens_shown.keys.each { |n| hide_screen(n) if n != name && @project.screens[n].root.props["tag"] == tag } unless tag.nil?
       old = @screens_shown[name]
-      old.dispose unless old.nil?
+      replaced = replace_screens(name)
       values ||= Renpy.screen_arg_values(args, @store)
       (@screen_args ||= {})[name] = values
       @screens_shown[name] = ScreenView.new(@project, sc, @store, false, values,
@@ -2811,7 +2890,21 @@ class RenpyVN
       bars = @screens_shown[name].items.count { |it| it.kind == :bar }
       adj = @screens_shown[name].adjustable_bars.size
       $stderr.puts "[RENPY-SCREEN] show #{name}#{bars.zero? ? '' : " (#{bars} bars, #{adj} adjustable over the game)"}"
-      run_screen_event(@screens_shown[name], "show")
+      run_screen_event(@screens_shown[name], replaced ? "replace" : "show")
+    end
+
+    # Takes down the screens shown with name's tag (a screen's own name
+    # unless it sets one), which it replaces; whether there were any.
+    def replace_screens(name)
+      tag = Renpy.screen_tag(@project.screens[name])
+      gone = @screens_shown.keys.select { |n| Renpy.screen_tag(@project.screens[n]) == tag }
+      gone.each do |n|
+        view = @screens_shown.delete(n)
+        run_screen_event(view, "replaced")
+        # A re-show of the same screen goes on with its transforms.
+        n == name ? view.dispose : retire_view(view)
+      end
+      !gone.empty?
     end
 
     def hide_screen(name)
