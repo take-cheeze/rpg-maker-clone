@@ -12,6 +12,7 @@
 //   * ME   -> the Mix_Music stream too; it interrupts the BGM, plays once, and
 //             then the BGM is reloaded and resumed (see maybe_resume_bgm()).
 //   * BGS  -> a reserved mixer channel (0) playing a looping sample.
+//   * voices -> reserved mixer channels, one each (NScripter's `dwave`).
 //   * SE   -> one-shot samples on the remaining channels; several overlap.
 //
 // Volume is the RPG 0..100 scale mapped onto SDL's 0..MIX_MAX_VOLUME. Pitch is
@@ -40,10 +41,12 @@
 
 namespace {
 
-// Channel 0 is reserved for the looping BGS; SE plays on channels 1..N.
+// Channel 0 is reserved for the looping BGS and the next ones for the numbered
+// voices; SE plays on the rest.
 constexpr int kBgsChannel = 0;
-constexpr int kReservedChannels = 1;
-constexpr int kTotalChannels = 32;
+constexpr int kVoiceChannel = 1;
+constexpr int kReservedChannels = kVoiceChannel + RGSS_AUDIO_VOICES;
+constexpr int kTotalChannels = kReservedChannels + 31;
 
 bool g_opened = false;
 
@@ -643,10 +646,57 @@ void se_play_mem(const char* name,
 }
 
 void se_stop(void) {
-  // Halt every SE channel but leave the reserved BGS channel playing.
+  // Halt every SE channel but leave the reserved ones playing.
   int n = Mix_AllocateChannels(-1);
   for (int ch = kReservedChannels; ch < n; ++ch)
     Mix_HaltChannel(ch);
+}
+
+// -- numbered voices --------------------------------------------------------
+
+bool voice_ok(int voice) {
+  return voice >= 0 && voice < RGSS_AUDIO_VOICES;
+}
+
+void start_voice(int voice, Mix_Chunk* chunk, int volume, int loop) {
+  Mix_HaltChannel(kVoiceChannel + voice);
+  if (!chunk)
+    return;
+  Mix_Volume(kVoiceChannel + voice, to_mix_volume(volume));
+  if (Mix_PlayChannel(kVoiceChannel + voice, chunk, loop ? -1 : 0) < 0)
+    LOG(WARNING) << "Audio: voice " << voice
+                 << " failed to play: " << Mix_GetError();
+}
+
+void voice_play(int voice, const char* path, int volume, int loop) {
+  if (voice_ok(voice))
+    start_voice(voice, load_chunk(path), volume, loop);
+}
+
+void voice_play_mem(int voice,
+                    const char* name,
+                    const void* data,
+                    int size,
+                    int volume,
+                    int loop) {
+  if (voice_ok(voice))
+    start_voice(voice, load_chunk_mem(name, data, size), volume, loop);
+}
+
+void voice_stop(int voice) {
+  for (int v = 0; v < RGSS_AUDIO_VOICES; ++v) {
+    if (voice < 0 || v == voice)
+      Mix_HaltChannel(kVoiceChannel + v);
+  }
+}
+
+void voice_volume(int voice, int volume) {
+  if (voice_ok(voice))
+    Mix_Volume(kVoiceChannel + voice, to_mix_volume(volume));
+}
+
+int voice_playing(int voice) {
+  return voice_ok(voice) && Mix_Playing(kVoiceChannel + voice) ? 1 : 0;
 }
 
 // -- per-frame --------------------------------------------------------------
@@ -676,14 +726,20 @@ void stream(RgssAudioFill fill, void* user) {
 }
 
 const RgssAudioBackend kBackend = {
-    bgm_play,    bgm_volume,   bgm_pan,
-    bgm_stop,    bgm_fade,     bgm_pos,
-    bgs_play,    bgs_stop,     bgs_fade,
-    bgs_pos,     me_play,      me_stop,
-    me_fade,     se_play,      se_stop,
-    update,      bgm_play_mem, bgs_play_mem,
-    me_play_mem, se_play_mem,  midi_available,
-    0,           stream,
+    bgm_play,       bgm_volume,
+    bgm_pan,        bgm_stop,
+    bgm_fade,       bgm_pos,
+    bgs_play,       bgs_stop,
+    bgs_fade,       bgs_pos,
+    me_play,        me_stop,
+    me_fade,        se_play,
+    se_stop,        update,
+    bgm_play_mem,   bgs_play_mem,
+    me_play_mem,    se_play_mem,
+    midi_available, 0,
+    stream,         voice_play,
+    voice_play_mem, voice_stop,
+    voice_volume,   voice_playing,
 };
 
 }  // namespace

@@ -265,7 +265,7 @@ end
 assert "the audio commands queue their ops" do
   _, _, ops = nscr_play(NSCR_GAME + "bgm \"a.ogg\":mp3 \"b.mp3\":wave \"c.wav\":dwaveloop 2,\"d.wav\"\n" \
                                     "dwavestop 2:dwavestop:bgmstop:stop\ncaption \"題\"\nend\n")
-  assert_equal [[:bgm, "a.ogg", true], [:bgm, "b.mp3", false], [:se, 0, "c.wav", false], [:se, 2, "d.wav", true],
+  assert_equal [[:bgm, "a.ogg", true], [:bgm, "b.mp3", false], [:se, 63, "c.wav", false], [:se, 2, "d.wav", true],
                 [:se_stop, 2], [:se_stop, -1], [:bgm_stop], [:bgm_stop], [:se_stop, -1], [:caption, "題"]], ops
 end
 
@@ -893,6 +893,10 @@ class NScrLuaHost
     name == "SPACE"
   end
 
+  def playing?(channel)
+    channel == 4
+  end
+
   def take_clicks
     [true, false, 0, false, false]
   end
@@ -902,10 +906,53 @@ class NScrLuaHost
   end
 end
 
+assert "each sound channel has its own file and volume" do
+  _, _, ops = nscr_play(NSCR_GAME + "dwaveload 3,\"a.ogg\":dwaveplay 3:dwaveplayloop 3:chvol 3,40\n" \
+                                    "voicevol 50:sevol 60:wavestop\nend\n")
+  assert_equal [[:se, 3, "a.ogg", false], [:se, 3, "a.ogg", true], [:channel_volume, 3, 40], [:volume, :voice, 50],
+                [:volume, :se, 60], [:se_stop, 63]], ops
+  interp, = nscr_play(NSCR_GAME + "dwaveplay 3:dwave 63,\"a.ogg\"\nend\n")
+  assert_equal 2, interp.errors.size
+end
+
 def nscr_lua(src, functions)
   interp = NScr::Interpreter.new(NScr::Script.new(src))
   interp.start_lua(NScrFakeLua.new(functions), NScrLuaHost.new({ "system.lua" => "" }))
   interp
+end
+
+assert "NSOgg.. functions work on the sound channels" do
+  got = nil
+  functions = { "NSCOM_go" => lambda { |lua, _args|
+    lua.ns("NSOggLoad", 4, "a.ogg")
+    lua.ns("NSOggPlay", 4, true)
+    lua.ns("NSOggVolume", 4, -600)
+    lua.ns("NSOggFade", 4, -10_000, 0, 500, true)
+    got = lua.ns("NSOggIsPlaying", 4)
+    lua.ns("NSOggClose", 4)
+    nil
+  } }
+  interp = nscr_lua("*define\nluasub go\ngame\n*start\ngo\nend\n", functions)
+  assert_equal [:end], interp.run
+  assert_equal [[:se, 4, "a.ogg", true], [:channel_volume, 4, 50], [:channel_fade, 4, -10_000, 0, 500, true],
+                [:se_stop, 4]], interp.ops
+  assert_true got
+  assert_equal [100, 100, 10, 0], [5, 0, -2000, -10_000].map { |level| NScr::Interpreter.percent(level) }
+end
+
+if defined?(NScripter)
+  assert "chvol holds until the next sevol, and a fade ends at its own volume" do
+    sounds = NScripter::Sounds.new
+    sounds.se_volume = 60
+    sounds.voice_volume = 50
+    sounds.set_volume(3, 40)
+    assert_equal [50, 60, 40], [0, 1, 3].map { |channel| sounds.volume(channel) }
+    sounds.fade(1, 0, -2000, 2, false)
+    3.times { sounds.update }
+    assert_equal 10, sounds.volume(1)
+    sounds.se_volume = 70
+    assert_equal [50, 70, 70], [0, 1, 3].map { |channel| sounds.volume(channel) }
+  end
 end
 
 assert "luasub commands read their arguments and set variables" do

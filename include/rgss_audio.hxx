@@ -157,7 +157,23 @@ struct RgssAudioBackend {
   // `fill`: interleaved stereo at 44.1 kHz, `frames` pairs a call. `fill` runs
   // on the audio thread. May be null.
   void (*stream)(RgssAudioFill fill, void* user);
+
+  // Samples on numbered voices (0..RGSS_AUDIO_VOICES-1), apart from BGS and
+  // SE: a new one on a voice replaces the one it plays. voice_stop(-1) stops
+  // them all. May be null.
+  void (*voice_play)(int voice, const char* path, int volume, int loop);
+  void (*voice_play_mem)(int voice,
+                         const char* name,
+                         const void* data,
+                         int size,
+                         int volume,
+                         int loop);
+  void (*voice_stop)(int voice);
+  void (*voice_volume)(int voice, int volume);
+  int (*voice_playing)(int voice);
 };
+
+#define RGSS_AUDIO_VOICES 64
 
 // Only Standard MIDI files make a sound; any other BGM/ME file plays silence.
 #define RGSS_AUDIO_MIDI_ONLY 1u

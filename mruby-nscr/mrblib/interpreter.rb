@@ -43,7 +43,7 @@ module NScr
     # arguments are skipped.
     NOOPS = %w[
       abssetcursor arc autoclick automode autosaveoff autosaveon bdown
-      bgmdownmode bgmfadein bgmfadeout btndown chvol clickvoice defaultfont
+      bgmdownmode bgmfadein bgmfadeout btndown clickvoice defaultfont
       defbgmvol defmp3vol defsevol defvoicevol deletemenu effectcut
       erasetextbtn erasetextwindow filelog globalon insertmenu intlimit
       kidokumode kidokuskip killmenu labellog linepage linkcolor lookbackbutton
@@ -52,7 +52,7 @@ module NScr
       mode_saya mode_wave_demo mousecursor mp3fadeout nsa nsadir ofscpy play
       playonce r_trap resetmenu roff rubyoff rubyon savedir saveoff saveon
       savepoint selectcolor selectvoice setcursor shadedistance spfont
-      textspeeddefault versionstr voicevol windowback windoweffect
+      textspeeddefault versionstr windowback windoweffect
     ].freeze
 
     GLOBALS_FILE = "nscr_global.sav".freeze
@@ -170,6 +170,8 @@ module NScr
       @lua_host = nil
       @lua_subs = {}
       @lua_calls = {}
+      # what `dwaveload` and NSOggLoad put on a channel
+      @sounds = {}
       @lua_fiber = nil
       @lua_function = nil
       @lua_from = nil
@@ -186,7 +188,6 @@ module NScr
       @lua_interval = 15
       @lua_frame = -1
       @lua_polled = 0
-      @lua_sounds = {}
       @lua_splines = {}
       # NSDDLL's [dll, function] pairs, and whether Lua has drawn by itself
       @lua_procs = []
@@ -1293,11 +1294,11 @@ module NScr
       when "playstop"
         stop_bgm
       when "wave"
-        @ops << [:se, 0, str_expr, false]
+        @ops << [:se, WAVE_CHANNEL, str_expr, false]
       when "waveloop"
-        @ops << [:se, 0, str_expr, true]
+        @ops << [:se, WAVE_CHANNEL, str_expr, true]
       when "wavestop"
-        @ops << [:se_stop, 0]
+        @ops << [:se_stop, WAVE_CHANNEL]
       when "dwave"
         cmd_dwave(false)
       when "dwaveloop"
@@ -1305,7 +1306,19 @@ module NScr
       when "dwavestop"
         skip_ws
         b = peek
-        @ops << [:se_stop, b.nil? || b == COLON || b == SEMI ? -1 : num_expr]
+        @ops << [:se_stop, b.nil? || b == COLON || b == SEMI ? -1 : sound_channel]
+      when "dwaveload"
+        channel = sound_channel
+        comma!
+        @sounds[channel] = str_expr
+      when "dwaveplay"
+        play_loaded(sound_channel, false)
+      when "dwaveplayloop"
+        play_loaded(sound_channel, true)
+      when "chvol"
+        channel = sound_channel
+        comma!
+        @ops << [:channel_volume, channel, num_expr]
       when "stop"
         stop_bgm
         @ops << [:se_stop, -1]
@@ -1468,6 +1481,8 @@ module NScr
         @ops << [:volume, :bgm, num_expr]
       when "sevol"
         @ops << [:volume, :se, num_expr]
+      when "voicevol"
+        @ops << [:volume, :voice, num_expr]
       when "rmenu"
         cmd_rmenu
       when "rmode"
@@ -2759,9 +2774,27 @@ module NScr
     end
 
     def cmd_dwave(looped)
-      channel = num_expr
+      channel = sound_channel
       comma!
       @ops << [:se, channel, str_expr, looped]
+    end
+
+    # `wave` plays apart from every `dwave` channel.
+    WAVE_CHANNEL = 63
+
+    def sound_channel
+      check_channel(num_expr)
+    end
+
+    def check_channel(channel)
+      raise Error, "no sound channel #{channel}" if channel < 0 || channel >= WAVE_CHANNEL
+      channel
+    end
+
+    def play_loaded(channel, looped)
+      file = @sounds[channel]
+      raise Error, "sound channel #{channel} has no file" if file.nil?
+      @ops << [:se, channel, file, looped]
     end
 
     # Sprites the engine makes for itself start here.

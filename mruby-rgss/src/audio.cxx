@@ -204,6 +204,51 @@ mrb_value se_stop(mrb_state* M, mrb_value self) {
   return mrb_nil_value();
 }
 
+mrb_value voice_play(mrb_state* M, mrb_value self) {
+  mrb_int voice, volume;
+  const char* path;
+  mrb_bool loop;
+  mrb_get_args(M, "izib", &voice, &path, &volume, &loop);
+  if (g_backend.voice_play)
+    g_backend.voice_play((int)voice, path, (int)volume, loop);
+  return mrb_nil_value();
+}
+
+mrb_value voice_play_mem(mrb_state* M, mrb_value self) {
+  mrb_int voice, size, volume;
+  const char* name;
+  const char* data;
+  mrb_bool loop;
+  mrb_get_args(M, "izsib", &voice, &name, &data, &size, &volume, &loop);
+  if (g_backend.voice_play_mem && size > 0)
+    g_backend.voice_play_mem((int)voice, name, data, (int)size, (int)volume,
+                             loop);
+  return mrb_nil_value();
+}
+
+mrb_value voice_stop(mrb_state* M, mrb_value self) {
+  mrb_int voice;
+  mrb_get_args(M, "i", &voice);
+  if (g_backend.voice_stop)
+    g_backend.voice_stop((int)voice);
+  return mrb_nil_value();
+}
+
+mrb_value voice_volume(mrb_state* M, mrb_value self) {
+  mrb_int voice, volume;
+  mrb_get_args(M, "ii", &voice, &volume);
+  if (g_backend.voice_volume)
+    g_backend.voice_volume((int)voice, (int)volume);
+  return mrb_nil_value();
+}
+
+mrb_value voice_playing(mrb_state* M, mrb_value self) {
+  mrb_int voice;
+  mrb_get_args(M, "i", &voice);
+  return mrb_bool_value(g_backend.voice_playing &&
+                        g_backend.voice_playing((int)voice) != 0);
+}
+
 // RGSS_AUDIO_* of the installed backend; 0 when none is installed, so the
 // full file search runs.
 mrb_value audio_flags(mrb_state* M, mrb_value self) {
@@ -442,6 +487,13 @@ void rgss_audio_define(mrb_state* M, RClass* rgss) {
                    MRB_ARGS_NONE())                                          //
       MRB_MT_ENTRY(can_play_mem, MRB_SYM_Q(_can_play_mem), MRB_ARGS_NONE())  //
       MRB_MT_ENTRY(audio_flags, MRB_SYM(_flags), MRB_ARGS_NONE())            //
+      MRB_MT_ENTRY(voice_play, MRB_SYM(_voice_play), MRB_ARGS_REQ(4))        //
+      MRB_MT_ENTRY(voice_play_mem, MRB_SYM(_voice_play_mem),
+                   MRB_ARGS_REQ(5))                                        //
+      MRB_MT_ENTRY(voice_stop, MRB_SYM(_voice_stop), MRB_ARGS_REQ(1))      //
+      MRB_MT_ENTRY(voice_volume, MRB_SYM(_voice_volume), MRB_ARGS_REQ(2))  //
+      MRB_MT_ENTRY(voice_playing, MRB_SYM_Q(_voice_playing),
+                   MRB_ARGS_REQ(1))  //
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, mrb_singleton_class_ptr(M, mrb_obj_value(audio)),
@@ -494,6 +546,16 @@ void rgss_audio_define(mrb_state* M, RClass* rgss) {
                    MRB_ARGS_NONE() | MRB_MT_PRIVATE)  //
       MRB_MT_ENTRY(audio_flags, MRB_SYM(_flags),
                    MRB_ARGS_NONE() | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(voice_play, MRB_SYM(_voice_play),
+                   MRB_ARGS_REQ(4) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(voice_play_mem, MRB_SYM(_voice_play_mem),
+                   MRB_ARGS_REQ(5) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(voice_stop, MRB_SYM(_voice_stop),
+                   MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(voice_volume, MRB_SYM(_voice_volume),
+                   MRB_ARGS_REQ(2) | MRB_MT_PRIVATE)  //
+      MRB_MT_ENTRY(voice_playing, MRB_SYM_Q(_voice_playing),
+                   MRB_ARGS_REQ(1) | MRB_MT_PRIVATE)  //
   };
 #undef MRB_MT_CLASS
   MRB_MT_INIT_ROM(M, audio, audio_module_functions_private);

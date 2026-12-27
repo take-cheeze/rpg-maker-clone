@@ -109,6 +109,12 @@ class NScripter
     @screen.sprite_size(no, second)
   end
 
+  # Whether a sound channel still plays.
+  def playing?(channel)
+    apply_ops
+    @screen.playing?(channel)
+  end
+
   # An NSD.. function, on the screen as the script has left it.
   def direct(op)
     apply_ops
@@ -641,7 +647,7 @@ class NScripter
       @char_ms = TEXT_SPEED
       @default_ms = TEXT_SPEED
       @bgm_volume = 100
-      @se_volume = 100
+      @sounds = Sounds.new
       @btn_hover = RGSS::Sprite.new(@viewport)
       @btn_hover.z = SPRITE_Z + 1
       @btn_hover.visible = false
@@ -788,6 +794,7 @@ class NScripter
     end
 
     def update
+      @sounds.update
       step_quake unless @quake.nil?
       step_layers unless @layers.empty?
       step_plugin_effect if @plugin_effect
@@ -905,19 +912,25 @@ class NScripter
         RGSS::Audio.bgm_stop
         RGSS::Audio.me_stop
       when :se
-        path = asset_path(op[2])
-        op[3] ? RGSS::Audio.bgs_play(path, @se_volume) : RGSS::Audio.se_play(path, @se_volume)
+        @sounds.play(op[1], asset_path(op[2]), op[3])
       when :volume
-        if op[1] == :bgm
+        case op[1]
+        when :bgm
           @bgm_volume = op[2]
+          RGSS::Audio.bgm_volume(op[2])
+        when :voice
+          @sounds.voice_volume = op[2]
         else
-          @se_volume = op[2]
+          @sounds.se_volume = op[2]
         end
+      when :channel_volume
+        @sounds.set_volume(op[1], op[2])
+      when :channel_fade
+        @sounds.fade(op[1], op[2], op[3], op[4] * FRAME_RATE / 1000, op[5])
       when :said
         $stderr.puts "[NSCR-TEXT] #{op[1].split("\n").join(' / ')}"
       when :se_stop
-        RGSS::Audio.se_stop
-        RGSS::Audio.bgs_stop
+        @sounds.stop(op[1])
       when :monocro
         hold_screen
         @monocro = op[1].nil? ? nil : Screen.color(op[1])
@@ -1057,6 +1070,10 @@ class NScripter
 
     def show_current
       draw_page(@page)
+    end
+
+    def playing?(channel)
+      @sounds.playing?(channel)
     end
 
     # [width, height, cells], or nil without such a sprite.

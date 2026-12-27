@@ -1574,6 +1574,28 @@ module RGSS
         _se_stop
       end
 
+      # Not RGSS: samples on numbered voices (0..63), each with its own volume.
+      # A new one replaces what its voice plays; voice_stop(-1) stops them all.
+      def voice_play(voice, filename, volume, looped)
+        path = resolve(filename, SOUND_DIRS)
+        return _voice_play(voice, path, volume, looped) if path
+        name, bytes = packed_sound(:se, filename)
+        _voice_play_mem(voice, name, bytes, volume, looped) if bytes
+        nil
+      end
+
+      def voice_stop(voice)
+        _voice_stop(voice)
+      end
+
+      def voice_volume(voice, volume)
+        _voice_volume(voice, volume)
+      end
+
+      def voice_playing?(voice)
+        _voice_playing?(voice)
+      end
+
       # True when a MIDI patch set was resolved, i.e. when a .mid BGM/ME will be
       # audible rather than silent. False in builds with no audio backend (the
       # `rake test` binary) and when no TiMidity configuration was found.
@@ -1616,6 +1638,19 @@ module RGSS
       # packed-path split as `pos`/`fadein` for the identical reason -- every
       # other kind ignores it.
       def play_packed(kind, filename, volume, pitch, pos = 0, fadein = 0, pan = 50)
+        name, bytes = packed_sound(kind, filename)
+        return nil if bytes.nil?
+        case kind
+        when :bgm then _bgm_play_mem(name, bytes, volume, pitch, pos, fadein)
+        when :bgs then _bgs_play_mem(name, bytes, volume, pitch)
+        when :me then _me_play_mem(name, bytes, volume, pitch, fadein)
+        else _se_play_mem(name, bytes, volume, pitch, pan)
+        end
+        nil
+      end
+
+      # [name, bytes] of a sound that is no plain file, or nil after a warning.
+      def packed_sound(kind, filename)
         return nil if filename.nil? || filename.empty?
         archive = RGSS.asset_archive
         name, bytes = archive ? find_packed(archive, kind, filename) : nil
@@ -1643,13 +1678,7 @@ module RGSS
           RGSS.warn_stub("Audio: playing from a packed archive or encrypted asset")
           return nil
         end
-        case kind
-        when :bgm then _bgm_play_mem(name, bytes, volume, pitch, pos, fadein)
-        when :bgs then _bgs_play_mem(name, bytes, volume, pitch)
-        when :me then _me_play_mem(name, bytes, volume, pitch, fadein)
-        else _se_play_mem(name, bytes, volume, pitch, pan)
-        end
-        nil
+        [name, bytes]
       end
 
       # An MV/MZ loose *encrypted* asset matching +filename+ for +kind+, as
