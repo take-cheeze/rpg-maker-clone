@@ -1053,7 +1053,7 @@
   (`Return`, `Jump`, `Call`, `Show`, `ShowTransient`, `Function`, `Notify`,
   `Confirm`, `If`, `Set*`/`Toggle*`/`Cycle*`/`Increment*`, `Play`, `SetMixer`
   ..), singly, in lists or returned by a function.
-  `drag`/`draggroup`, `mousearea`, `showif`, `nearrect` and `dismiss` work;
+  `drag`/`draggroup`, `areapicker`, `mousearea`, `showif`, `nearrect` and `dismiss` work;
   `viewport`/`vpgrid` clip and scroll both ways (arrow keys, the wheel with `mousewheel`,
   dragging non-interactive content with `draggable True`, or hovering near an edge
   with `edgescroll (distance, speed)` in pixels and pixels per second). `bar`/`vbar`

@@ -155,17 +155,23 @@ class RenpyVN
       @py_heap.collect([], why)
     end
 
+    # Deep copies of the variables a rollback or save brings back.
+    def live_vars
+      vars = []
+      memo = {}
+      @store.each do |name, v|
+        vars.push([name, Renpy::Python.snapshot(v, memo)]) unless @constants[name] || Renpy.unrolled?(name)
+      end
+      vars
+    end
+
     # Called at every say and menu before it shows: the state to come back
     # to is the one that produced this interaction. Same fields as
     # save_state's slot (parse_save's shape), held in memory; vars are deep
     # copies ("live"), not dump text, so objects, functions and shared
     # references survive and later mutation leaves the snapshot alone.
     def record_interaction(ch, raw, extending = false)
-      vars = []
-      memo = {}
-      @store.each do |name, v|
-        vars.push([name, Renpy::Python.snapshot(v, memo)]) unless @constants[name] || Renpy.unrolled?(name)
-      end
+      vars = live_vars
       @rollback.push({ "pc" => @pc, "call" => @call_stack.dup, "bg" => @bg_rel, "shown" => @shown_rel.to_a,
                        "z" => @shown.transform_values(&:z),
                        "at" => @shown_at.to_a, "from" => @shown_from.to_a, "kept" => @shown_kept.to_a, "vars" => vars, "live" => true, "nvl" => @nvl_lines.dup, "nvl_on" => @nvl_on,
@@ -785,6 +791,7 @@ class RenpyVN
         input_with_none(with_none)
         return false
       end
+      autosave_at_input
       return open_input_screen(sc, prompt, entry, with_none) unless sc.nil?
       x, y, w, h = text_input_rect(entry)
       win = RenpyVN.text_window(x, y, w, h)

@@ -80,7 +80,7 @@ module Renpy
   SCREEN_CONTAINERS = { "vbox" => :vbox, "hbox" => :hbox, "frame" => :frame,
                         "window" => :window, "fixed" => :fixed, "grid" => :grid,
                         "side" => :side, "viewport" => :viewport, "vpgrid" => :vpgrid,
-                        "button" => :button, "imagemap" => :imagemap, "drag" => :drag, "draggroup" => :draggroup,
+                        "button" => :button, "imagemap" => :imagemap, "drag" => :drag, "draggroup" => :draggroup, "areapicker" => :areapicker,
                         "nearrect" => :nearrect }.freeze
   # Positional arguments a container takes before its properties.
   SCREEN_CONTAINER_ARGS = { "grid" => 2, "side" => 1 }.freeze
@@ -804,6 +804,8 @@ module Renpy
       return screen_lay_drag(node, scope, ctx, aw, ah)
     when :draggroup
       return screen_lay_draggroup(node, scope, ctx, aw, ah)
+    when :areapicker
+      return screen_lay_areapicker(node, scope, ctx, aw, ah)
     when :nearrect
       return screen_lay_nearrect(node, scope, ctx, aw, ah)
     when :mousearea, :dismiss
@@ -1666,7 +1668,7 @@ class RenpyVN
     ROW_H = 28
     Z = 150
     # What the pointer alone can end a screen by.
-    POINTED = %i[drag mousearea dismiss].freeze
+    POINTED = %i[drag mousearea dismiss areapicker].freeze
     # Frames between two `periodic` calls.
     PERIOD = (0.1 / Renpy::ATL::FRAME).round
 

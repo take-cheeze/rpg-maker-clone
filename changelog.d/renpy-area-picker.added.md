@@ -1,0 +1,1 @@
+- Ren'Py screens can use `areapicker`.

@@ -1,5 +1,5 @@
 # What a screen does with the pointer besides its buttons: drags and what they
-# drop on (renpy/display/dragdrop.py), mouse areas, `nearrect` with the focus
+# drop on (renpy/display/dragdrop.py), area pickers, mouse areas, `nearrect` with the focus
 # rectangles it follows, `dismiss`, focus masks, and `showif`.
 
 module Renpy
@@ -231,6 +231,69 @@ class _DragCall:
             rv = _drag_run(drop.dropped, drop, drags)
         return rv
 
+class AreaPicker:
+    def __init__(self):
+        self.rows = self.cols = None
+        self.position = self.changed = self.finished = None
+        self.persist = False
+        self.rect0 = self.rect1 = None
+        self.width = self.height = 1
+        self.grabbed = False
+        self.calls = []
+    def round_to_grid(self, x, y):
+        xgrid = self.width / self.rows if self.rows is not None else 1
+        ygrid = self.height / self.cols if self.cols is not None else 1
+        px = xgrid * round(x / xgrid)
+        py = ygrid * round(y / ygrid)
+        if x < px:
+            px -= xgrid
+        if y < py:
+            py -= ygrid
+        return (px, py, 0 if self.rows is None else xgrid, 0 if self.cols is None else ygrid)
+    def get_rect(self):
+        if self.rect0 is None or self.rect1 is None:
+            return None
+        a = self.rect0
+        b = self.rect1
+        x = min(a[0], b[0])
+        y = min(a[1], b[1])
+        w = max(a[0] + a[2], b[0] + b[2]) - x
+        h = max(a[1] + a[3], b[1] + b[3]) - y
+        return (int(x), int(y), int(w), int(h))
+    def _event(self, press, release, x, y):
+        old = self.get_rect()
+        held = self.grabbed
+        at = self.round_to_grid(x, y)
+        if press:
+            self.rect0 = self.rect1 = at
+            self.grabbed = True
+        elif release:
+            self.grabbed = False
+        elif not held and not self.persist:
+            self.rect0 = at
+        if held or not self.persist:
+            self.rect1 = at
+        rect = self.get_rect()
+        self.calls = [(self.position, (x, y))]
+        if rect != old:
+            self.calls.append((self.changed, rect))
+        if release and held and rect:
+            self.calls.append((self.finished, rect))
+            if not self.persist:
+                self.rect0 = self.rect1
+        self.calls = [i for i in self.calls if i[0] is not None]
+        return len(self.calls) > 0
+    def _leave(self):
+        self.rect0 = self.rect1 = None
+        self.grabbed = False
+
+class _PickCall:
+    def __init__(self, picker):
+        self.calls = picker.calls
+    def __call__(self):
+        for f, v in self.calls:
+            _drag_run(f, v)
+
 class CaptureFocus(Action, DictEquality):
     def __init__(self, name='default'):
         self.name = name
@@ -348,6 +411,28 @@ class Scroll(Action, DictEquality):
       rec[:place] = place
     end
     [attrs["x"], attrs["y"]]
+  end
+
+  # An `areapicker` fills the room there is and shows its child over the
+  # area picked so far.
+  def self.screen_lay_areapicker(node, scope, ctx, aw, ah)
+    all = ctx[:drags] ||= {}
+    pick = all[screen_nth_key(ctx, node)] ||= Python.instantiate(StdLib.value("AreaPicker"), [], [], scope)
+    %w[rows cols position changed finished persist].each do |f|
+      pick.attrs[f] = Expr.value(node.props[f], scope) if node.props.key?(f)
+    end
+    pick.attrs["width"] = aw
+    pick.attrs["height"] = ah
+    items = [ScreenItem.new(:areapicker, 0, 0, aw, ah, nil, nil, scope, node.props, nil, nil, { pick: pick }, nil)]
+    rect = Python.call_value(Python.getattr(pick, "get_rect"), [], [], scope)
+    n, s = rect.nil? ? nil : screen_expand(node.children, scope, ctx, [])[0]
+    unless n.nil?
+      x, y, w, h = rect
+      b = screen_measure(n, s, ctx, w, h)
+      place = screen_placing(n, b)
+      screen_shift(b, x + screen_place(place, s, "x", b.w, w), y + screen_place(place, s, "y", b.h, h), items)
+    end
+    ScreenBox.new(aw, ah, items)
   end
 
   def self.screen_lay_draggroup(node, scope, ctx, aw, ah)
@@ -531,7 +616,10 @@ class RenpyVN
     # A press on a drag, a move of the held one or its release: nil when none
     # of it was this frame's, :held, or an item that runs a callback.
     def drag_input
-      return drag_grab if @held.nil?
+      if @held.nil?
+        r = drag_grab
+        return r.nil? ? pick_input : r
+      end
       it = @items.find { |o| o.kind == :drag && o.extra[:drag].equal?(@held) }
       if it.nil?
         @held = nil
@@ -552,6 +640,31 @@ class RenpyVN
       drag_states
       refresh(@store)
       drag_item(rec, "release")
+    end
+
+    # What the pointer does to an `areapicker` it is on, as drag_input.
+    def pick_input
+      return nil unless Pointer.active?
+      i = @items.rindex { |o| o.kind == :areapicker }
+      return nil if i.nil?
+      it = @items[i]
+      pick = it.extra[:pick]
+      held = pick.attrs["grabbed"]
+      if !over?(it) || @items[(i + 1)..].any? { |o| live?(o) && over?(o) }
+        return nil if pick.attrs["rect0"].nil? && pick.attrs["rect1"].nil?
+        pick_call(pick, "_leave", [])
+        refresh(@store)
+        return nil
+      end
+      press = Pointer.click?
+      release = held && !Pointer.down?
+      return held ? :held : nil unless press || release || Pointer.moved?
+      x, y = pointer_at(it)
+      ok, tell = pick_call(pick, "_event", [press, release, (x - it.x).to_i, (y - it.y).to_i])
+      refresh(@store)
+      return held || press ? :held : nil unless ok && tell
+      act = Renpy::Python.instantiate(Renpy::StdLib.value("_PickCall"), [pick], [], @store)
+      Renpy::ScreenItem.new(:drag_call, 0, 0, 0, 0, "pick", "_drag_act", Renpy::ScreenScope.new({ "_drag_act" => act }, @store, @store), {}, nil)
     end
 
     def drag_held?
@@ -578,6 +691,10 @@ class RenpyVN
 
     def modal_frame?(it)
       it.props.key?("modal") && Renpy::Expr.truthy?(Renpy::Expr.value(it.props["modal"], it.scope))
+    end
+
+    def pick_call(pick, meth, args)
+      Renpy::PyLib.screen_call(Renpy::Python.getattr(pick, meth), args, @store, "areapicker #{meth}")
     end
 
     def drag_call(rec, meth, args)
