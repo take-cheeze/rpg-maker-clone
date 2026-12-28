@@ -1,0 +1,1 @@
+- **TyranoScript CI**: the WASM headless-browser smoke now packages and boots the Tyrano sample and fails the run on a logged Tyrano audio/media-bridge error.
