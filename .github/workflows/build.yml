@@ -1262,14 +1262,14 @@ jobs:
             (cd "$RUNNER_TEMP/dante98-$g" && zip -qr "$GITHUB_WORKSPACE/smoke-zips/dante98-$g.zip" .)
           done
           for d in data/mv-sample data/mz-sample data/renpy-sample data/wolfrpg-sample-3.724 data/OpenGame.exe/Testbed/XP \
-                   scripts/rpgu2u/fixtures/boot; do
+                   scripts/rpgu2u/fixtures/boot data/tyrano-sample; do
             (cd "$d" && zip -qr "$GITHUB_WORKSPACE/smoke-zips/$(echo "$d" | tr / _).zip" .)
           done
 
       # Three chains at once, each about 4.5 minutes of waiting on its games: a smoke is a fixed number of seconds per
       # game, and a game takes a few milliseconds of a 16 ms frame. Each run has its own server port and browser profile.
       - parallel:
-          - name: Browser smokes (RPG2000, MV, MZ, U2U, XP test bed)
+          - name: Browser smokes (RPG2000, MV, MZ, U2U, XP test bed, Tyrano)
             env:
               CHROME: google-chrome
             run: |
@@ -1284,6 +1284,15 @@ jobs:
               smoke --zip $z/scripts_rpgu2u_fixtures_boot.zip --seconds 30 --expect '\[U2U-MAP\]' --reject '^\[U2U\]' || status=1
               smoke --zip $z/data_OpenGame.exe_Testbed_XP.zip --seconds 90 --keys 40:Enter,50:Enter,60:Enter \
                 --expect '\[RPGXP-HOST-SCENE\] Scene_Map' || status=1
+              # The SDK engine (tyrano/tyrano.js + libs) is unfetched in this deploy job (license: not
+              # redistributable; scripts/download/tyrano-corescript.bash provisions real beds), so the
+              # zip lacks the marker. Skip like the optional tyrano/mz boot probes; CRuby probes are the gate.
+              if [ -f data/tyrano-sample/tyrano/tyrano.js ]; then
+                smoke --zip $z/data_tyrano-sample.zip --seconds 30 \
+                  --expect '\[Tyrano\] scenario:' --reject '\[Tyrano\] audio error' || status=1
+              else
+                echo "::notice::TyranoScript engine not provisioned (tyrano/tyrano.js absent; scripts/download/tyrano-corescript.bash); skipping Tyrano wasm browser smoke"
+              fi
               exit $status
 
           - name: Browser smokes (Dante98, WOLF, Ren'Py, XP)

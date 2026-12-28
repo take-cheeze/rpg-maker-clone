@@ -1,0 +1,1 @@
+- **TyranoScript CI**: the WASM browser smoke packages the Tyrano sample and boots it (failing on a logged audio/media-bridge error) when the SDK engine is provisioned in the bed; without the non-redistributable engine it skips with a notice, matching the optional tyrano/mz boot probes.
