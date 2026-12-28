@@ -17643,6 +17643,24 @@ check "battle: an attack skill's own physical_rate shakes loose a status on a la
   # affect_hp/to_hit-gated block the HP change itself is in -- previously
   # #apply_skill_hit never called this at all, so
   # even a fully melee/physical attack skill never shook a status loose.
+  # The ally side of the shake-off is wine-confirmed (see the enemy case
+  # below): a physical hit on a party member rolls, an enemy target never
+  # does.
+  states = { 8 => fake_state(release_by_attack: 100) }
+  hero = combatant('Hero', 40, 0, 20, 100)
+  foe = combatant('Foe', 0, 0, 5, 100)
+  hero.states = [8]
+  cmd = { attack: true, chance: 100, physical_rate: 100 } # fully physical
+  bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), states)
+  entry = bat.send(:apply_skill_hit, foe, hero, -20, 0, cmd)
+  ok !hero.state?(8), 'a fully physical attack skill sheds a 100% release_by_attack state off an ally'
+  eq [8], entry[:woke]
+end
+
+check 'battle: a physical hit never shakes a status off an enemy target (wine-confirmed asymmetry)' do
+  # Genuine RPG_RT under wine: a release_by_attack=100 state stayed on an
+  # enemy through two landed basic Attacks, while the same state on a hero
+  # cleared after one enemy hit. The enemy side therefore never rolls.
   states = { 8 => fake_state(release_by_attack: 100) }
   hero = combatant('Hero', 40, 0, 20, 100)
   foe = combatant('Foe', 0, 0, 5, 100)
@@ -17650,19 +17668,19 @@ check "battle: an attack skill's own physical_rate shakes loose a status on a la
   cmd = { attack: true, chance: 100, physical_rate: 100 } # fully physical
   bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), states)
   entry = bat.send(:apply_skill_hit, hero, foe, -20, 0, cmd)
-  ok !foe.state?(8), 'a fully physical attack skill sheds a 100% release_by_attack state'
-  eq [8], entry[:woke]
+  ok foe.state?(8), 'an enemy keeps a 100% release_by_attack state through a landed physical hit'
+  eq [], entry[:woke]
 end
 
 check "battle: a purely magical skill's physical_rate of 0 never shakes a status loose" do
   states = { 8 => fake_state(release_by_attack: 100) }
   hero = combatant('Hero', 40, 0, 20, 100)
   foe = combatant('Foe', 0, 0, 5, 100)
-  foe.states = [8]
+  hero.states = [8] # ally target, so the physical_rate gate (not the enemy gate) is what holds it
   cmd = { attack: true, chance: 100, physical_rate: 0 } # purely magical
   bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), states)
-  bat.send(:apply_skill_hit, hero, foe, -20, 0, cmd)
-  ok foe.state?(8), 'physical_rate 0 never rolls, matching a magical spell'
+  bat.send(:apply_skill_hit, foe, hero, -20, 0, cmd)
+  ok hero.state?(8), 'physical_rate 0 never rolls, matching a magical spell'
 end
 
 check 'battle: shake_off_states still draws from the RNG when release_by_attack*rate/100 rounds down to 0, per a reference implementation (2026-08-18, NOT independently confirmed against genuine RPG_RT under wine)' do
@@ -17675,13 +17693,13 @@ check 'battle: shake_off_states still draws from the RNG when release_by_attack*
   # `chance > 0 &&` short-circuit here used to skip that draw too, the same
   # bug as #critical?'s own 0%-chance case just above.
   states = { 8 => fake_state(release_by_attack: 1) }
-  foe = combatant('Foe', 0, 0, 5, 100)
-  foe.states = [8]
+  hero = combatant('Hero', 40, 0, 20, 100)
+  hero.states = [8]
   seed = 1
-  bat = Game::Battle.new([combatant('Hero', 40, 0, 20, 100)], [foe], Game::Rng.new(seed), states)
-  woke = bat.send(:shake_off_states, foe, 1) # base 1 * rate 1 / 100 = 0 -- never wakes
+  bat = Game::Battle.new([hero], [combatant('Foe', 0, 0, 5, 100)], Game::Rng.new(seed), states)
+  woke = bat.send(:shake_off_states, hero, 1) # base 1 * rate 1 / 100 = 0 -- never wakes
   eq [], woke
-  ok foe.state?(8), 'a chance this low never actually shakes the state off'
+  ok hero.state?(8), 'a chance this low never actually shakes the state off'
 
   reference = Game::Rng.new(seed)
   reference.random(100) # the one draw a 0-computed chance still consumes
@@ -17694,12 +17712,12 @@ check "battle: a skill's status-shake roll is gated behind the same hit as its d
   states = { 8 => fake_state(release_by_attack: 100) }
   hero = combatant('Hero', 40, 0, 20, 100)
   foe = combatant('Foe', 0, 0, 5, 100)
-  foe.states = [8]
+  hero.states = [8] # ally target, so the miss gate (not the enemy gate) is what holds it
   cmd = { attack: true, chance: 0, physical_rate: 100 } # guaranteed miss
   bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), states, false, false, true) # accuracy on
-  e = bat.send(:apply_skill_hit, hero, foe, -20, 0, cmd)
+  e = bat.send(:apply_skill_hit, foe, hero, -20, 0, cmd)
   eq true, e[:missed]
-  ok foe.state?(8), 'a missed skill never rolls the shake-off either'
+  ok hero.state?(8), 'a missed skill never rolls the shake-off either'
 end
 
 # The three checks above prove #apply_skill_hit's own physical_rate handling
@@ -17713,26 +17731,26 @@ check '#command_skill carries physical_rate through to a real queued cast' do
   states = { 8 => fake_state(release_by_attack: 100) }
   hero = combatant('Hero', 40, 0, 20, 100)
   foe = combatant('Foe', 0, 0, 5, 100)
-  foe.states = [8]
+  hero.states = [8] # ally target, so the shake-off can actually roll
   bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), states)
-  bat.command_skill(hero, foe, name: 'Slash', cost: 0, hp: -20, chance: 100,
+  bat.command_skill(foe, hero, name: 'Slash', cost: 0, hp: -20, chance: 100,
                     attack: true, physical_rate: 100)
-  eq 100, hero.command[:physical_rate], 'the field survives from the keyword into the queued command hash'
-  bat.send(:apply_command, hero)
-  ok !foe.state?(8), 'the real #command_skill-queued cast now rolls the shake-off, not just a hand-built cmd hash'
+  eq 100, foe.command[:physical_rate], 'the field survives from the keyword into the queued command hash'
+  bat.send(:apply_command, foe)
+  ok !hero.state?(8), 'the real #command_skill-queued cast now rolls the shake-off, not just a hand-built cmd hash'
 end
 
 check '#command_skill_all carries physical_rate through to a real queued group cast' do
   states = { 8 => fake_state(release_by_attack: 100) }
   hero = combatant('Hero', 40, 0, 20, 100)
   foe = combatant('Foe', 0, 0, 5, 100)
-  foe.states = [8]
+  hero.states = [8] # ally target, so the shake-off can actually roll
   bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), states)
-  bat.command_skill_all(hero, [{ target: foe, hp: -20, mp: 0 }], name: 'Slash', cost: 0,
+  bat.command_skill_all(foe, [{ target: hero, hp: -20, mp: 0 }], name: 'Slash', cost: 0,
                         chance: 100, attack: true, physical_rate: 100)
-  eq 100, hero.command[:physical_rate]
-  bat.send(:apply_command, hero)
-  ok !foe.state?(8), 'the all-target builder rolls the shake-off too, matching the single-target one'
+  eq 100, foe.command[:physical_rate]
+  bat.send(:apply_command, foe)
+  ok !hero.state?(8), 'the all-target builder rolls the shake-off too, matching the single-target one'
 end
 
 # #skill_command_hash is the single-target-only wrap #enemy_skill_action (a
@@ -19826,18 +19844,25 @@ check "battle: an all-enemy Skill's volley does NOT redirect onto the caster's e
   eq 4, mage.mp, 'SP is still spent exactly once for the whole volley'
 end
 
-check 'battle: a normal attack can shake a state off its target' do
+check 'battle: a normal attack can shake a state off an ally target' do
   states = { 10 => fake_state(release_by_attack: 100),  # always
              11 => fake_state(release_by_attack: 0) }   # never
   hero = combatant('Hero', 20, 0, 20, 100)
   foe = combatant('Foe', 0, 0, 5, 100)
+  hero.states = [10, 11]
+  hero.state_turns = {}
+  bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), states)
+  entry = bat.send(:deal_attack, foe, hero)
+  eq [10], entry[:woke], 'the 100% state was shaken off and reported'
+  eq false, hero.state?(10)
+  eq true, hero.state?(11), 'the 0% state held'
+
+  # The enemy side never rolls: the same blow leaves an enemy's states alone.
   foe.states = [10, 11]
   foe.state_turns = {}
-  bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), states)
   entry = bat.send(:deal_attack, hero, foe)
-  eq [10], entry[:woke], 'the 100% state was shaken off and reported'
-  eq false, foe.state?(10)
-  eq true, foe.state?(11), 'the 0% state held'
+  eq [], entry[:woke] || [], 'a basic attack never shakes a state off an enemy'
+  ok foe.state?(10) && foe.state?(11), 'both enemy states held through the hit'
 
   # A blow that kills leaves the states alone — there is no one left to wake.
   dying = combatant('Dying', 0, 0, 5, 1)

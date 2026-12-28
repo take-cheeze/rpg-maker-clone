@@ -3677,23 +3677,15 @@ module Game
     # sleeper. Returns the ids removed, so the log can report them. Only
     # called when the target lived through the blow.
     #
-    # Ported from a reference implementation's physical-state-heal handling,
-    # NOT independently confirmed against genuine RPG_RT under wine -- and a
-    # wine capture this session actively contradicts this formula for an
-    # *enemy* target: a custom state forced to release_by_attack=100 (which
-    # this formula computes as chance=100, an unconditional release) stayed
-    # on a passive enemy through two separate landed basic Attacks in a row
-    # (each its own confirmed "N damage" log line, no accompanying "woke"
-    # line either time, and the state's own affected-message reminder
-    # still fired on the enemy's intervening turn, confirming it was still
-    # afflicted). Whether this is an ally-vs-enemy asymmetry genuine RPG_RT
-    # applies (this codebase's own #shake_off_states, #enemy_autodestruct
-    # and #apply_skill_hit call sites make no such distinction), a quirk of
-    # this specific state's own fields (restriction 1 -- do-nothing -- same
-    # as an ordinary sleep/paralysis state), or something else entirely is
-    # NOT settled by this one capture; left for a dedicated follow-up rather
-    # than guessed at, since the correct replacement formula isn't known yet
-    # either. See docs/TODO.md.
+    # Allies only: wine-confirmed against genuine RPG_RT under wine that a
+    # landed basic attack shakes a `release_by_attack=100` state off a hero
+    # (he acts on the next round), while the same state forced onto an
+    # enemy stayed put through two landed 100%-hit basic Attacks. The
+    # release roll below therefore runs for party members and never for
+    # enemies, and no RNG draw is burned for an enemy target. The
+    # ally-side formula itself is still ported from a reference
+    # implementation rather than independently confirmed at partial
+    # percentages -- only the 100% case and the ally/enemy split are.
     #
     # It is shared by three call sites, not just a basic attack as a prior
     # version of this comment claimed: `Normal::vExecute` (a basic attack,
@@ -3724,6 +3716,8 @@ module Game
     def shake_off_states(target, rate)
       woke = []
       return woke if rate <= 0
+      # Enemies never shake states off -- see the comment above.
+      return woke unless @allies.any? { |a| a.equal?(target) }
       (target.states || []).dup.each do |sid|
         d = state_def(sid)
         base = d ? state_field(d, :release_by_attack) : 0

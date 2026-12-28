@@ -741,14 +741,17 @@ def check_states(dir)
   unless waking.empty?
     check "#{name}: a blow shakes off a state that allows it" do
       # Roll each state many times; a state set to N% must come off sometimes and
-      # a 100% one every time. Seeds vary so the rolls do.
+      # a 100% one every time. Seeds vary so the rolls do. The afflicted
+      # target must be an ally: wine-confirmed that enemies never release
+      # (Game::Battle#shake_off_states), so an enemy-side blow would never
+      # wake anything however high the percentage.
       sid = waking.max_by { |i| states[i][:release_by_attack] }
       shaken = 0
       200.times do |i|
-        foe = combatant('Foe', 0, 0, 5, 1000, [sid])
-        bat = Game::Battle.new([combatant('A', 10, 0, 10, 100)], [foe],
+        hero = combatant('A', 0, 0, 5, 1000, [sid])
+        bat = Game::Battle.new([hero], [combatant('Foe', 10, 0, 10, 100)],
                                Game::Rng.new(i + 1), states)
-        shaken += 1 if bat.send(:deal_attack, bat.allies[0], foe)[:woke]
+        shaken += 1 if bat.send(:deal_attack, bat.enemies[0], hero)[:woke]
       end
       ok shaken > 0,
          "state ##{sid} (#{states[sid][:name]}, #{states[sid][:release_by_attack]}%) " \
