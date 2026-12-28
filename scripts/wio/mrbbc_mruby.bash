@@ -91,9 +91,9 @@ if [ ! -x "$mrbc" ]; then
 fi
 
 # 2. Build mrbbc_lower on host.
-lower="$work/mrbbc_lower"
+lower="${BC2CPP_MRBBC_LOWER:-$work/mrbbc_lower}"
 src="$nfcxx/tools/mrbbc"
-if [ ! -x "$lower" ] || [ -n "$(find "$src" -newer "$lower" -name '*.[ch]pp' | head -n 1)" ]; then
+if [ -z "${BC2CPP_MRBBC_LOWER:-}" ] && { [ ! -x "$lower" ] || [ -n "$(find "$src" -newer "$lower" -name '*.[ch]pp' | head -n 1)" ]; }; then
   c++ -std=c++17 -O2 -Wall -Wextra -Werror -I"$src" -o "$lower" \
     "$src/mrb_rite.cpp" "$src/mrb_lower.cpp" "$src/mrbbc_lower_main.cpp"
 fi

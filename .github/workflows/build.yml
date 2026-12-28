@@ -1446,6 +1446,21 @@ jobs:
       - name: Set up development environment
         run: ./scripts/nix/develop-export-env.bash .#mrbbc
 
+      - name: Record nfcxx submodule SHA
+        id: nfcxx-sha
+        run: echo "sha=$(git rev-parse HEAD:3rd/nfcxx)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache mrbbc_lower
+        id: mrbbc-lower-cache
+        uses: actions/cache@v6
+        with:
+          path: build-cardputer/mrbbc/mrbbc_lower
+          key: host-mrbbc-lower-${{ runner.os }}-${{ hashFiles('flake.*') }}-${{ steps.nfcxx-sha.outputs.sha }}
+
+      - name: Refresh cached mrbbc_lower mtime
+        if: steps.mrbbc-lower-cache.outputs.cache-hit == 'true'
+        run: '[ -f build-cardputer/mrbbc/mrbbc_lower ] && touch build-cardputer/mrbbc/mrbbc_lower'
+
       - name: Build the libmruby and the firmware
         run: scripts/cardputer/build.bash build-cardputer
 
@@ -1460,8 +1475,10 @@ jobs:
             build-cardputer/pio/cardputer/partitions.bin
           if-no-files-found: error
 
-      # The same sources on the M5Stack Core's ESP32 (app/m5core); builds only.
+      # The same sources on the M5Stack Core's ESP32 (app/m5core); builds only. Reuse Cardputer's mrbbc_lower.
       - name: Build the M5Stack Core firmware
+        env:
+          BC2CPP_MRBBC_LOWER: ${{ github.workspace }}/build-cardputer/mrbbc/mrbbc_lower
         run: scripts/m5core/build.bash build-m5core
 
   # Wio Terminal (SAMD51) firmwares, built with PlatformIO: the world on nfcxx's mrbbc, linked into the game firmware.
@@ -1541,6 +1558,21 @@ jobs:
 
       - name: Set up development environment
         run: ./scripts/nix/develop-export-env.bash .#mrbbc
+
+      - name: Record nfcxx submodule SHA
+        id: nfcxx-sha
+        run: echo "sha=$(git rev-parse HEAD:3rd/nfcxx)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache mrbbc_lower
+        id: mrbbc-lower-cache
+        uses: actions/cache@v6
+        with:
+          path: build-wio/mrbbc/mrbbc_lower
+          key: host-mrbbc-lower-${{ runner.os }}-${{ hashFiles('flake.*') }}-${{ steps.nfcxx-sha.outputs.sha }}
+
+      - name: Refresh cached mrbbc_lower mtime
+        if: steps.mrbbc-lower-cache.outputs.cache-hit == 'true'
+        run: '[ -f build-wio/mrbbc/mrbbc_lower ] && touch build-wio/mrbbc/mrbbc_lower'
 
       - name: Build the wio libmruby and the firmware
         # The firmware link fails on an undefined reference, a vector-table or QSPI_XIP problem, or an internal flash

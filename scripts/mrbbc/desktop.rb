@@ -226,11 +226,31 @@ compiler = File.join(tools_out, 'mrbc_rb')
 qbe_cmd = File.join(work, 'pathb-cg')
 pathb_cg_thread = unless WASM
                     Thread.new do
-                      cg_srcs = Dir[File.join(NFCXX, 'tools/pathb-cg/*.cpp')].sort
+                      cg_srcs = Dir[File.join(NFCXX, 'tools/{pathb-cg,qbe-as}/*.cpp')].sort
+                                   .reject { |s| s.end_with?('/qbe-as/main.cpp', '/qbe-as/lib.cpp') }
                       abort 'nfcxx has no tools/pathb-cg: is 3rd/nfcxx checked out?' if cg_srcs.empty?
-                      cg_deps = cg_srcs + Dir[File.join(NFCXX, 'tools/pathb-cg/*.h')]
+                      cg_deps = cg_srcs + Dir[File.join(NFCXX, 'tools/{pathb-cg,qbe-as}/*.h')]
                       if !File.executable?(qbe_cmd) || cg_deps.any? { |f| File.mtime(f) > File.mtime(qbe_cmd) }
-                        run!(*Shellwords.split(ENV.fetch('HOST_CXX', 'c++')), '-O2', '-std=c++17', *cg_srcs, '-o', qbe_cmd)
+                        cg_dir = File.join(work, 'pathb-cg-obj')
+                        FileUtils.mkdir_p(cg_dir)
+                        host_cxx = tool('HOST_CXX', ENV.fetch('CXX', 'c++'))
+                        cg_objs = cg_srcs.map { |s| File.join(cg_dir, "#{s.split('/').last(2).join('-').delete_suffix('.cpp')}.o") }
+                        cg_queue = Queue.new
+                        cg_srcs.zip(cg_objs).each { |pair| cg_queue << pair }
+                        cg_fail = []
+                        Array.new([Etc.nprocessors, 8].min) do
+                          Thread.new do
+                            while (pair = (cg_queue.pop(true) rescue nil)) # rubocop:disable Style/RescueModifier -- empty queue ends worker
+                              s, o = pair
+                              run!(*CXX_LAUNCHER, *host_cxx, '-O2', '-std=c++17', '-pthread', '-c', s, '-o', o)
+                            end
+                          rescue RuntimeError => e
+                            cg_fail << e.message
+                          end
+                        end.each(&:join)
+                        abort "pathb-cg compile failed:\n#{cg_fail.first}" unless cg_fail.empty?
+                        run!(*host_cxx, '-pthread', *cg_objs, '-o', qbe_cmd)
+                        FileUtils.rm_rf(cg_dir)
                       end
                     end
                   end
