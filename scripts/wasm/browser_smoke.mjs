@@ -65,8 +65,10 @@ const browser = spawn(chrome, ['--headless=new', `--remote-debugging-port=${debu
                                'about:blank'], { stdio: 'ignore' });
 browser.on('error', (e) => { console.log(`browser-smoke: FAIL: cannot start ${chrome}: ${e.message}`); process.exit(1); });
 const failures = [];
+const timers = [];
 // the profile goes once the browser has (it writes there until it exits), or after 5 s
 const finish = (code) => {
+  for (const t of timers) clearTimeout(t);
   const leave = () => {
     try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
     process.exit(code);
@@ -76,7 +78,7 @@ const finish = (code) => {
   setTimeout(leave, 5000);
   browser.kill();
 };
-setTimeout(() => { console.log('browser-smoke: FAIL: the run did not finish'); finish(1); }, (opt.seconds + 120) * 1000);
+timers.push(setTimeout(() => { console.log('browser-smoke: FAIL: the run did not finish'); finish(1); }, (opt.seconds + 120) * 1000));
 
 let ws;
 for (let i = 0; i < 100 && !ws; i++) {
@@ -109,20 +111,42 @@ await send('Page.navigate', { url: `${origin}/index.html?url=${encodeURIComponen
 const codes = { Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
 for (const k of opt.keys.split(',').filter(Boolean)) {
   const [at, key] = k.split(':');
-  setTimeout(async () => {
+  timers.push(setTimeout(async () => {
     const code = codes[key] || key.toUpperCase().charCodeAt(0);
     const base = { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code };
     await send('Input.dispatchKeyEvent', { type: 'keyDown', ...base });
     await new Promise((r) => setTimeout(r, 150));
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
-  }, Number(at) * 1000);
+  }, Number(at) * 1000));
 }
-await new Promise((r) => setTimeout(r, opt.seconds * 1000));
 
 const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.value;
-const log = (await evaluate('document.getElementById("log").textContent')) || '';
-const frames = await evaluate('typeof Module.rpgFrames == "number" ? [Module.rpgFrames, Module.rpgFrameMs, ' +
-                              'performance.now() - Module.rpgFramesSince] : null');
+const readState = async () => ({
+  log: (await evaluate('document.getElementById("log").textContent')) || '',
+  frames: await evaluate('typeof Module.rpgFrames == "number" ? [Module.rpgFrames, Module.rpgFrameMs, ' +
+                         'performance.now() - Module.rpgFramesSince] : null'),
+});
+
+// Poll so a passing smoke exits once its target log line and min-frames are met
+// instead of always sleeping the full timeout (keep full wait when --shot is set).
+const deadline = Date.now() + opt.seconds * 1000;
+let log = '';
+let frames = null;
+while (true) {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    ({ log, frames } = await readState());
+    break;
+  }
+  await new Promise((r) => setTimeout(r, Math.min(1000, remaining)));
+  ({ log, frames } = await readState());
+  if (!opt.shot && opt.expect.length > 0 && !failures.length &&
+      opt.expect.every((re) => re.test(log)) &&
+      !opt.reject.some((re) => re.test(log)) &&
+      (!frames || frames[0] >= opt.minFrames)) {
+    break;
+  }
+}
 if (opt.shot) {
   const r = await send('Page.captureScreenshot', { format: 'png' });
   if (r.data) writeFileSync(opt.shot, Buffer.from(r.data, 'base64'));

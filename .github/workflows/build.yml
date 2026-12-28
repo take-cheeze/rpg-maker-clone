@@ -1276,13 +1276,13 @@ jobs:
               z=smoke-zips
               smoke() { node --experimental-websocket scripts/wasm/browser_smoke.mjs --page wasm-build "$@"; }
               status=0
-              smoke --zip $z/Nepheshel206beta.zip --seconds 90 --keys 40:Enter,50:Enter,60:Enter \
+              smoke --zip $z/Nepheshel206beta.zip --seconds 90 --keys 10:Enter,18:Enter,26:Enter,40:Enter,50:Enter,60:Enter \
                 --expect '\[RPG2k-MAP\] map=' || status=1
               smoke --zip $z/data_mv-sample.zip --seconds 40 --expect '\[MV\] scene: Scene_Title' || status=1
               smoke --zip $z/data_mz-sample.zip --seconds 30 --expect '\[MZ\] RPG Maker MZ support is under construction' \
                 || status=1
               smoke --zip $z/scripts_rpgu2u_fixtures_boot.zip --seconds 30 --expect '\[U2U-MAP\]' --reject '^\[U2U\]' || status=1
-              smoke --zip $z/data_OpenGame.exe_Testbed_XP.zip --seconds 90 --keys 40:Enter,50:Enter,60:Enter \
+              smoke --zip $z/data_OpenGame.exe_Testbed_XP.zip --seconds 90 --keys 12:Enter,20:Enter,30:Enter,40:Enter,50:Enter,60:Enter \
                 --expect '\[RPGXP-HOST-SCENE\] Scene_Map' || status=1
               # The SDK engine (tyrano/tyrano.js + libs) is unfetched in this deploy job (license: not
               # redistributable; scripts/download/tyrano-corescript.bash provisions real beds), so the
