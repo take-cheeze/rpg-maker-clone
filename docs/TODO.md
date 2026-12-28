@@ -27142,6 +27142,13 @@ not yet verified:
   (`expected 1, got 0`) before the fix.
 
 **Battle system (default)**
+- ✅ **Default-battle Item menu re-swept again (sixth pass).** A plain
+  (non-revive) medicine aimed at, or volleyed over, a downed ally: the
+  picker's whole-roster offer and the Item target's always-valid rule
+  still resolve the cast (and spend the item), but the was-dead gates
+  land no HP, MP or cure on a member the item does not revive -- pinned
+  in both harnesses, single-target and scope-1 alike. No behaviour
+  change.
 - ✅ **Default-battle Item menu re-swept again (fifth pass).** The
   `:all_ally` Death-cure gate for skill-invoking items: an all-ally item
   volleys only the living unless its skill cures Death, when it reaches
