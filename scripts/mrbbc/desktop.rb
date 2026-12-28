@@ -278,23 +278,31 @@ LOWER_NOTES = /: off \(|direct_static_sends: 0 sends/
 # As one C file of 270 MB the closed world takes the compiler over 20 minutes and 10 GB: it is written and compiled in
 # pieces. (The browser's stays whole: it is lowered for size, and emcc's per-chunk overhead makes splitting slower.)
 split_world = !WASM
-worlds_to_lower = [[work, closed_srcs, closed_natives, closed_flags]]
-worlds_to_lower << [xp_work, xp_srcs, xp_natives, ['--module=0,0']]
-worlds_to_lower.map do |dir, srcs, natives, mode|
-  Thread.new do
-    # the sources as one program (mrbc compiles several files as their concatenation), with their debug information: the
-    # lowering keeps each frame's file and line (--source-positions; caller, and RGSS::ErrorReport's script location)
-    run!(*mrbc, '-g', '-o', File.join(dir, 'world.mrb'), *srcs)
-    # --sym-names: the natives intern names from C (mrb_iv_get, mrb_funcall), so every symbol keeps its string
-    ir = run!(lower, *word, '--source-positions', '--sym-names', *mode, *natives.map { |n| "--native-method=#{n}" },
-              File.join(dir, 'world.mrb'), notes: (LOWER_NOTES if dir == work))
-    File.write(File.join(dir, 'world.ir'), ir)
-    next if split_world && dir == work
+reuse_world = ENV['RPGMAKER_MRBBC_REUSE_WORLD'].to_s
+if WASM && !reuse_world.empty? && File.exist?(File.join(reuse_world, 'world.c')) &&
+   File.exist?(File.join(reuse_world, 'xp', 'world.c'))
+  # JSPI and Asyncify lower identical Ruby sources with identical flags; copy the already-emitted C worlds.
+  FileUtils.cp(File.join(reuse_world, 'world.c'), File.join(work, 'world.c'))
+  FileUtils.cp(File.join(reuse_world, 'xp', 'world.c'), File.join(xp_work, 'world.c'))
+else
+  worlds_to_lower = [[work, closed_srcs, closed_natives, closed_flags]]
+  worlds_to_lower << [xp_work, xp_srcs, xp_natives, ['--module=0,0']]
+  worlds_to_lower.map do |dir, srcs, natives, mode|
+    Thread.new do
+      # the sources as one program (mrbc compiles several files as their concatenation), with their debug information: the
+      # lowering keeps each frame's file and line (--source-positions; caller, and RGSS::ErrorReport's script location)
+      run!(*mrbc, '-g', '-o', File.join(dir, 'world.mrb'), *srcs)
+      # --sym-names: the natives intern names from C (mrb_iv_get, mrb_funcall), so every symbol keeps its string
+      ir = run!(lower, *word, '--source-positions', '--sym-names', *mode, *natives.map { |n| "--native-method=#{n}" },
+                File.join(dir, 'world.mrb'), notes: (LOWER_NOTES if dir == work))
+      File.write(File.join(dir, 'world.ir'), ir)
+      next if split_world && dir == work
 
-    File.write(File.join(dir, 'world.c'),
-               run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(dir, 'world.ir')))
-  end
-end.each(&:join)
+      File.write(File.join(dir, 'world.c'),
+                 run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-emit.rb'), File.join(dir, 'world.ir')))
+    end
+  end.each(&:join)
+end
 
 # 3. Compile and link.
 codegen_thread.join
@@ -418,8 +426,8 @@ cxx_srcs = gem_srcs.reject { |p| p.end_with?('.c') } +
 c_srcs = gem_srcs.select { |p| p.end_with?('.c') } + [init]
 nfcast = File.join(NFCXX, 'lib/ast/rb')
 xp_c = File.read(File.join(xp_work, 'world.c'))
-# a lowered function returns void, or int (a status)
-count = ->(kind) { xp_c.scan(/^(?:void|int) mrb_#{kind}(\d+)\(/).flatten.map(&:to_i).max.to_i + 1 }
+# a lowered function returns void, or int (a status); reused wasm xp/world.c already has `static`
+count = ->(kind) { xp_c.scan(/^(?:static )?(?:void|int) mrb_#{kind}(\d+)\(/).flatten.map(&:to_i).max.to_i + 1 }
 includes += ["-I#{nfcast}"]
 # the glue and the World; their settings are the runtime's
 # (the browser's are typed, so more of them: fewer, each about 200 bytes of the page; nfcast_rb.cpp's static build)
@@ -588,8 +596,11 @@ run!(*tool('AR', 'ar'), 'rcs', lib, *objects, *rx_objects)
 File.write(File.join(work, 'objects.txt'), (objects + rx_objects).join("\n"))
 puts lib
 if WASM
-  # the browser's script compiler (scripts/mrbbc/xp_tools.rb), next to the page
-  run!({ 'BC2CPP_MRBBC_LOWER' => lower }, RbConfig.ruby, File.join(ROOT, 'scripts/mrbbc/xp_tools.rb'), File.dirname(out))
+  # the browser's script compiler (scripts/mrbbc/xp_tools.rb), next to the page (skipped by the Asyncify fallback, which
+  # shares the JSPI build's xp-tools)
+  unless ENV['RPGMAKER_MRBBC_SKIP_XP_TOOLS'] == '1'
+    run!({ 'BC2CPP_MRBBC_LOWER' => lower }, RbConfig.ruby, File.join(ROOT, 'scripts/mrbbc/xp_tools.rb'), File.dirname(out))
+  end
   exit
 end
 xp_tools_thread&.join
