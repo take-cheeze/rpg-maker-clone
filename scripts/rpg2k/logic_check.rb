@@ -9522,6 +9522,64 @@ check 'a special item defers to battle_skill? for its invoked skill too' do
   ok st.party.battle_usable?(17), 'an ordinary attack skill still is'
 end
 
+check 'battle_usable? defers any use_skill flag to battle_skill?, whatever the type' do
+  # The usability gate is type-unrestricted (see #use_skill_item_usable?'s
+  # own note): a use_skill flag on a medicine or a switch item still
+  # hands #battle_usable? to the invoked skill's #battle_skill? gate,
+  # even though #skill_invoking_item? only treats types 1-5 and type 9
+  # as skill-invoking for dispatch. Pin the gate as it stands: an
+  # Escape skill greyed out, an ordinary / battle-switch skill usable.
+  skills = { 8 => fake_skill(name: 'Escape', type: Game::Party::SKILL_ESCAPE, scope: 2),
+             9 => fake_skill(name: 'Alarm', type: Game::Party::SKILL_SWITCH,
+                             scope: 2, switch_id: 22, occ_battle: true),
+             10 => fake_skill(name: 'Field Alarm', type: Game::Party::SKILL_SWITCH,
+                              scope: 2, switch_id: 23, occ_battle: false),
+             11 => fake_skill(name: 'Slash', scope: 0, hp: true, power: 20) }
+  items = { 12 => fake_item(type: 6, skill_id: 8, use_skill: true, name: 'Escape Draught'),
+            13 => fake_item(type: 6, skill_id: 11, use_skill: true, name: 'Slash Draught'),
+            14 => fake_item(type: 10, skill_id: 9, use_skill: true, switch_id: 5,
+                            name: 'Alarm Whistle'),
+            15 => fake_item(type: 10, skill_id: 10, use_skill: true, switch_id: 5,
+                            name: 'Field Whistle') }
+  st = skill_party(skills, items)
+  items.each_key { |id| st.party.gain_item(id, 1) }
+  ok !st.party.battle_usable?(12), 'a medicine with use_skill defers to the Escape gate'
+  ok st.party.battle_usable?(13), 'a medicine with use_skill defers to the ordinary gate'
+  ok st.party.battle_usable?(14), 'a switch item with use_skill defers to the switch occasion'
+  ok !st.party.battle_usable?(15), 'a field-occasion-only switch skill stays greyed out'
+end
+
+check 'battle_item_command does nothing for an actor an RPG2003 class_set ' \
+      'restriction excludes' do
+  # The class_set half of the actor_set pin for #battle_item_command,
+  # through the same
+  # #battle_item_usable_on? gate #battle_item_command consults: under
+  # "by Class" the class (not the actor) decides, so a class-1 target
+  # gets nothing and a class-2 target heals -- the field path's
+  # class_set gate is already pinned, the battle path's was not.
+  actor_curve = []
+  3.times { |i| actor_curve.concat([100 + i * 10, 20, 10 + i, 8, 6, 4]) }
+  job1 = []
+  3.times { |i| job1.concat([200 + i * 10, 40, 20 + i, 16, 12, 8]) }
+  job2 = []
+  3.times { |i| job2.concat([50 + i * 10, 10, 5 + i, 4, 3, 2]) }
+  items = { 4 => fake_item(type: 6, rhp: 40, class_set: [false, false, true],
+                           name: 'Mage Draught') }
+  players = {
+    1 => ClassedRow.new('Warrior', '', 0, 3, to_stat_major(actor_curve), [], 1, nil),
+    2 => ClassedRow.new('Mage', '', 0, 3, to_stat_major(actor_curve), [], 2, nil),
+  }
+  jobs = { 1 => JobRow.new('Fighter', to_stat_major(job1)), 2 => JobRow.new('Mage', to_stat_major(job2)) }
+  db = FakeActorDB.new(players, [1, 2], items, {}, jobs,
+                       rpg2003: true, equipment_setting: 1)
+  st = Game::State.new(Game::Party.new(db), 1, 0, 0)
+  eq({ hp: 0, mp: 0, cured: [] },
+     st.party.battle_item_command(items[4], Game::Battle.from_actor(st.party.actor_by_id(1))),
+     'class 1 is excluded by class_set')
+  eq 40, st.party.battle_item_command(items[4], Game::Battle.from_actor(st.party.actor_by_id(2)))[:hp],
+     'class 2 heals'
+end
+
 check 'a field heal skill restores HP by the RPG2000 formula and spends SP' do
   # effect = power 20 + physical_rate 0 * atk/20 + magical_rate 40 * spirit 12 /40
   #        = 20 + 0 + 12 = 32

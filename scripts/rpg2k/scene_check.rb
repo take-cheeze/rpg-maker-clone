@@ -15493,6 +15493,43 @@ check 'Enemy Encounter scene: choosing a listed-but-unusable battle item ' \
   ok ui.pending.nil?, 'nothing was queued to cast'
 end
 
+# Cancelling a plain item: B from the item list returns to the command
+# menu (cursor still on Item), and B from a plain medicine's ally target
+# returns to the item list with the pending item intact -- the plain-
+# item halves of the cancel branches the skill and skill-invoking-item
+# paths already pin.
+check 'Enemy Encounter scene: cancelling a plain item list or its ally ' \
+      'target returns where it should' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleMagicParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  eq :item, ui.phase
+
+  press_key(scene, RGSS::Input::B)    # back out of the item list
+  eq :command, ui.phase, 'back to the command menu'
+  eq nil, ui.item_win, 'the item list is closed'
+  eq 3, ui.cmd, 'the command cursor is still on Item'
+
+  press_key(scene, RGSS::Input::C)    # reopen the item list
+  press_key(scene, RGSS::Input::C)    # choose the Potion -> ally target
+  eq :ally_target, ui.phase
+  press_key(scene, RGSS::Input::B)    # back out of the ally target
+  eq :item, ui.phase, 'back to the item list, not the command menu'
+  ok ui.item_win, 'the item list is still on screen'
+  ok ui.pending, 'the pending item survived the cancel'
+  press_key(scene, RGSS::Input::C)    # re-choose the same row
+  eq :ally_target, ui.phase, 'the pending item can be dispatched again'
+end
+
 # A two-actor party, so the ally-target cursor (heal skill / medicine) has
 # more than one row to wrap across.
 class BattleTwoAllyParty < BattleMagicParty
@@ -19986,6 +20023,21 @@ check 'an item names its animation the same way a skill does' do
      'a plain attack with no attack_animation_id resolved (a bare fixture Combatant, or an enemy) carries none'
   eq 5, scene.instance_variable_get(:@battle).send(:battle_animation_id, { attacker: 'Hero', attack_animation_id: 5 }),
      'a plain attack falls back to the id Game::Battle#deal_attack already resolved onto the entry'
+end
+
+# A skill-invoking item's log entry carries both ids; #battle_animation_id
+# reads the skill row first, so a skill animation wins over the item's
+# own when both name one. Left as implemented by the battle-animation
+# sweep (no citation for either order) -- this pins the order as it
+# stands, and the item row alone still resolving when no skill id rides.
+check 'battle_animation_id prefers the skill row when an entry carries both ids' do
+  scene, = battle_at_command
+  scene.db.item[3].animation_id = 9 # the fixture Potion now names one too
+  eq 8, scene.instance_variable_get(:@battle).send(:battle_animation_id,
+                     { skill_id: 8, item_id: 3 }),
+     'the skill row wins over the item row'
+  eq 9, scene.instance_variable_get(:@battle).send(:battle_animation_id, { item_id: 3 }),
+     'the item row alone still resolves its own animation'
 end
 
 # A plain Attack now plays its attacker's own weapon/unarmed animation too,
