@@ -19967,7 +19967,9 @@ check 'battle: two equipped weapons swing twice, and #swing skips a second ' \
   eq 2, bat.allies[0].strike_count
   entries = bat.send(:swing, bat.allies[0], foe)
   eq 2, entries.size, 'two swings, two log entries'
-  ok entries[0][:damage] > 0 && entries[1][:damage] > 0
+  ok entries[0][:damage] > 0, 'the first landed swing deals damage'
+  eq true, entries[1][:suppressed], 'the later landed swing applies nothing (RPG2000 combined style)'
+  eq 0, entries[1][:damage]
 
   # The second swing is skipped when the first fells the target.
   dying = combatant('Dying', 0, 0, 5, 1)
@@ -24676,25 +24678,18 @@ check "battle: an RPG2003 two-weapon actor's swings each carry their own " \
   eq [4], second[:inflicted], "swing 2 only rolls its own weapon's state (4), not both"
 end
 
-check "battle: an RPG2000 two-weapon actor's swings both roll the merged " \
-      "max to-hit, never one weapon's own low roll" do
-  # Ported from a reference implementation, NOT independently confirmed against
-  # genuine RPG_RT under wine: its Game_BattleAlgorithm::
-  # Normal::GetDefaultStyle picks
-  # Style_Combined -- not Style_MultiHit -- whenever
-  # !Feature::HasRpg2k3BattleSystem() (a non-2003 database), and Init only
-  # ever sets weapon_style under Style_MultiHit; left at its initial -1,
-  # GetWeapon always returns WeaponAll, so Game_Actor::GetHitChance's
-  # ForEachEquipment folds in *both* equipped weapons'
-  # hit fields for *every* swing (`hit = std::max(hit, item.hit)`), never one
-  # specific slot's own roll. Same fixture as the RPG2003 check above (a
-  # hit-100 and a hit-10 weapon against a much nimbler target -- the low hit
-  # rate's own agi term would clamp to a guaranteed miss if it were rolled on
-  # its own), but with no `rpg2003: true` -- so both swings must land, using
-  # the merged 100 the same way #attack_hit_rate already reports for the
-  # actor as a whole.
-  items = { 1 => fake_item(type: 1, atk: 10, hit: 100), # the merged max
-            2 => fake_item(type: 1, atk: 10, hit: 10) } # would clamp to a guaranteed miss alone
+check "battle: an RPG2000 two-weapon actor's swings roll each weapon's own " \
+      'to-hit, never a merged max' do
+  # Wine-confirmed against genuine RPG_RT (2026-12-28): a hit-100 weapon
+  # paired with a hit-0 weapon dealt one damage line in the hit-100
+  # weapon's atk band, and swapped the landed swing was the hit-100 one
+  # again (a crit for exactly 3x its own base) -- the hit-0 swing never
+  # landed, so RPG2000 does not merge hit chances across weapons the way
+  # #attack_hit_rate reports for the actor as a whole. Same fixture as the
+  # RPG2003 check above (a hit-100 and a hit-10 weapon against a much
+  # nimbler target), but with no `rpg2003: true`.
+  items = { 1 => fake_item(type: 1, atk: 10, hit: 100),
+            2 => fake_item(type: 1, atk: 10, hit: 10) } # guaranteed miss alone
   row = FakePlayerRow.new('Hero', '', 0, 5,
                           { max_hp: 100, max_mp: 30, atk: 10, def: 0, agi: 10 })
   row.double_hand = true
@@ -24709,9 +24704,64 @@ check "battle: an RPG2000 two-weapon actor's swings both roll the merged " \
   foe = combatant('Foe', 0, 0, 20, 999) # much nimbler than the hero's agi 10
   bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), {}, false, false, true)
   first, second = bat.send(:swing, hero, foe)
-  ok !first[:missed], 'swing 1 rolls the merged 100, and lands'
-  ok !second[:missed], "swing 2 also rolls the merged 100, not the dagger's own 10 -- " \
-                        'RPG2000 never splits by weapon'
+  ok !first[:missed], 'swing 1 rolls its own hit 100, and lands'
+  eq true, second[:missed], "swing 2 rolls its own hit 10, not the merged 100 -- " \
+                            'RPG2000 splits by weapon too'
+end
+
+check 'battle: a two-weapon swing deals its own weapon\'s attack, and only ' \
+      'the first landed swing applies damage' do
+  # Wine-confirmed (2026-12-28): hit-100/atk-28 first, hit-0/atk-100 second
+  # dealt one 35 (atk-28 band); swapped, the landed swing crit for 123 --
+  # exactly 3x the atk-28 weapon's base, not the atk-100 weapon's. Two
+  # hit-100/atk-28 weapons dealt one 15: later landed swings apply nothing.
+  items = { 1 => fake_item(type: 1, atk: 100, hit: 0), # never lands
+            2 => fake_item(type: 1, atk: 28, hit: 100) } # always lands
+  row = FakePlayerRow.new('Hero', '', 0, 5,
+                          { max_hp: 100, max_mp: 30, atk: 59, def: 0, agi: 10 })
+  row.double_hand = true
+  db = FakeActorDB.new({ 1 => row }, [1], items)
+  st = Game::State.new(Game::Party.new(db), 1, 0, 0)
+  actor = st.party.actor_by_id(1)
+  st.party.gain_item(1, 1)
+  st.party.gain_item(2, 1)
+  ok st.party.equip_from_bag(actor, 1, Game::Actor::WEAPON_SLOT)
+  ok st.party.equip_from_bag(actor, 2, Game::Actor::SHIELD_SLOT)
+  hero = Game::Battle.from_actor(actor)
+  foe = combatant('Foe', 0, 0, 10, 500) # agi 10, hp 500; def 0: base 43 for the atk-28 swing
+  bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), {}, false, false, true)
+  first, second = bat.send(:swing, hero, foe)
+  eq true, first[:missed], 'swing 1 (hit-0 weapon) misses'
+  ok !second[:missed], 'swing 2 (hit-100 weapon) lands'
+  eq 43, second[:damage], "damage uses the landed swing's own weapon atk, not the merged 128"
+  eq 457, foe.hp, 'only the landed swing applied damage'
+end
+
+check 'battle: a later landed swing of a multi-swing attack applies nothing' do
+  # Wine-confirmed (2026-12-28): two hit-100/atk-28 weapons logged two
+  # attack animations but one damage line, in a single-swing band -- the
+  # second landed swing deals no damage at all.
+  items = { 1 => fake_item(type: 1, atk: 28, hit: 100),
+            2 => fake_item(type: 1, atk: 28, hit: 100) }
+  row = FakePlayerRow.new('Hero', '', 0, 5,
+                          { max_hp: 100, max_mp: 30, atk: 59, def: 0, agi: 10 })
+  row.double_hand = true
+  db = FakeActorDB.new({ 1 => row }, [1], items)
+  st = Game::State.new(Game::Party.new(db), 1, 0, 0)
+  actor = st.party.actor_by_id(1)
+  st.party.gain_item(1, 1)
+  st.party.gain_item(2, 1)
+  ok st.party.equip_from_bag(actor, 1, Game::Actor::WEAPON_SLOT)
+  ok st.party.equip_from_bag(actor, 2, Game::Actor::SHIELD_SLOT)
+  hero = Game::Battle.from_actor(actor)
+  foe = combatant('Foe', 0, 0, 10, 500)
+  bat = Game::Battle.new([hero], [foe], Game::Rng.new(1), {}, false, false, true)
+  first, second = bat.send(:swing, hero, foe)
+  ok !first[:missed], 'swing 1 lands'
+  eq 43, first[:damage]
+  eq true, second[:suppressed], 'a later landed swing applies nothing'
+  eq 0, second[:damage]
+  eq 457, foe.hp, "only one swing's damage was applied"
 end
 
 check "battle: an RPG2003 two-weapon actor's swing on a genuine 0%-hit " \

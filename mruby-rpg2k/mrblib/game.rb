@@ -2760,39 +2760,20 @@ module Game
     # matching non-dual_attack control weapon produced (27-29 vs 19-29) --
     # never a second line, and never roughly double the total. A
     # `#double_hand?` actor with a weapon in *both* the weapon and shield
-    # slots is a genuinely different, NOT independently confirmed case: a
-    # wine capture of a double_hand leader with the same real dual_attack
-    # weapon in both slots logged a higher total (48) in a single line, not
-    # two -- consistent with either two summed rolls or an entirely
-    # different combined-damage formula, so that branch (ported from a
-    # reference implementation's battle-algorithm init routine, sums each
-    # weapon's own hit count -- RPG2003's dual-wield "multi-hit" style
-    # whenever both equipped slots hold a real weapon, rather than taking
-    # the higher of the two the way that reference implementation's
-    # ordinary single-weapon max does) is left untouched pending further
-    # wine work, not assumed correct.
-    #
-    # A follow-up capture (2026-09-05) muddies this further rather than
-    # settling it: two custom, non-dual_attack, 100%-hit weapons (atk_points1
-    # 100 each -- deliberately identical, like the original real-weapon
-    # capture, so a "combine both weapons' atk into one swing" reading
-    # predicts roughly double a solo swing's damage) equipped double_hand
-    # against a passive enemy whose HP was set to exactly 75 -- comfortably
-    # above a solo/unboosted swing's own top end (a 100-atk, 0-defence swing
-    # varies roughly 30-70) but below a doubled-atk swing's own bottom end
-    # (roughly 60-140) -- survived that first swing outright. That single
-    # result leans toward "no boost" (consistent with a plain solo-band
-    # roll, only weakly consistent with a doubled one, which would have
-    # killed it about four times in five), the opposite lean from the
-    # original identical-weapon capture's own higher (48) total. Neither
-    # capture is more than one data point, and re-entering a second battle
-    # in the same wine session to gather more (this same fixture, walking
-    # back onto the encounter tile after the first fight ended) hung
-    # indefinitely on the battle-transition screen and then exited with no
-    # crash trace -- a repeat of this session's own established "re-
-    # triggering an encounter mid-session is unreliable under wine" finding,
-    # not a new data point about the formula itself. Still left untouched
-    # pending further wine work: if anything, less settled now than before.
+    # slots is a genuinely different case, wine-confirmed (2026-12-28): two
+    # plain weapons swing twice -- two attack animations, one damage line --
+    # and each swing rolls its *own* weapon's hit and damage. A hit-100 /
+    # atk-28 weapon paired with a hit-0 / atk-100 weapon dealt a single
+    # 35 (the atk-28 band, the hit-0 swing silent); swapped, the landed
+    # swing was a crit for 123, exactly 3x the atk-28 weapon's 41 base, not
+    # the atk-100 weapon's ~77. So the branch below (ported from a
+    # reference implementation's battle-algorithm init routine, summing each
+    # weapon's own hit count) stands as written; what changed is that
+    # `#swing_weapon_data` now hands each swing its own weapon's data on
+    # RPG2000 too, and `#swing` only ever applies the first landed swing's
+    # damage. Still open: whether a `dual_attack` weapon's own double count
+    # behaves the same way (the 2026-09-05 identical-dual_attack capture's
+    # single 48 line fits first-landed-only, but one sample).
     def strike_count
       weapons = equipped_weapons
       return weapon_attack_multiplier(weapons.first) unless weapons.size >= 2
@@ -2832,32 +2813,30 @@ module Game
     end
 
     # Which weapon governs swing index `i` (0-based) of a two-weapon actor's
-    # basic Attack -- ported from a reference implementation's per-swing
-    # weapon-selection logic,
-    # NOT independently confirmed against genuine RPG_RT under wine:
-    # it only picks a specific
-    # slot per swing under the RPG2003 dual-weapon "multi-hit" battle style
-    # -- RPG2000 (and an RPG2003
-    # game running the legacy 2k battle system) instead combines both
-    # weapons, so *every* swing reads the merged max/union
-    # hit chance/etc. across both weapons, never one weapon's own data.
-    # So this per-swing split only applies to RPG2003; nil for a non-2003
-    # actor falls back to the ordinary merged Combatant fields, which is
-    # correct there regardless of how many weapons are equipped.
+    # basic Attack. Wine-confirmed against genuine RPG_RT (2026-12-28):
+    # each swing rolls its own weapon's hit and deals its own weapon's
+    # damage on RPG2000 as well as RPG2003 -- a hit-0 weapon paired with a
+    # hit-100 one never landed, and a crit on the atk-28 weapon read
+    # exactly 3x its own base, not the paired atk-100 weapon's. So this
+    # per-swing split applies to every two-weapon actor; nil (a single
+    # weapon, or none) falls back to the ordinary merged Combatant fields.
     def swing_weapon_data(i)
-      return nil unless rpg2003?
       weapons = equipped_weapons
       return nil unless weapons.size >= 2
       w1, w2 = weapons[0...2]
       w1_hits = (LCF.field?(w1, :dual_attack) && w1[:dual_attack] ? 2 : 1) * weapon_attack_multiplier(w1)
-      weapon_roll_data(i < w1_hits ? w1 : w2)
+      w1_hits > i ? weapon_roll_data(w1, w2) : weapon_roll_data(w2, w1)
     end
 
-    # The hit rate / elemental attributes / weapon states / crit chance a
-    # single equipped weapon item contributes on its own -- what
+    # The hit rate / elemental attributes / weapon states / crit chance /
+    # attack a single equipped weapon item contributes on its own -- what
     # `#swing_weapon_data` hands a specific weapon-governed swing, as
     # opposed to `#attack_hit_rate`/`#weapon_attributes`/`#weapon_states`/
     # `#crit_chance`'s own merge across every equipped weapon-type item.
+    # `other` is the non-governing weapon: `#atk` is this actor's merged
+    # attack with the other weapon's own `atk_points1` taken back out, so a
+    # swing deals only its own weapon's attack bonus (plus the base stat
+    # and any non-weapon bonuses), as the wine captures require.
     #
     # Same sentinel distinction `#attack_hit_rate`'s own citation makes: a
     # reference implementation's hit-chance sentinel only ever
@@ -2868,7 +2847,7 @@ module Game
     # is always a real equipped weapon by the time it reaches here (`#swing_
     # weapon_data`'s own `weapons.size >= 2` guard), so the only "absent"
     # case left is a row with no `hit` field at all.
-    def weapon_roll_data(it)
+    def weapon_roll_data(it, other = nil)
       h = LCF.field(it, :hit)
       hit = h.nil? ? 90 : h
       attrs = []
@@ -2884,8 +2863,9 @@ module Game
         sset.each_index { |i| bucket[i + 1] = chance if sset[i] && sset[i] != 0 }
       end
       crit = LCF.field?(it, :critical_hit) ? (it[:critical_hit] || 0) : 0
+      atk = (@atk || 0) - (other ? (LCF.field(other, :atk_points1) || 0) : 0)
       { hit_rate: hit, atk_attrs: attrs, atk_states: { inflict: inflict, heal: heal },
-        crit_chance: weapon_crit_chance(crit) }
+        crit_chance: weapon_crit_chance(crit), atk: atk }
     end
 
     # MP消費半分 — gear that halves what a skill costs to cast. Any slot, not just

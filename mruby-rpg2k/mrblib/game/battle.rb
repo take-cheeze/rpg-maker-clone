@@ -3494,6 +3494,12 @@ module Game
     # handed to `#deal_attack`, which resolves a two-weapon actor's specific
     # governing weapon for that swing (`Actor#swing_weapon_data`) rather than
     # reusing the same merged hit/attribute/state/crit data for every swing.
+    # Wine-confirmed against genuine RPG_RT (2026-12-28): only the first
+    # landed swing of a multi-swing attack actually applies damage -- later
+    # swings still animate and roll their own weapon's hit, but deal
+    # nothing, so the attack reads as a single damage line. `suppress_damage`
+    # marks those later landed swings; missed swings in a multi-swing attack
+    # carry `multi_swing` so the scene banners no dodge line for them.
     def swing(b, target, hits = 1)
       entries = []
       # A combo multiplies the whole swing count: each base swing round runs
@@ -3501,9 +3507,18 @@ module Game
       # and a swing that fells the target stops the whole attack, matching the
       # single-round rule below and a reference implementation's repeat loop
       # (not independently confirmed against genuine RPG_RT under wine).
+      # RPG2003's dual-wield multi-hit style deals damage per swing; the
+      # RPG2000 combined style (and every other multi-swing attack) only
+      # ever applies the first landed swing's damage -- see above.
+      multi_hit = b.respond_to?(:actor) && b.actor && b.actor.respond_to?(:rpg2003?) &&
+                  b.actor.rpg2003?
       hits.times do
+        landed = false
         b.strike_count.times do |i|
-          entries << deal_attack(b, target, i)
+          e = deal_attack(b, target, i, multi: b.strike_count > 1,
+                                            suppress_damage: !multi_hit && landed)
+          landed = true unless e[:missed]
+          entries << e
           break if target.dead?
         end
         break if target.dead?
@@ -3515,15 +3530,18 @@ module Game
     # is. For a two-weapon actor (`Actor#swing_weapon_data`), it resolves
     # which of the two equipped weapons governs *this* swing and temporarily
     # substitutes that weapon's own hit rate / elemental attributes / weapon
-    # states / crit chance for `b`'s ordinary merged Combatant fields --
-    # Ported from a reference implementation, not independently confirmed
-    # against genuine RPG_RT under wine: each swing resolves to exactly one
-    # weapon's own data, never a merge across both. Restored before returning either way, so
+    # states / crit chance / attack for `b`'s ordinary merged Combatant
+    # fields -- wine-confirmed against genuine RPG_RT (2026-12-28) that each
+    # swing resolves to exactly one weapon's own data, never a merge across
+    # both. Restored before returning either way, so
     # a later swing (or an unrelated read of `b`) sees the ordinary merged
     # values again. Every other Combatant (an enemy, or an actor with at
     # most one equipped weapon) has no override to make, so this is a no-op
     # for them -- the merged fields already correctly describe their one
     # weapon.
+    # `multi:` marks a swing of a multi-swing attack (so a miss banners no
+    # dodge line); `suppress_damage:` marks a landed swing after the first
+    # one, which applies no damage or state effects at all (see #swing).
     # `charged:` lets a caller that has already resolved whether this attack
     # is charged (#perform_enemy_action, which must snapshot-and-clear
     # `b.charged` before dispatching to any action kind -- see its own
@@ -3531,21 +3549,26 @@ module Game
     # read (and clear) `b.charged` itself. nil -- every other caller,
     # including an ally's own #swing, which never sets `b.charged` at all --
     # keeps the old self-contained behaviour.
-    def deal_attack(b, target, swing_index = 0, charged: nil)
+    def deal_attack(b, target, swing_index = 0, charged: nil, multi: false,
+                    suppress_damage: false)
       wdata = b.respond_to?(:actor) && b.actor.respond_to?(:swing_weapon_data) ? b.actor.swing_weapon_data(swing_index) : nil
-      saved = wdata ? [b.hit_rate, b.atk_attrs, b.atk_states, b.crit_chance] : nil
+      saved = wdata ? [b.hit_rate, b.atk_attrs, b.atk_states, b.crit_chance, b.atk] : nil
       if wdata
         b.hit_rate = wdata[:hit_rate]
         b.atk_attrs = wdata[:atk_attrs]
         b.atk_states = wdata[:atk_states]
         b.crit_chance = wdata[:crit_chance]
+        b.atk = wdata[:atk] if wdata[:atk]
       end
-      deal_attack_with_current_weapon(b, target, charged: charged)
+      deal_attack_with_current_weapon(b, target, charged: charged,
+                                               multi: multi,
+                                               suppress_damage: suppress_damage)
     ensure
-      b.hit_rate, b.atk_attrs, b.atk_states, b.crit_chance = saved if saved
+      b.hit_rate, b.atk_attrs, b.atk_states, b.crit_chance, b.atk = saved if saved
     end
 
-    def deal_attack_with_current_weapon(b, target, charged: nil)
+    def deal_attack_with_current_weapon(b, target, charged: nil, multi: false,
+                                        suppress_damage: false)
       # `attacker_ally` (unlike `target_ally`, which every hit already carries)
       # only appears on a plain Attack's own entry -- it is how
       # Scene::Map#play_battle_action_se tells a normal swing apart from a
@@ -3567,10 +3590,12 @@ module Game
       # When accuracy is on, roll the attacker's to-hit chance: a miss deals no
       # damage and reads as `missed` on the log entry.
       if @accuracy && !hits?(b, target)
-        return { attacker: b.name, target: target.name, damage: 0, missed: true,
-                 critical: false, target_hp: target.hp < 0 ? 0 : target.hp,
-                 defeated: false, target_ally: ally?(target), attacker_ally: ally?(b),
-                 attack_animation_id: anim, target_index: target_index }
+        e = { attacker: b.name, target: target.name, damage: 0, missed: true,
+              critical: false, target_hp: target.hp < 0 ? 0 : target.hp,
+              defeated: false, target_ally: ally?(target), attacker_ally: ally?(b),
+              attack_animation_id: anim, target_index: target_index }
+        e[:multi_swing] = true if multi
+        return e
       end
       dmg = Battle.attack_damage(effective_atk(b), effective_def(target))
       # RPG2003 row: an actor attacking from the offense (front) row deals
@@ -3646,6 +3671,18 @@ module Game
       # that would compute past it still only ever takes #damage_cap.
       cap = damage_cap
       dmg = cap if dmg > cap
+      if suppress_damage
+        # A landed swing after the first one in a multi-swing attack: it
+        # animated and rolled, but applies nothing (wine-confirmed, see
+        # #swing). `suppressed` tells the scene to keep the previous
+        # banner instead of announcing a second blow.
+        return { attacker: b.name, target: target.name, damage: 0,
+                 suppressed: true, critical: crit, charged: charged,
+                 target_hp: target.hp < 0 ? 0 : target.hp,
+                 defeated: false, target_ally: ally?(target),
+                 attacker_ally: ally?(b), attack_animation_id: anim,
+                 target_index: target_index }
+      end
       target.hp -= dmg
       apply_knockout_reset(target)
       if target.dead?

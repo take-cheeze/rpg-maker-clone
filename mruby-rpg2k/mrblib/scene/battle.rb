@@ -2736,10 +2736,15 @@ class RPG2k
           # this is the only place a queued switch-item action ever reaches it.
           @state.party.consume_item_use(entry[:item_id]) if entry[:item_id]
           @state.switches[entry[:switch_id]] = true if entry[:switch_id]
-          log_round([entry])
+          # A suppressed later swing of a multi-swing attack applies nothing
+          # (see Battle#swing): keep the first landed swing's banner up
+          # rather than announcing a second blow.
+          unless entry[:suppressed]
+            log_round([entry])
+            show_battle_action(entry)
+          end
           refresh_battle_status
           refresh_battle_sprites
-          show_battle_action(entry)
           play_battle_action_se(entry)
           react_to_landed_hit(entry)
           tell_maniac_number(entry)
@@ -3466,9 +3471,13 @@ class RPG2k
       end
 
       # Does this entry report on a target at all? A Defend, a flee or an
-      # autodestruct that found nobody has no one to report on.
+      # autodestruct that found nobody has no one to report on. A miss in a
+      # multi-swing attack reports nothing either: genuine RPG_RT banners
+      # only the first landed swing's result (wine-confirmed, 2026-12-28),
+      # so a missed swing of a two-weapon attack shows the attack text alone.
       def battle_result_wanted?(e)
         return false if e[:recover] || e[:target].nil?
+        return false if e[:multi_swing] && e[:missed]
         e[:missed] || !e[:damage].nil? ? true : false
       end
 
