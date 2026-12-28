@@ -177,6 +177,7 @@ CXX_SRCS=(
   "$root/mruby-rgss/src/audio.cxx"
   "$root/mruby-rgss/src/gfx_own.cxx"
   "$root/mruby-rgss/src/default_font.cxx"
+  "$root/mruby-rgss/src/font.cxx"
   "$root/mruby-rgss/src/log_bridge.cxx"
   "$root/mruby-rgss/src/profiler.cxx"
   "$root/mruby-rgss/src/input_bridge.cxx"
