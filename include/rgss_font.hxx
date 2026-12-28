@@ -8,6 +8,9 @@
 // bitmap font is available.
 #pragma once
 
+// The C function ::lround: the Maix toolchain's <cmath> has no std::lround.
+#include <math.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -205,7 +208,7 @@ void layout_font_glyphs(const FontFace& f,
       stbtt_ScaleForMappingEmToPixels(&f.info, static_cast<float>(px));
   const auto* bytes = reinterpret_cast<const unsigned char*>(s.data());
   const size_t n = s.size();
-  const int by = static_cast<int>(std::lround(baseY));
+  const int by = static_cast<int>(::lround(baseY));
   int prev = 0;
   for (size_t i = 0; i < n;) {
     const uint32_t cp = utf8_next(bytes, n, i);
@@ -215,7 +218,7 @@ void layout_font_glyphs(const FontFace& f,
     const GlyphPlace place = glyph_place(f, cp, scale, px, pgothic);
     const CachedGlyph& g = rasterize_glyph(f, cp, place.scale_x, scale);
     if (!g.cov.empty()) {
-      const int ox = static_cast<int>(std::lround(penX + place.shift)) + g.xoff;
+      const int ox = static_cast<int>(::lround(penX + place.shift)) + g.xoff;
       const int oy = by + g.yoff;
       if (widen > 0) {
         const int w = g.w + widen;
@@ -262,7 +265,7 @@ void blit_glyph_coverage(const uint8_t* cov,
     if (ty < 0 || ty >= dst_h)
       continue;
     const int shear =
-        slant != 0.0 ? static_cast<int>(std::lround(slant * (baseline_y - ty)))
+        slant != 0.0 ? static_cast<int>(::lround(slant * (baseline_y - ty)))
                      : 0;
     for (int i = -dilate; i < gw + dilate; ++i) {
       int m = 0;
