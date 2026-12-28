@@ -233,7 +233,7 @@ RT_FLAGS=(
   -DMRBBC_HOST_IO=1
   # the lowering's --def-rows3: the world is one module
   -DMRBBC_DEF_ROWS3=1
-  -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=${WIO_LOOKUP_CACHE:-128}
+  -DMRBBC_SEPARATE_GEMS=1 -DMRBBC_CRMATH=0 -DMRBBC_LOOKUP_CACHE=${WIO_LOOKUP_CACHE:-64}
   # names below RAM are flash strings, so the method cache keeps every answer for them, a miss too (a send of a native
   # method to a class)
   -DMRBBC_ROM_NAMES_BELOW=0x20000000u
