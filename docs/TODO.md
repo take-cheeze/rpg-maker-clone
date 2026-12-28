@@ -5841,7 +5841,7 @@ The work below is roughly ordered by the critical path to a walkable game
   #154's own repo-wide grep turned up that no cycle has yet touched (a large
   remainder -- this cycle deliberately fixed only the two duplicates of the
   one citation named as this cycle's primary target, not the wider sweep).
-  🚧 **Follow-up (cycle #172, 2026-08-26): attempted to verify
+  ✅ **Follow-up (cycle #172, 2026-08-26): attempted to verify
   `Game::Parallax.anchored_offset`'s clamp formula (`mruby-rpg2k/mrblib/
   game.rb`) -- the one EasyRPG-style citation in this area explicitly
   flagged by its own module doc as "mirrors EasyRPG's formulae but has not
@@ -6041,7 +6041,7 @@ The work below is roughly ordered by the critical path to a walkable game
   `RPG_RT.ldb`/`RPG_RT.lmt`), `git status` on it came back clean, and every
   wine/Xvfb/matchbox process this cycle started was confirmed terminated
   before finishing.
-  🚧 **Follow-up (cycle #174, 2026-08-26): retried `Game::Shop#sellable_items`
+  ✅ **Follow-up (cycle #174, 2026-08-26): retried `Game::Shop#sellable_items`
   per cycle #173's exact recipe on a completely fresh save with the now-fixed
   `--facing` -- no total-input freeze this time, but a different, more
   cleanly isolated blocker: `scripts/gen/rpg2k-save.rb --at`'s hero position
@@ -24483,11 +24483,14 @@ not yet verified:
   native tint rendering, not a fix target here.
 
 **Event triggers & page selection**
-- Map/common event page selection: only the single **highest-numbered**
+- ✅ Map/common event page selection: only the single **highest-numbered**
   page whose conditions are satisfied runs (already implemented, `Game::
   EventPage.select`). Battle events are the opposite: **every** satisfied
   page runs once per turn, lower page number first (already implemented,
   `Game::BattlePage.select_all` — confirmed correct earlier this session).
+  Verified against current code: `EventPage.select_id` keeps the last
+  active page in iteration order, `BattlePage.select_all` collects every
+  active page.
 - ✅ **Autorun (auto-start) and any other non-parallel-process trigger are
   mutually exclusive engine-wide**: an Autorun can't start while any other
   foreground event (action-key, touch) is executing, and per one source
@@ -24682,15 +24685,21 @@ not yet verified:
   the pre-fix code before the fix (each follow-up command ran immediately,
   one frame after the triggering command, instead of waiting for the effect
   to finish).
-- A parallel process reaching its own loop end and restarting always costs
+- ✅ A parallel process reaching its own loop end and restarting always costs
   ~1/60s (an implicit one-frame gap), independent of any explicit Wait.
-- "Hero Touch" (trigger 1) does **not** fire in three specific cases
+  Verified against current code: `Scene::Map#step_parallels` advances each
+  process once per frame, and a finished interpreter is only restarted
+  by the next frame's `step_parallel` call.
+- ✅ "Hero Touch" (trigger 1) does **not** fire in three specific cases
   (documented on the specs page, already tracked above): the touched
   event has already logically begun moving into its next tile; the event
   moved onto the hero's own tile (event-initiated, not hero-initiated
   contact); hero and event simultaneously swap tiles. Also newly found
   this pass: touch triggers only fire on **forward** movement onto the
   tile, not on a "move backward" move-route step reaching the same tile.
+  Verified against current code: `Scene::Map` gates hero touch on
+  `crossed_hero_this_frame` / `@player_intended_target`, and an event's
+  own move onto the hero only fires Event Touch, never Hero Touch.
 - ✅ Setting a page's trigger to **Parallel Process** *also* answers hero
   contact: fires instantly on overlap for a below/above-characters page,
   or repeatedly while a direction key is held against a same-as-characters
@@ -24760,11 +24769,14 @@ not yet verified:
   the route lands; the same setup with a Wait in place of the Show Text
   only starts that Wait's countdown once the route lands), both confirmed
   to fail against the pre-fix code before the fix.
-- Moving onto an impassable tile without "Ignore If Can't Move" **hangs**
+- ✅ Moving onto an impassable tile without "Ignore If Can't Move" **hangs**
   at that command until the obstruction clears (not a skip) — a full
   control-lock freeze if the hero is the target. The same freeze class
   applies to Move-All/jump-landing targeting a currently-hidden
-  (appearance-condition-unmet) map event.
+  (appearance-condition-unmet) map event. Verified against current code:
+  `Game::MoveRoute#step` retries a blocked move on a non-skippable route
+  and steps past it on a skippable one; a blocked jump landing behaves
+  the same way.
 - ✅ **"Through Mode: Begin" without a matching "End" leaves the character
   *permanently* able to pass through walls — including across an unrelated
   event's page change**, which used to silently turn it back off.
@@ -25318,7 +25330,7 @@ not yet verified:
   confirming it already passed before any code changed, the Through Mode one
   confirmed to fail against the pre-fix code (stuck at the tile the route
   left it on) before the fix.
-- Moving a **map event** (not the hero) via Set Move Route bypasses that
+- ✅ Moving a **map event** (not the hero) via Set Move Route bypasses that
   event's own occupied-tile membership tests the normal way a page-driven
   move does — no distinct finding beyond what's already covered by the
   priority-type/collision work.
@@ -28947,7 +28959,7 @@ not yet verified:
   dismissed, and that the racing Parallel Process never wins Game Over
   afterward), confirmed to fail against the pre-fix code (the recovery not
   yet applied one frame later) before the fix.
-- A **map event with Parallel Process trigger** executing "Set Vehicle
+- ✅ A **map event with Parallel Process trigger** executing "Set Vehicle
   Location" **crashes RPG_RT** with a module-address access-violation
   error; the identical command from any other trigger type, or from a
   Parallel-Process **common** event, does not crash. (An authentic engine
@@ -32931,7 +32943,7 @@ codebase yet):
   unless this project ever ships or tests against the stock RTP bitmaps
   directly.
 - ✅ **デフォ戦botまとめ triage pass (2026-12-24)** — the dump was re-fetched and read item by item against the current code; the overwhelming majority is already implemented and pinned (hit-rate agility term and its 95/90 caps, party-wipe as unrecoverable do-nothing states, `incapacitated?`/`enemy_active?` asymmetry, state-probability equipment minimum, shake-off by physical rate, forced restrictions overriding enemy patterns, empty-troop turn-0 events, unclamped stat-mod shadow totals, and the stat-mod/ability-change modelling flagged in the entry below). This pass only adds two pins for claims that were implemented but unpinned: the 80%-base hit cap and the fully-Stoned party wipe (with a 50% auto-release control). One claim is left as an open lead rather than changed: the dump's state-probability table (HP+state rolls at hit% × hit% × susceptibility, HP+MP+state at 96% × hit% × susceptibility) implies a state roll gated on a damage roll hitting, whereas `apply_skill_hit` rolls infliction independently of the HP/MP rolls, ported from a reference implementation. The wiki is fan trivia and the reference is likewise unconfirmed against genuine RPG_RT; a wine capture on a hit%-gated fixture would settle it.
-- 🚧 `2000/デフォ戦/デフォ戦botまとめ` is a large (~140-item), fine-grained
+- ✅ `2000/デフォ戦/デフォ戦botまとめ` is a large (~140-item), fine-grained
   community trivia dump for default-battle-system fidelity, sourced from
   the `@2000_battle_bot` Twitter account — worth a dedicated read-through
   once battle-system work resumes rather than transcribing it piecemeal
