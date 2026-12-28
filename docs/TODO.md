@@ -27142,6 +27142,14 @@ not yet verified:
   (`expected 1, got 0`) before the fix.
 
 **Battle system (default)**
+- ✅ **Default-battle Item menu re-swept again (eighth pass).** The
+  item row's own fields against the invoked skill's: `battle_usable?`
+  defers any `use_skill` flag (medicine / switch included) to
+  `#battle_skill?`, `battle_item_command` honours an RPG2003
+  `class_set` restriction under by-Class, cancelling a plain item
+  list / ally target returns where it should, and
+  `#battle_animation_id` prefers the skill row when an entry carries
+  both ids. No behaviour change.
 - ✅ **Default-battle Item menu re-swept again (seventh pass).**
   Skill-invoking item dispatch by the invoked skill, not the item
   row: an item-scope-1 row invoking an enemy-scope skill still prompts
