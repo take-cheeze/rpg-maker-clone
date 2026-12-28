@@ -27142,6 +27142,14 @@ not yet verified:
   (`expected 1, got 0`) before the fix.
 
 **Battle system (default)**
+- ✅ **Default-battle Item menu re-swept again (seventh pass).**
+  Skill-invoking item dispatch by the invoked skill, not the item
+  row: an item-scope-1 row invoking an enemy-scope skill still prompts
+  for an enemy, cancelling that prompt returns unspent to the item
+  list, a `use_skill` accessory invoking an ally-scope heal applies
+  the Death-cure picker gate, and a type-9 special item defers to
+  `#battle_skill?` for Escape/Teleport/field-only switch skills.
+  No behaviour change.
 - ✅ **Default-battle Item menu re-swept again (sixth pass).** A plain
   (non-revive) medicine aimed at, or volleyed over, a downed ally: the
   picker's whole-roster offer and the Item target's always-valid rule

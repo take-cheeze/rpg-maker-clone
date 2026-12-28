@@ -9496,6 +9496,32 @@ check 'a use_skill equipment item invoking an Escape or Teleport skill is ' \
   ok st.party.battle_usable?(13), 'an ordinary attack skill still is'
 end
 
+check 'a special item defers to battle_skill? for its invoked skill too' do
+  # The type-9 half of the use_skill check above: #battle_usable?'s
+  # ITEM_SPECIAL case runs the same #battle_skill? gate, so Escape /
+  # Teleport skills and field-occasion-only switch skills are greyed
+  # out, while ordinary and battle-occasion switch skills stay usable.
+  skills = { 8 => fake_skill(name: 'Escape', type: Game::Party::SKILL_ESCAPE, scope: 2),
+             9 => fake_skill(name: 'Warp', type: Game::Party::SKILL_TELEPORT, scope: 2),
+             10 => fake_skill(name: 'Field Alarm', type: Game::Party::SKILL_SWITCH,
+                              scope: 2, switch_id: 23, occ_battle: false),
+             11 => fake_skill(name: 'Alarm', type: Game::Party::SKILL_SWITCH,
+                              scope: 2, switch_id: 22, occ_battle: true),
+             12 => fake_skill(name: 'Slash', scope: 0, hp: true, power: 20) }
+  items = { 13 => fake_item(type: 9, skill_id: 8, name: 'Escape Scroll'),
+            14 => fake_item(type: 9, skill_id: 9, name: 'Warp Scroll'),
+            15 => fake_item(type: 9, skill_id: 10, name: 'Field Alarm Scroll'),
+            16 => fake_item(type: 9, skill_id: 11, name: 'Alarm Scroll'),
+            17 => fake_item(type: 9, skill_id: 12, name: 'Slash Scroll') }
+  st = skill_party(skills, items)
+  items.each_key { |id| st.party.gain_item(id, 1) }
+  ok !st.party.battle_usable?(13), 'an Escape skill is never battle-usable'
+  ok !st.party.battle_usable?(14), 'a Teleport skill is never battle-usable'
+  ok !st.party.battle_usable?(15), 'a field-occasion-only switch skill is not battle-usable'
+  ok st.party.battle_usable?(16), 'a battle-occasion switch skill is battle-usable'
+  ok st.party.battle_usable?(17), 'an ordinary attack skill still is'
+end
+
 check 'a field heal skill restores HP by the RPG2000 formula and spends SP' do
   # effect = power 20 + physical_rate 0 * atk/20 + magical_rate 40 * spirit 12 /40
   #        = 20 + 0 + 12 = 32

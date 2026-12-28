@@ -14012,6 +14012,79 @@ check 'Enemy Encounter scene: a special item invoking an enemy-scope skill ' \
   ok entry[:item_id] == BattleSkillItemParty::BOMB_ID, "the log entry carries the item's id"
 end
 
+# The same bomb, but its database row carries item scope 1 (whole party):
+# #drive_battle_item resolves a skill-invoking item by the invoked
+# skill's scope before it ever looks at the item's own scope, so the
+# enemy-scope skill still prompts for an enemy instead of queuing an
+# all-party volley.
+class BattleScopedBombParty < BattleSkillItemParty
+  def db_item(id)
+    return OpenStruct.new(name: 'Fire Bomb', type: Game::Party::ITEM_SPECIAL,
+                          scope: 1, skill_id: 2) if id == BOMB_ID
+
+    super
+  end
+end
+
+check 'Enemy Encounter scene: a skill-invoking item routes by its skill\'s ' \
+      'scope, not the item row\'s scope' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleScopedBombParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  press_key(scene, RGSS::Input::RIGHT) # Potion (id 5) -> Fire Bomb (id 7)
+  press_key(scene, RGSS::Input::C)    # choose the scope-1 item row
+  eq :target, ui.phase, 'the enemy-scope skill prompts for an enemy, not an all-party volley'
+
+  foe_hp = ui.foes.first.hp
+  press_key(scene, RGSS::Input::C)    # confirm the first foe
+  eq :animate, ui.phase
+  scene.update                        # the Hero's action lands
+  eq 25, foe_hp - ui.foes.first.hp, 'the skill\'s real damage landed'
+  eq 10, ui.allies.first.mp, 'the caster\'s own MP is untouched -- the item paid'
+end
+
+# Backing out of the enemy-target prompt opened by an item-invoked skill
+# returns to the item list (the pending item is still queued), not to the
+# command menu the way backing out of a plain Attack does, and spends
+# nothing.
+check 'Enemy Encounter scene: cancelling an item-invoked enemy target ' \
+      'returns to the item list, unspent' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleSkillItemParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  press_key(scene, RGSS::Input::RIGHT) # Potion (id 5) -> Fire Bomb (id 7)
+  press_key(scene, RGSS::Input::C)    # choose it -> enemy target
+  eq :target, ui.phase
+
+  press_key(scene, RGSS::Input::B)    # back out of the target prompt
+  eq :item, ui.phase, 'back to the item list, not the command menu'
+  ok ui.item_win, 'the item list is still on screen'
+  eq 2, st.party.item_count(BattleSkillItemParty::BOMB_ID), 'nothing spent by backing out'
+
+  press_key(scene, RGSS::Input::C)    # re-choose the same row
+  eq :target, ui.phase, 'the pending item can be dispatched again'
+  press_key(scene, RGSS::Input::C)    # confirm the first foe
+  eq :animate, ui.phase
+end
+
 # Special items invoking self / all-enemy / all-ally skills -- the three
 # scopes the enemy-scope bomb check above does not cover. Dispatch is by
 # the invoked skill's scope, exactly as for an ordinary Skill cast, and
@@ -14179,6 +14252,72 @@ check 'Enemy Encounter scene: a use_skill weapon routes to enemy target ' \
   eq 10, ui.allies.first.mp, 'the caster\'s own MP is untouched -- the item paid, not the caster'
   ok ui.battle.log.first[:item_id] == BattleUseSkillItemParty::RUNE_ID,
      "the log entry carries the weapon's id"
+end
+
+# A use_skill accessory invoking an ally-scope heal -- the equipment half
+# of the Death-cure gate BattleSkillItemAllyParty pins for a special
+# item: with a KO'd second member, the picker offers only the living,
+# and the cast is free of SP like every item-invoked skill.
+class BattleUseSkillAllyParty < BattleMagicParty
+  HEAL_CHARM_ID = 6
+
+  def initialize
+    super(hurt: true)
+    @actors = [@hero, BattleStubActor.new(id: 2, name: 'Fallen', hp: 0, states: [1])]
+    @items[HEAL_CHARM_ID] = 1
+  end
+
+  def db_item(id)
+    return OpenStruct.new(name: 'Heal Charm', type: 5, use_skill: true, skill_id: 3) if id == HEAL_CHARM_ID
+
+    super
+  end
+
+  def skill_invoking_item?(it)
+    it.respond_to?(:type) && (1..5).cover?(it.type) && it.use_skill
+  end
+
+  def db_skill(id)
+    return OpenStruct.new(name: 'Heal', scope: 3) if id == 3
+
+    super
+  end
+
+  def battle_skill_command(sk, _caster, _target, free: false)
+    return { cost: free ? 0 : 5, hp: 20, mp: 0 } if sk.respond_to?(:name) && sk.name == 'Heal'
+
+    super(sk, _caster, _target, free: free)
+  end
+end
+
+check 'Enemy Encounter scene: a use_skill accessory invoking an ally-scope ' \
+      'heal offers only living allies, free of SP' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleUseSkillAllyParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  press_key(scene, RGSS::Input::RIGHT) # Potion (id 5) -> Heal Charm (id 6)
+  press_key(scene, RGSS::Input::C)    # choose it -> ally target
+  eq :ally_target, ui.phase
+  battle = scene.instance_variable_get(:@battle)
+  eq ['Hero'], battle.send(:battle_ally_targets).map(&:name),
+     'a heal skill via accessory does not offer the KO\'d ally -- it would fizzle'
+
+  press_key(scene, RGSS::Input::C)    # confirm on the Hero
+  eq :animate, ui.phase
+  cmd = ui.battle.allies.first.command
+  eq BattleUseSkillAllyParty::HEAL_CHARM_ID, cmd[:item_id], 'the accessory pays, not SP'
+  eq 0, cmd[:cost], 'free: the item took the place of the SP cost'
+  eq ui.allies.first, cmd[:target]
+  eq 10, ui.allies.first.mp, 'the caster\'s own MP is untouched'
 end
 
 # A special item invoking a Switch-type, self-scope skill: the item pays
