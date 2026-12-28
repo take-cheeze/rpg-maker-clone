@@ -100,8 +100,8 @@ const CachedGlyph& rasterize_glyph(const FontFace& f,
                                    uint32_t cp,
                                    float scale_x,
                                    float scale_y) {
-  const GlyphKey key{cp, static_cast<int>(std::lround(scale_x * 10000.0f)),
-                     static_cast<int>(std::lround(scale_y * 10000.0f))};
+  const GlyphKey key{cp, static_cast<int>(::lround(scale_x * 10000.0f)),
+                     static_cast<int>(::lround(scale_y * 10000.0f))};
   const auto it = f.glyph_cache.find(key);
   if (it != f.glyph_cache.end())
     return it->second;
@@ -424,9 +424,9 @@ void measure_font_box(const FontFace& f,
   float scale = 0;
   double asc = 0, desc = 0;
   font_vmetrics(f, px, scale, asc, desc);
-  width = static_cast<int>(
-      std::lround(measure_font_width(f, s, px, pgothic, widen)));
-  height = static_cast<int>(std::lround(asc - desc));
+  width =
+      static_cast<int>(::lround(measure_font_width(f, s, px, pgothic, widen)));
+  height = static_cast<int>(::lround(asc - desc));
 }
 
 bool smoke_test_font(const std::string& in,
