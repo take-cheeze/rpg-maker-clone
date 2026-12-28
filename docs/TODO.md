@@ -34068,29 +34068,23 @@ codebase yet):
   two-weapon-slot vehicle instead so they stay independent of this finding
   — all three confirmed to fail against the pre-fix code. See
   `changelog.d/dual-attack-does-not-double-solo.fixed.md`.
-- **Follow-up (2026-09-05), by an actual wine capture: the `#double_hand?`
-  two-weapon combined-damage question above is muddied further, not
-  settled, by a second attempt with different parameters.** Two custom,
-  non-`dual_attack`, 100%-hit weapons (atk_points1 100 each, deliberately
-  identical to the original real-weapon capture so a "combine both
-  weapons' atk into one swing" reading predicts roughly double a solo
-  swing's own damage) equipped double_hand against a passive enemy whose
-  HP was set to exactly 75 — comfortably above a solo/unboosted swing's own
-  top end (a 100-atk, 0-defence swing varies roughly 30-70) but below a
-  doubled-atk swing's own bottom end (roughly 60-140) — survived that first
-  swing outright. That single result leans toward "no boost" (a doubled
-  swing would have killed it about four times in five), the opposite lean
-  from the original identical-weapon capture's own higher (48 vs a lone
-  swing's own 19) total. Neither capture is more than one data point.
-  Re-entering a second battle in the same wine session to gather more (the
-  same fixture, walking back onto the encounter tile right after the first
-  fight ended) hung indefinitely on the battle-transition screen and then
-  exited with no crash trace — this session's own established "re-
-  triggering an encounter mid-session is unreliable under wine" finding
-  recurring, not a new data point about the damage formula itself. The
-  existing two-weapon `strike_count` branch remains untouched pending
-  further wine work — if anything, less settled now than before this
-  follow-up. See `Game::Actor#strike_count`'s own updated citation.
+- ✅ **Follow-up (2026-12-28), by matched wine captures: a `#double_hand?`
+  two-weapon basic Attack swings once per weapon, each swing rolling its
+  own weapon's hit and dealing its own weapon's damage, but only the first
+  landed swing applies damage.** A hit-100/atk-28 weapon paired with a
+  hit-0/atk-100 weapon dealt a single 35 (the atk-28 band, the hit-0 swing
+  silent); swapped, the landed swing crit for 123 — exactly 3× the atk-28
+  weapon's 41 base, not the atk-100 weapon's ~77 — and two hit-100/atk-28
+  weapons logged two animations but one single-swing-band line. So
+  RPG2000 does not merge hit chances or attack across weapons (the
+  `merged max` reading `Actor#swing_weapon_data` previously gated to
+  RPG2003 only); `Battle#swing` now hands each swing its own weapon's data
+  and suppresses later landed swings. The 2026-09-05 captures above stay
+  consistent: a single damage line from the first landed swing. Still
+  open: whether a `dual_attack` weapon's own double count behaves the same
+  way (one sample each), and genuine RPG2000 damage variance, which is
+  much wider than this engine's `NORMAL_ATTACK_VARIANCE`. See
+  `changelog.d/rpg2k-dual-wield-per-swing.fixed.md`.
 - ✅ **Follow-up (2026-09-05), by an actual wine capture: an enemy's own
   二段攻撃 basic action (`BASIC_DUAL_ATTACK`) really does swing twice at the
   same target, confirming `Game::Battle#enemy_basic_action`'s own citation
