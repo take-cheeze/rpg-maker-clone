@@ -14383,6 +14383,62 @@ check 'Enemy Encounter scene: an all-party item plays ItemUse once for the volle
      'ItemUse plays once for the whole volley, not once per member'
 end
 
+# A plain (non-ko_only) scope-1 medicine over a roster with a KO'd member:
+# the volley is queued on the whole roster -- apply_pending_item_all gets
+# @ui.allies, dead included -- but the downed member gains no HP from it,
+# and the one item is consumed once for the whole volley. The ko_only
+# volleys above pin the revive half; this pins the plain half end to end.
+class BattlePartyMedicineParty < BattleMagicParty
+  PARTY_POTION_ID = 9
+
+  def initialize
+    super(hurt: true)
+    @actors = [@hero, BattleStubActor.new(id: 2, name: 'Fallen', hp: 0, states: [1])]
+    @items[PARTY_POTION_ID] = 1
+  end
+
+  def db_item(id)
+    return OpenStruct.new(name: 'Party Potion', type: Game::Party::ITEM_MEDICINE,
+                          scope: 1) if id == PARTY_POTION_ID
+
+    super
+  end
+end
+
+check 'Enemy Encounter scene: a plain all-party medicine volleys the whole ' \
+      'roster, heals only the living, and is consumed once' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattlePartyMedicineParty.new)
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  press_key(scene, RGSS::Input::RIGHT) # Potion (id 5) -> Party Potion (id 9)
+  press_key(scene, RGSS::Input::C)     # scope 1: no target prompt, round animates
+  eq :animate, ui.phase, 'the all-party item queued straight through'
+
+  cmd = ui.battle.allies.first.command
+  ok cmd[:all], 'queued as a volley'
+  eq 2, cmd[:targets].length, 'the volley covers the whole roster, downed member included'
+
+  120.times do
+    scene.update
+    break if ui.battle.log.length >= 2
+  end
+  eq 2, ui.battle.log.length, 'both members of the volley landed'
+  eq 120, ui.allies.first.hp, 'the living Hero heals by the item\'s 20'
+  eq 0, ui.allies[1].hp, 'the downed member gains no HP from a plain heal'
+  ok ui.allies[1].dead?, 'and stays down'
+  eq 0, st.party.item_count(BattlePartyMedicineParty::PARTY_POTION_ID),
+     'one item consumed for the whole volley'
+end
+
 # A party with a KO'd second member, carrying two ally-scope special items:
 # a plain heal (no Death cure) and a Death-curing revive. #battle_ally_
 # targets' whole-roster rule for items exists for medicines (a 蘇生専用
@@ -15447,6 +15503,38 @@ check "Enemy Encounter scene: a downed ally is offered as a Battle Item target, 
   eq :animate, ui.phase
   eq ui.allies[1], ui.allies[0].command[:target],
      'the queued Item command targets the downed ally, not just the living one'
+end
+
+# The landing half of the check above: a plain (non-revive) medicine aimed
+# at a downed ally resolves -- the picker offered the corpse and an Item
+# target is always valid -- but heals nothing, and the Potion is still
+# spent when it lands. Game::Battle's was-dead HP gate is pinned in
+# rpg2k_logic_check; this pins that the scene path reaches it.
+check "Enemy Encounter scene: a plain Potion landing on a downed ally heals nothing, and is spent" do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = battle_event_commands(ic)
+  scene = new_scene({ 1 => event(2, 2, auto) })
+  st = scene.instance_variable_get(:@state)
+  st.instance_variable_set(:@party, BattleDownedAllyParty.new(hurt: true))
+  ui = battle_to_command(scene)
+
+  press_key(scene, RGSS::Input::DOWN) # Attack -> Skill
+  press_key(scene, RGSS::Input::DOWN) # Skill -> Defend
+  press_key(scene, RGSS::Input::DOWN) # Defend -> Item
+  press_key(scene, RGSS::Input::C)    # open the item list
+  press_key(scene, RGSS::Input::C)    # choose the Potion -> ally target
+  press_key(scene, RGSS::Input::DOWN) # Hero -> the downed ally
+  press_key(scene, RGSS::Input::C)    # confirm on the downed ally
+  eq :animate, ui.phase
+
+  scene.update # the Hero's action lands
+  entry = ui.battle.log.first
+  eq 5, entry[:item_id], 'the landed entry carries the Potion'
+  eq 0, entry[:recover_hp], 'no HP lands on a downed ally a plain Potion does not revive'
+  eq 0, ui.allies[1].hp, 'the downed ally stays at 0 HP'
+  ok ui.allies[1].dead?, 'and stays down'
+  eq 1, st.party.item_count(5), 'one Potion is spent when it lands'
 end
 
 # A downed second actor, with skill 1 an ally-scope skill that cures Death

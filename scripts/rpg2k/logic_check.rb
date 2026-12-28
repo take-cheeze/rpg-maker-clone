@@ -15498,6 +15498,30 @@ check 'battle: an all-party ko_only item cures only the downed targets, per-targ
   ok a1.state?(3), 'the living ally keeps its status -- ko_only touches only the downed'
 end
 
+check 'battle: a plain all-party item volleys over a downed ally without reviving it' do
+  # The non-ko_only mirror of the check above: #apply_command_all keeps
+  # dead targets for an Item (kind :item is always valid), but the
+  # was-dead gates in #apply_skill_hit still apply -- the living member
+  # heals, the downed one gains no HP and cures nothing, and both hits
+  # still surface (the first alone carrying item_id for consumption).
+  healer = combatant('Healer', 0, 0, 20, 100)        # acts first
+  a1 = combatant('A1', 0, 0, 5, 100); a1.hp = 40
+  a2 = combatant('A2', 0, 0, 5, 100); a2.hp = 0; a2.states = [Game::States::DEATH_ID]
+  b = Game::Battle.new([healer, a1, a2], [combatant('Foe', 0, 0, 1, 1)], Game::Rng.new(1))
+  b.command_item_all(healer,
+                     [{ target: a1, hp: 30 }, { target: a2, hp: 30 }],
+                     item_id: 5, name: 'Party Potion')
+  b.begin_round
+  e1 = b.step_action
+  e2 = b.step_action
+  eq 70, a1.hp, 'the living ally heals'
+  eq 0, a2.hp, 'no HP lands on a downed ally the item does not revive'
+  ok a2.dead?, 'the downed ally is not stood up by a plain heal'
+  eq [], e2[:cured], 'and no status is cured off it'
+  eq 5, e1[:item_id], 'the first hit consumes the item'
+  eq nil, e2[:item_id], 'the rest do not -- one item for the whole volley'
+end
+
 check 'battle: a Death-curing skill revives an ally KO\'d by a basic attack' do
   # A KO by damage never went through Actor#knock_out! -- Battle's own
   # knockout reset cleared stat mods/attr ranks but never added the Death
@@ -18011,6 +18035,27 @@ check 'Battle command_item does not restore MP on a downed ally it does ' \
   ok e[:recover]
   eq 0, downed.mp, 'MP is not restored on a target this hit does not revive'
   ok downed.dead?
+end
+
+check 'Battle command_item does not restore HP on a downed ally it does ' \
+      'not also revive' do
+  # The HP half of the was-dead gates the MP and cure checks above pin:
+  # the item still resolves (kind :item is always valid) and its id rides
+  # the entry for consumption, but no heal lands on a corpse.
+  user = combatant('User', 0, 0, 20, 100)
+  downed = combatant('Downed', 0, 0, 5, 100)
+  downed.hp = 0
+  downed.states = [Game::States::DEATH_ID]
+  foe = combatant('Foe', 0, 0, 1, 100)
+  b = Game::Battle.new([user, downed], [foe], Game::Rng.new(1))
+  b.command_item(user, downed, item_id: 5, name: 'Potion', hp: 30)
+  b.begin_round
+  e = b.step_action
+  ok e[:recover], 'the item still resolves -- an Item target is always valid, dead or alive'
+  eq 0, downed.hp, 'HP is not restored on a target this hit does not revive'
+  eq 0, e[:recover_hp]
+  ok downed.dead?
+  eq 5, e[:item_id], 'the item is still consumed when it lands'
 end
 
 check 'Battle command_item restores HP and tags the entry for bag consumption' do
