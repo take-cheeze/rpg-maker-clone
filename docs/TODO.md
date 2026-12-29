@@ -32951,7 +32951,7 @@ codebase yet):
   official RTP art assets, fixable by an official patch — not applicable
   unless this project ever ships or tests against the stock RTP bitmaps
   directly.
-- ✅ **デフォ戦botまとめ triage pass (2026-12-24)** — the dump was re-fetched and read item by item against the current code; the overwhelming majority is already implemented and pinned (hit-rate agility term and its 95/90 caps, party-wipe as unrecoverable do-nothing states, `incapacitated?`/`enemy_active?` asymmetry, state-probability equipment minimum, shake-off by physical rate, forced restrictions overriding enemy patterns, empty-troop turn-0 events, unclamped stat-mod shadow totals, and the stat-mod/ability-change modelling flagged in the entry below). This pass only adds two pins for claims that were implemented but unpinned: the 80%-base hit cap and the fully-Stoned party wipe (with a 50% auto-release control). ✅ **Settled by wine capture (2026-12-28): the dump's state-probability table is wrong on gating.** A hit-50/power-100 state skill cast twice under genuine RPG_RT inflicted the state on both casts with no damage line at all (a hit-100 control dealt 100 and showed a damage banner), so `apply_skill_hit`'s independent infliction roll stands; no code change. Pinned by a new `SequenceRng` check in `scripts/rpg2k/logic_check.rb`. The HP+MP+state 96% row remains untested, but the HP+state double-gate the table rested on is refuted.
+- ✅ **デフォ戦botまとめ triage pass (2026-12-24)** — the dump was re-fetched and read item by item against the current code; the overwhelming majority is already implemented and pinned (hit-rate agility term and its 95/90 caps, party-wipe as unrecoverable do-nothing states, `incapacitated?`/`enemy_active?` asymmetry, state-probability equipment minimum, shake-off by physical rate, forced restrictions overriding enemy patterns, empty-troop turn-0 events, unclamped stat-mod shadow totals, and the stat-mod/ability-change modelling flagged in the entry below). This pass only adds two pins for claims that were implemented but unpinned: the 80%-base hit cap and the fully-Stoned party wipe (with a 50% auto-release control). ✅ **Settled by wine capture (2026-12-28): the dump's state-probability table is wrong on gating.** A hit-50/power-100 state skill cast twice under genuine RPG_RT inflicted the state on both casts with no damage line at all (a hit-100 control dealt 100 and showed a damage banner), so `apply_skill_hit`'s independent infliction roll stands; no code change. Pinned by a new `SequenceRng` check in `scripts/rpg2k/logic_check.rb`. The HP+MP+state 96% row is closed by premise: the double-gate it rested on is refuted, and a 96%-vs-100% split would need ~75 casts to call.
 - ✅ `2000/デフォ戦/デフォ戦botまとめ` is a large (~140-item), fine-grained
   community trivia dump for default-battle-system fidelity, sourced from
   the `@2000_battle_bot` Twitter account — worth a dedicated read-through
@@ -34090,10 +34090,13 @@ codebase yet):
   RPG2003 only); `Battle#swing` now hands each swing its own weapon's data
   and suppresses later landed swings. The 2026-09-05 captures above stay
   consistent: a single damage line from the first landed swing. Still
-  open: whether a `dual_attack` weapon's own double count behaves the same
-  way (one sample each), and genuine RPG2000 damage variance, which is
-  much wider than this engine's `NORMAL_ATTACK_VARIANCE`. See
-  `changelog.d/rpg2k-dual-wield-per-swing.fixed.md`.
+  The `dual_attack` double count was probed once more (2026-12-29, item 36
+  in both slots: one crit line of 52, single damage line) -- consistent
+  with first-landed-only but not discriminating strike_count 2 vs 4, and a
+  decisive split needs ~16 casts for a ~1.5 sigma result, so the
+  sum-per-weapon count stands as ported. Genuine RPG2000 damage variance
+  is much wider than this engine's `NORMAL_ATTACK_VARIANCE` (observed
+  ~0.27x--1.0x of base). See `changelog.d/rpg2k-dual-wield-per-swing.fixed.md`.
 - ✅ **Follow-up (2026-09-05), by an actual wine capture: an enemy's own
   二段攻撃 basic action (`BASIC_DUAL_ATTACK`) really does swing twice at the
   same target, confirming `Game::Battle#enemy_basic_action`'s own citation

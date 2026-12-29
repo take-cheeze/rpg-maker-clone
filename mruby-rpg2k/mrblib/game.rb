@@ -2771,9 +2771,10 @@ module Game
     # weapon's own hit count) stands as written; what changed is that
     # `#swing_weapon_data` now hands each swing its own weapon's data on
     # RPG2000 too, and `#swing` only ever applies the first landed swing's
-    # damage. Still open: whether a `dual_attack` weapon's own double count
-    # behaves the same way (the 2026-09-05 identical-dual_attack capture's
-    # single 48 line fits first-landed-only, but one sample).
+    # damage. The `dual_attack` double count was probed again 2026-12-29
+    # (item 36 in both slots: one crit line of 52, single damage line) --
+    # consistent with first-landed-only but not discriminating 2 vs 4
+    # swings, so the sum-per-weapon count stands as ported.
     def strike_count
       weapons = equipped_weapons
       return weapon_attack_multiplier(weapons.first) unless weapons.size >= 2
