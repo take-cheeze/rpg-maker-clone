@@ -8111,7 +8111,7 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
       }
       // Mutate the existing _zobjs Array in place so closed-world builds with
       // final constants (nfcxx) never redefine RGSS::_zobjs.
-      mrb_ary_clear(M, objs);
+      mrb_funcall_argv(M, objs, MRB_SYM(clear), 0, nullptr);
       for (mrb_int i = 0; i < ary_size(live); ++i)
         mrb_ary_push(M, objs, ary_items(live)[i]);
       for (const auto& group : by_parent)
