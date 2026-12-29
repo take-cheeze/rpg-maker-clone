@@ -8,5 +8,9 @@
   compact `mrbbc_garms` parsing in `scripts/mrbbc-used-builtins.rb`
   (`nfcxx#3249`).
 - **Desktop/wasm `mrbbc` lowering** (`scripts/mrbbc/desktop.rb`) passes
-  `--no-closed-consts` until desktop/wasm carry a `--closed-host`/
-  `--closed-native` manifest (Wio keeps `--closed-consts` enabled explicitly).
+  `--no-closed-consts` and `--no-const-final` until desktop/wasm carry a
+  `--closed-host`/`--closed-native` manifest (Wio keeps both enabled
+  explicitly).
+- **RGSS z-order cache** (`mruby-rgss/src/lib.cxx`) mutates `RGSS::_zobjs` in
+  place instead of reassigning the constant, fixing Wio's `FrozenError: can't
+  redefine constant RGSS::_zobjs: constants are final`.

@@ -268,8 +268,9 @@ word = WASM ? %w[--value=4 --pointer=4] : %w[--value=8 --pointer=8]
 WASM_LOWER_FLAGS = '--no-ver-loops --no-ver-regions --no-ic --no-enter-inline --no-rt-direct --shared-dispatch ' \
                    '--flat-dispatch --no-flt-inline --no-mul-inline --no-recv-guards'
 closed_flags = Shellwords.split(ENV.fetch('RPGMAKER_MRBBC_LOWER_FLAGS', WASM ? WASM_LOWER_FLAGS : ''))
-# Desktop and wasm have no --closed-host/--closed-native manifest yet; nfcxx defaults closed_consts on.
+# Desktop and wasm have no --closed-host/--closed-native manifest yet; nfcxx defaults closed_consts and const_final on.
 closed_flags << '--no-closed-consts' unless closed_flags.include?('--closed-consts') || closed_flags.include?('--no-closed-consts')
+closed_flags << '--no-const-final' unless closed_flags.include?('--no-const-final')
 if closed_flags.any? { |f| f.start_with?('--prune-uncalled') }
   # the names C code may call by name: the string literals and MRB_SYM names of every source this archive and the app compile
   csrc = (presym_dirs + [COMPAT, RT]).flat_map { |d| Dir["#{d}/**/*.{c,cc,cpp,cxx,h,hxx}"] }.map { |f| File.read(f) }.join("\n")
