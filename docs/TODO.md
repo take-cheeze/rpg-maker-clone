@@ -3961,6 +3961,17 @@ The work below is roughly ordered by the critical path to a walkable game
   stretch 1 / font 2 wrote 22 = 1 / 23 = 2, stretch 0 omitted field 22;
   the writer now persists the stretch flag (`State#wallpaper_type`, from
   `cmd.param(0)`) with the same omit-at-default elision as font.
+  **Follow-up (2026-12-29, wine capture): an auto-start event whose
+  command list ends on a scene-switching command never fires** -- a lone
+  Enemy Encounter (10710) or Open Save Menu (11910) autostart never opens
+  its battle/menu on map entry (and walking does not wake it), while the
+  same command followed by any trailing command -- even a no-op Comment
+  (12410) -- fires normally. `Scene::Map#start_autostart` now drops such
+  events (marked started, never retried); other scene switches (Teleport,
+  Open Load Menu, Game Over) are untested. Pinned by a new
+  `scripts/rpg2k/scene_check.rb` check; the five pre-existing
+  single-command encounter checks gained a trailing Comment.
+
   ✅ **Follow-up (cycle #154, 2026-08-25): picked up cycle #153's own
   closing aside -- the EasyRPG-mislabeled "confirmed against RPG_RT's live
   source: `Scene_Save::...` (`src/scene_save.cpp`)" comments on
