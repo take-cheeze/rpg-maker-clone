@@ -163,6 +163,7 @@ if (failures.length) {
   console.log(`browser-smoke: FAIL ${basename(opt.zip)}:\n  ${failures.join('\n  ')}\n--- the page's log (tail) ---`);
   console.log(log.split('\n').slice(-40).join('\n'));
   finish(1);
+} else {
+  console.log(`browser-smoke: PASS ${basename(opt.zip)}`);
+  finish(0);
 }
-console.log(`browser-smoke: PASS ${basename(opt.zip)}`);
-finish(0);
