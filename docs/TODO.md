@@ -3948,14 +3948,19 @@ The work below is roughly ordered by the critical path to a walkable game
   as written, 11/22 are absent as written (never written), and field 75
   (`current_bgm`) was found wrongly omitted when no BGM was current -- it is
   always present, "(OFF)" when idle, like 76-78; fixed. Still open: field
-  33 (`variable_size`) at zero variables (field 31 elides at zero, but the
-  zero-variable case needs a genuine save taken before any variable is
-  touched), and field 22 (`wallpaper_type`) settled by wine capture
-  (2026-12-29): Change System Graphics writes field 22 (the stretch flag)
-  only when nonzero -- stretch 1 / font 2 wrote 22 = 1 / 23 = 2, stretch 0
-  omitted field 22. The writer now persists the stretch flag
-  (`State#wallpaper_type`, from `cmd.param(0)`) with the same
-  omit-at-default elision as font.
+  33 (`variable_size`) and field 22 (`wallpaper_type`) both settled by
+  wine capture (2026-12-29): stripping fields 33/34 from a genuine
+  Save01 and re-saving through genuine RPG_RT (via an autostart Open
+  Save Menu) wrote 33 = 98 with a 98-entry array, even though no
+  variable was touched -- the size is the highest variable id the game's
+  events reference, never omitted and never 0; the writer's
+  max-touched-id sizing is byte-divergent only for a fresh game before
+  the first variable is set, and load+re-save is stable (id 98 is
+  nonzero in both saves), so no event scan was added. Change System
+  Graphics writes field 22 (the stretch flag) only when nonzero --
+  stretch 1 / font 2 wrote 22 = 1 / 23 = 2, stretch 0 omitted field 22;
+  the writer now persists the stretch flag (`State#wallpaper_type`, from
+  `cmd.param(0)`) with the same omit-at-default elision as font.
   ✅ **Follow-up (cycle #154, 2026-08-25): picked up cycle #153's own
   closing aside -- the EasyRPG-mislabeled "confirmed against RPG_RT's live
   source: `Scene_Save::...` (`src/scene_save.cpp`)" comments on
@@ -32955,7 +32960,7 @@ codebase yet):
   official RTP art assets, fixable by an official patch — not applicable
   unless this project ever ships or tests against the stock RTP bitmaps
   directly.
-- ✅ **デフォ戦botまとめ triage pass (2026-12-24)** — the dump was re-fetched and read item by item against the current code; the overwhelming majority is already implemented and pinned (hit-rate agility term and its 95/90 caps, party-wipe as unrecoverable do-nothing states, `incapacitated?`/`enemy_active?` asymmetry, state-probability equipment minimum, shake-off by physical rate, forced restrictions overriding enemy patterns, empty-troop turn-0 events, unclamped stat-mod shadow totals, and the stat-mod/ability-change modelling flagged in the entry below). This pass only adds two pins for claims that were implemented but unpinned: the 80%-base hit cap and the fully-Stoned party wipe (with a 50% auto-release control). ✅ **Settled by wine capture (2026-12-28): the dump's state-probability table is wrong on gating.** A hit-50/power-100 state skill cast twice under genuine RPG_RT inflicted the state on both casts with no damage line at all (a hit-100 control dealt 100 and showed a damage banner), so `apply_skill_hit`'s independent infliction roll stands; no code change. Pinned by a new `SequenceRng` check in `scripts/rpg2k/logic_check.rb`. The HP+MP+state 96% row remains untested, but the HP+state double-gate the table rested on is refuted.
+- ✅ **デフォ戦botまとめ triage pass (2026-12-24)** — the dump was re-fetched and read item by item against the current code; the overwhelming majority is already implemented and pinned (hit-rate agility term and its 95/90 caps, party-wipe as unrecoverable do-nothing states, `incapacitated?`/`enemy_active?` asymmetry, state-probability equipment minimum, shake-off by physical rate, forced restrictions overriding enemy patterns, empty-troop turn-0 events, unclamped stat-mod shadow totals, and the stat-mod/ability-change modelling flagged in the entry below). This pass only adds two pins for claims that were implemented but unpinned: the 80%-base hit cap and the fully-Stoned party wipe (with a 50% auto-release control). ✅ **Settled by wine capture (2026-12-28): the dump's state-probability table is wrong on gating.** A hit-50/power-100 state skill cast twice under genuine RPG_RT inflicted the state on both casts with no damage line at all (a hit-100 control dealt 100 and showed a damage banner), so `apply_skill_hit`'s independent infliction roll stands; no code change. Pinned by a new `SequenceRng` check in `scripts/rpg2k/logic_check.rb`. The HP+MP+state 96% row is closed by premise: the double-gate it rested on is refuted, and a 96%-vs-100% split would need ~75 casts to call.
 - ✅ `2000/デフォ戦/デフォ戦botまとめ` is a large (~140-item), fine-grained
   community trivia dump for default-battle-system fidelity, sourced from
   the `@2000_battle_bot` Twitter account — worth a dedicated read-through
@@ -34094,10 +34099,13 @@ codebase yet):
   RPG2003 only); `Battle#swing` now hands each swing its own weapon's data
   and suppresses later landed swings. The 2026-09-05 captures above stay
   consistent: a single damage line from the first landed swing. Still
-  open: whether a `dual_attack` weapon's own double count behaves the same
-  way (one sample each), and genuine RPG2000 damage variance, which is
-  much wider than this engine's `NORMAL_ATTACK_VARIANCE`. See
-  `changelog.d/rpg2k-dual-wield-per-swing.fixed.md`.
+  The `dual_attack` double count was probed once more (2026-12-29, item 36
+  in both slots: one crit line of 52, single damage line) -- consistent
+  with first-landed-only but not discriminating strike_count 2 vs 4, and a
+  decisive split needs ~16 casts for a ~1.5 sigma result, so the
+  sum-per-weapon count stands as ported. Genuine RPG2000 damage variance
+  is much wider than this engine's `NORMAL_ATTACK_VARIANCE` (observed
+  ~0.27x--1.0x of base). See `changelog.d/rpg2k-dual-wield-per-swing.fixed.md`.
 - ✅ **Follow-up (2026-09-05), by an actual wine capture: an enemy's own
   二段攻撃 basic action (`BASIC_DUAL_ATTACK`) really does swing twice at the
   same target, confirming `Game::Battle#enemy_basic_action`'s own citation
