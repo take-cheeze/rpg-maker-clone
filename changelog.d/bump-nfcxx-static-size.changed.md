@@ -11,6 +11,6 @@
   `--no-closed-consts` and `--no-const-final` until desktop/wasm carry a
   `--closed-host`/`--closed-native` manifest (Wio keeps both enabled
   explicitly).
-- **RGSS z-order cache** (`mruby-rgss/src/lib.cxx`) mutates `RGSS::_zobjs` in
-  place instead of reassigning the constant, fixing Wio's `FrozenError: can't
-  redefine constant RGSS::_zobjs: constants are final`.
+- **RGSS z-order cache** (`mruby-rgss/src/lib.cxx`) stores `_zobjs` as a module
+  ivar on `RGSS` instead of a reassigned constant, fixing Wio's
+  `FrozenError: can't redefine constant RGSS::_zobjs: constants are final`.

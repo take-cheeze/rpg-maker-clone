@@ -7919,7 +7919,7 @@ mrb_value obj_dispose(mrb_state* M, mrb_value self) {
 // Populated by register_zobj.
 mrb_value zorder_objs(mrb_state* M) {
   const mrb_value mod = mrb_obj_value(mrb_module_get_id(M, MRB_SYM(RGSS)));
-  const mrb_value ret = mrb_const_get(M, mod, MRB_SYM(_zobjs));
+  const mrb_value ret = mrb_iv_get(M, mod, MRB_SYM(_zobjs));
   mrb_assert(mrb_array_p(ret));
   return ret;
 }
@@ -8109,11 +8109,9 @@ mrb_value gfx_update(mrb_state* M, mrb_value self) {
         mrb_assert(mrb_fixnum_p(z));
         by_parent[gfx::node_parent(obj)].insert({mrb_fixnum(z), obj});
       }
-      // Mutate the existing _zobjs Array in place so closed-world builds with
-      // final constants (nfcxx) never redefine RGSS::_zobjs.
-      mrb_funcall_argv(M, objs, MRB_SYM(clear), 0, nullptr);
-      for (mrb_int i = 0; i < ary_size(live); ++i)
-        mrb_ary_push(M, objs, ary_items(live)[i]);
+      // Store _zobjs as a module ivar so closed-world builds with final
+      // constants (nfcxx) never redefine RGSS::_zobjs.
+      mrb_iv_set(M, rgss_mod, MRB_SYM(_zobjs), live);
       for (const auto& group : by_parent)
         for (const auto& order : group.second)
           gfx::node_raise(order.second);
@@ -14870,8 +14868,7 @@ extern "C" void mrb_mruby_rgss_gem_init(mrb_state* M) {
 
   mrb_const_set(M, mrb_obj_value(m), mrb_intern_lit(M, "_game_start"),
                 mrb_fixnum_value(gfx::tick_ms()));
-  mrb_const_set(M, mrb_obj_value(m), mrb_intern_lit(M, "_zobjs"),
-                mrb_ary_new(M));
+  mrb_iv_set(M, mrb_obj_value(m), MRB_SYM(_zobjs), mrb_ary_new(M));
 
   RClass* vp = mrb_define_class_under(M, m, "Viewport", M->object_class);
   MRB_SET_INSTANCE_TT(vp, MRB_TT_DATA);
