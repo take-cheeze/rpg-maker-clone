@@ -182,6 +182,22 @@ NFCXX="$nfcxx" ruby -e '
   owners += %w[File IO StringIO]
   File.write("#{work}/native_owners.txt", owners.uniq.sort.join("\n") + "\n")
   native_owners_flag = ENV["WIO_NATIVE_OWNERS"] == "0" ? [] : ["--native-owners=#{work}/native_owners.txt"]
+  native_names_flag =
+    if ENV["WIO_TYPE_FLOW"] == "0"
+      []
+    else
+      # Match scripts/mrbbc/desktop.rb: every symbol/string/ivar name C sources spell may be called or stored by a native.
+      nn_src = src + Dir.glob("#{root}/app/wio/src/*.{c,cpp,cxx,h,hxx}")
+        .reject { |f| File.basename(f).match?(/\A(?:maix_|sd_upload|audio_test|qspi_flash)/) }
+        .map { |f| File.read(f) }.join("\n")
+      nn = nn_src.scan(/"(@?[A-Za-z_][A-Za-z0-9_]*[?!=]?)"/).flatten
+      { "" => "", "_Q" => "?", "_B" => "!", "_E" => "=" }.each do |suffix, mark|
+        nn += nn_src.scan(/MRB_SYM#{suffix}\(\s*(\w+)\s*\)/).flatten.map { |n| "#{n}#{mark}" }
+      end
+      nn += nn_src.scan(/MRB_IVSYM\(\s*(\w+)\s*\)/).flatten.map { |n| "@#{n}" }
+      File.write("#{work}/native_names.txt", nn.uniq.sort.join("\n") + "\n")
+      ["--native-names=#{work}/native_names.txt"] + %w[RPG2k RPG2k3 Game LCF].map { |m| "--type-flow-in=#{m}" }
+    end
   # --prune-uncalled: only C-to-Ruby symbol/method/const/ivar references from Wio sources and mruby_compat;
   # mrbbc_lower already preserves runtime hooks (implicit_call_names), so scanning mrbrt.c/non-Wio apps is unnecessary.
   rt = File.join(ENV.fetch("NFCXX"), "tests/mrbbc/runtime")
@@ -213,7 +229,7 @@ NFCXX="$nfcxx" ruby -e '
                  .map { |symbol, method, params| "LCF #{method} #{symbol} #{params.split(",").size}" }
   raise "nfcx_modfn_shims.h has a declaration not of the form read here" unless modfn.size == modfn_h.scan(/^int /).size
   File.write("#{work}/module_natives.txt", modfn.join("\n") + "\n")
-  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--no-sym-names", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins", "--module-natives=#{work}/module_natives.txt", "--untyped-natives=#{root}/scripts/wio/untyped_natives.txt"] + static_const + rc_flags + size_flags.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + native_owners_flag + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
+  args = entries + ["--value=4", "--pointer=4", "--no-ic", "--call-error-bytes=#{err_bytes}", "--max-depth=#{max_depth}", "--no-ver-loops", "--no-ver-regions", "--no-enter-inline", "--no-rt-direct", "--shared-dispatch", "--flat-dispatch", "--no-flt-inline", "--no-mul-inline", "--no-live-roots", "--no-sym-names", "--def-rows3", "--sym-map=#{work}/sym_map.txt", "--ivar-slot-hints", "--without-gem=mruby-time", "--without-gem=mruby-proc-ext", "--static-mixins", "--module-natives=#{work}/module_natives.txt", "--untyped-natives=#{root}/scripts/wio/untyped_natives.txt"] + static_const + rc_flags + size_flags.to_s.split + ENV.fetch("MRBBC_LOWER_EXTRA", "").split + prune + native_owners_flag + native_names_flag + natives.map { |n| "--native-method=#{n}" } + ["#{work}/world.mrb"]
   ir = IO.popen([lower, *args], &:read)
   abort("mrbbc_lower failed") unless $?.success?
   File.write("#{work}/world.ir", ir)
