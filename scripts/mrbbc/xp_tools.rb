@@ -45,7 +45,7 @@ abort "no mrbbc_lower at #{lower} (scripts/mrbbc/desktop.rb builds it)" unless F
 sources = MrbcRbNative.ruby_sources(work)
 env = ENV.keys.grep(/\A(?:BC2CPP_|OUT_DIR\z|OUT_SYMBOL\z)/).to_h { |key| [key, nil] }
 env.merge!('BC2CPP_NO_MRBC' => '1', 'BC2CPP_WORLD_ROOT' => work, 'OUT_DIR' => work, 'OUT_SYMBOL' => 'program',
-           'BC2CPP_MRBBC_LOWER' => lower)
+           'BC2CPP_MRBBC_LOWER' => lower, 'BC2CPP_MRBBC_NO_CONST_FINAL' => '1')
 c = File.join(work, 'mrbc_rb.c')
 File.binwrite(c, run!(env, RbConfig.ruby, File.join(NFCXX, 'bc2cpp/tools/bc2cpp/bc2cpp.rb'), '--mrbbc-value=8',
                       '--mrbbc-pointer=4', '--mrbbc-emit=c',
