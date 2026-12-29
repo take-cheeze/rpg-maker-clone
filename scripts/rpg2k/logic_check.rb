@@ -17346,6 +17346,32 @@ check "battle: an attack skill's damage now rolls its own accuracy" do
   eq 100, miss_foe.hp, 'and no damage actually landed'
 end
 
+check "battle: an attack skill's state infliction rolls independently of " \
+      'its damage roll (wine-confirmed, 2026-12-28)' do
+  # Genuine RPG_RT cast a hit-50/power-100 state skill twice and inflicted
+  # the state on both casts with no damage line at all -- the state roll is
+  # not gated on the damage roll hitting (the wiki's hit% x hit% x
+  # susceptibility double-gating is wrong). With no state_ranks set the
+  # susceptibility is 100%, so the state roll lands under 50 x 100 / 100.
+  hero = combatant('Hero', 40, 0, 20, 100)
+  cmd = { attack: true, chance: 50, inflict: [3], variance: 0 }
+  foe = combatant('Foe', 0, 0, 5, 100)
+  bat = Game::Battle.new([hero], [foe], SequenceRng.new([50, 39]), nil,
+                         false, false, true)
+  e = bat.send(:apply_skill_hit, hero, foe, -20, 0, cmd)
+  eq true, e[:missed], 'damage roll (50) missed'
+  eq 0, e[:damage]
+  eq [3], e[:inflicted], 'state still inflicted on its own roll (39 < 40)'
+  ok foe.state?(3)
+  foe2 = combatant('Foe', 0, 0, 5, 100)
+  bat2 = Game::Battle.new([hero], [foe2], SequenceRng.new([49, 50]), nil,
+                          false, false, true)
+  e2 = bat2.send(:apply_skill_hit, hero, foe2, -20, 0, cmd)
+  eq 20, e2[:damage], 'damage roll (49) landed'
+  eq [], e2[:inflicted], 'state roll (50) missed independently'
+  ok !foe2.state?(3)
+end
+
 check "battle: with accuracy off, a skill's low-chance effect still always lands" do
   # #skill_effect_hits? mirrors #hits?'s own @accuracy gate: a seeded fight
   # stays fully deterministic unless the fight opts into rolling accuracy.
