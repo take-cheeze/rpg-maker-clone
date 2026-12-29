@@ -5795,7 +5795,10 @@ check 'a teleport lands the party facing the direction it asked for' do
   ic = Game::Interpreter::Cmd
   auto = page(trigger: 3)
   # RPG2003's facing argument: 1 = up, which the runtime speaks as numpad 8.
-  auto.event_commands = [ECmd.new(ic::TELEPORT, [1, 4, 3, 1])]
+  auto.event_commands = [ECmd.new(ic::TELEPORT, [1, 4, 3, 1]),
+                        ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing: genuine drops an autostart ending on the teleport')]
+  # (trailing comment: a lone trailing Teleport is dropped, see the autostart
+  # sweep check below)
   scene = new_scene({ 1 => event(2, 2, auto) }, player: [0, 0], rpg2003: true)
   st = scene.instance_variable_get(:@state)
   st.direction = 2 # facing down to start with
@@ -5813,6 +5816,7 @@ check 'a teleport clears every shown picture' do
     ECmd.new(ic::SHOW_PICTURE, [1, 0, 160, 120, 0, 100, 0, 1, 0, 0, 0, 0],
              string: 'pic'),
     ECmd.new(ic::TELEPORT, [1, 4, 3]),
+    ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing: genuine drops an autostart ending on the teleport'),
   ]
   scene = new_scene({ 1 => event(2, 2, auto) }, player: [0, 0])
   st = scene.instance_variable_get(:@state)
@@ -5829,6 +5833,7 @@ check 'a Change Encounter Rate override does not survive a teleport' do
   auto.event_commands = [
     ECmd.new(ic::CHANGE_ENCOUNTER_RATE, [4]),
     ECmd.new(ic::TELEPORT, [1, 4, 3]),
+    ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing: genuine drops an autostart ending on the teleport'),
   ]
   scene = new_scene({ 1 => event(2, 2, auto) }, player: [0, 0])
   st = scene.instance_variable_get(:@state)
@@ -5861,7 +5866,10 @@ end
 check 'a Transfer Player naming a deleted map reports a diagnostic and stays put' do
   ic = Game::Interpreter::Cmd
   auto = page(trigger: 3)
-  auto.event_commands = [ECmd.new(ic::TELEPORT, [999, 4, 3])]
+  auto.event_commands = [ECmd.new(ic::TELEPORT, [999, 4, 3]),
+                        ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing: genuine drops an autostart ending on the teleport')]
+  # (trailing comment: a lone trailing Teleport is dropped, see the autostart
+  # sweep check below)
   db = fake_db(nil, nil, 0, 0)
   state = Game::State.new(fake_party([]), 1, 0, 0)
   state.map = fake_map(1, { 1 => event(2, 2, auto) })
@@ -8957,6 +8965,51 @@ check 'auto-start ending on Enemy Encounter is dropped; a trailing command unblo
   scene2 = new_scene({ 1 => event(2, 2, tailed) })
   5.times { scene2.update }
   ok !scene2.instance_variable_get(:@battle).nil?, 'the same encounter with a trailing command opens it'
+end
+
+# Wine-confirmed 2026-12-29 (Nepheshel, autostart on map 1, hero (5,5)):
+# a lone Teleport, Open Main Menu or Game Over as an auto-start's last
+# command never fires -- the map stays put, no menu opens, no Game Over
+# screen -- while the same command followed by a trailing Comment does.
+check 'auto-start ending on Teleport / Open Main Menu / Game Over is dropped; a trailing command unblocks it' do
+  ic = Game::Interpreter::Cmd
+  bare = page(trigger: 3)
+  bare.event_commands = [ECmd.new(ic::TELEPORT, [1, 4, 3], indent: 0)]
+  scene = new_scene({ 1 => event(2, 2, bare) }, player: [0, 0])
+  20.times { scene.update }
+  eq [0, 0], [scene.instance_variable_get(:@state).x, scene.instance_variable_get(:@state).y],
+     'a lone Teleport never moves the party'
+  tailed = page(trigger: 3)
+  tailed.event_commands = [ECmd.new(ic::TELEPORT, [1, 4, 3], indent: 0),
+                           ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing')]
+  scene2 = new_scene({ 1 => event(2, 2, tailed) }, player: [0, 0])
+  20.times { scene2.update }
+  eq [4, 3], [scene2.instance_variable_get(:@state).x, scene2.instance_variable_get(:@state).y],
+     'the same Teleport with a trailing command lands'
+
+  bare_menu = page(trigger: 3)
+  bare_menu.event_commands = [ECmd.new(ic::OPEN_MAIN_MENU, [], indent: 0)]
+  scene3 = new_scene({ 1 => event(2, 2, bare_menu) }, player: [0, 0])
+  5.times { scene3.update }
+  eq 0, scene3.parent.pushed.length, 'a lone Open Main Menu never pushes the field menu'
+  tailed_menu = page(trigger: 3)
+  tailed_menu.event_commands = [ECmd.new(ic::OPEN_MAIN_MENU, [], indent: 0),
+                                ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing')]
+  scene4 = new_scene({ 1 => event(2, 2, tailed_menu) }, player: [0, 0])
+  5.times { scene4.update }
+  eq 1, scene4.parent.pushed.length, 'the same Open Main Menu with a trailing command opens the menu'
+
+  bare_go = page(trigger: 3)
+  bare_go.event_commands = [ECmd.new(ic::GAME_OVER, [], indent: 0)]
+  scene5 = new_scene({ 1 => event(2, 2, bare_go) }, player: [0, 0])
+  5.times { scene5.update }
+  ok !scene5.parent.game_over_shown, 'a lone Game Over never puts up the Game Over screen'
+  tailed_go = page(trigger: 3)
+  tailed_go.event_commands = [ECmd.new(ic::GAME_OVER, [], indent: 0),
+                              ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing')]
+  scene6 = new_scene({ 1 => event(2, 2, tailed_go) }, player: [0, 0])
+  5.times { scene6.update }
+  ok scene6.parent.game_over_shown, 'the same Game Over with a trailing command ends the game'
 end
 
 # The real RPG2k Battle/Auto Battle/Escape options window -- ported from
@@ -27533,7 +27586,10 @@ check 'a teleport is not a walked step' do
   # would let an event chain drain a poisoned party by moving it around.
   ic = Game::Interpreter::Cmd
   pg = page(trigger: 3) # auto-start
-  pg.event_commands = [ECmd.new(ic::TELEPORT, [1, 4, 3])]
+  pg.event_commands = [ECmd.new(ic::TELEPORT, [1, 4, 3]),
+                       ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing: genuine drops an autostart ending on the teleport')]
+  # (trailing comment: a lone trailing Teleport is dropped, see the autostart
+  # sweep check below)
   hero = SlipActor.new([3])
   scene = new_scene({ 1 => event(2, 2, pg) }, player: [0, 0], members: [hero])
   st = scene.instance_variable_get(:@state)

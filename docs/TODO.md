@@ -3971,6 +3971,16 @@ The work below is roughly ordered by the critical path to a walkable game
   Open Load Menu, Game Over) are untested. Pinned by a new
   `scripts/rpg2k/scene_check.rb` check; the five pre-existing
   single-command encounter checks gained a trailing Comment.
+  **Follow-up (2026-12-29, wine capture): Teleport (10810), Open Main Menu
+  (11950) and Game Over (12420) behave the same way.** An autostart on
+  Nepheshel's map 1 ending on a lone Teleport to the all-black map 547
+  stayed on map 1, a lone Open Main Menu opened no menu, and a lone
+  Game Over showed no Game Over screen -- each fired normally with a
+  trailing Comment. `AUTOSTART_DROPPED_LAST` now lists all five confirmed
+  codes; Open Load Menu (5001) remains untested, being a 2k3e-only
+  command the 2000-format test-bed cannot exercise. Pinned by a new
+  `scripts/rpg2k/scene_check.rb` check; the five pre-existing
+  single-Teleport autostart checks gained a trailing Comment.
 
   ✅ **Follow-up (cycle #154, 2026-08-25): picked up cycle #153's own
   closing aside -- the EasyRPG-mislabeled "confirmed against RPG_RT's live

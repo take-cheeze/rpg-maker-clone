@@ -1,0 +1,1 @@
+- Auto-start events ending on a lone Teleport, Open Main Menu or Game Over command are now dropped on map entry, matching genuine RPG_RT under wine: a lone such command never fires, while any trailing command -- even a no-op Comment -- unblocks it. Open Load Menu (5001) remains untested (2k3e-only).

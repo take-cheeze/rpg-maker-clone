@@ -3448,12 +3448,16 @@ class RPG2k
       # cascade. Parallel processes are driven separately by #step_parallels.
       # Genuine RPG_RT drops an auto-start event whose command list *ends* on
       # a scene-switching command (wine-confirmed 2026-12-29: a lone
-      # Enemy Encounter or Open Save Menu never fires, while the same
-      # command followed by any trailing command -- even a no-op Comment --
-      # does). Only the two confirmed codes are listed; other scene switches
-      # (Teleport, Open Load Menu, Game Over) are untested.
+      # Enemy Encounter, Open Save Menu, Teleport, Open Main Menu or
+      # Game Over never fires, while the same command followed by any
+      # trailing command -- even a no-op Comment -- does). Open Load Menu
+      # (5001) is untested: it is a 2k3e-only command, so the 2000-format
+      # Nepheshel test-bed cannot exercise it.
       AUTOSTART_DROPPED_LAST = [Game::Interpreter::Cmd::ENEMY_ENCOUNTER,
-                                Game::Interpreter::Cmd::OPEN_SAVE_MENU].freeze
+                                Game::Interpreter::Cmd::OPEN_SAVE_MENU,
+                                Game::Interpreter::Cmd::TELEPORT,
+                                Game::Interpreter::Cmd::OPEN_MAIN_MENU,
+                                Game::Interpreter::Cmd::GAME_OVER].freeze
 
       def autostart_dropped?(commands)
         !commands.nil? && !commands.empty? &&
