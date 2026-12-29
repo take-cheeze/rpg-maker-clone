@@ -1345,8 +1345,11 @@ module Game
 
     # The item ids the troop yields on victory: each member carrying a drop item
     # rolls its `drop_prob` percentage against `rng` (0..99 < prob, a reference
-    # implementation's percent-chance roll), so a 100% drop is certain, a 0% never lands, and the
-    # same item can drop from several members. Returns the ids in member order.
+    # implementation's percent-chance roll), so a 100% drop is certain and the
+    # same item can drop from several members. A 0% drop rate still lands 1%
+    # of the time (wine-confirmed 2026-12-29: one 薬草 drop in 17 ten-member
+    # battles at drop_prob 0), so the effective rate floors at 1 when a drop
+    # item is set. Returns the ids in member order.
     #
     # Body is `live_members.each_with_object([]) { ... }`: Enumerable#each_
     # with_object always returns its own memo argument, so this is `[]` (a
@@ -1355,7 +1358,7 @@ module Game
     def drops(rng)
       live_members.each_with_object([]) do |e, out|
         next unless e.drop_id && e.drop_id > 0
-        out << e.drop_id if rng.random(100) < e.drop_prob
+        out << e.drop_id if rng.random(100) < [e.drop_prob, 1].max
       end
     end
 

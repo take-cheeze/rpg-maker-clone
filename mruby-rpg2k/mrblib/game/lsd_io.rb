@@ -429,12 +429,13 @@ module Game
       put_battle_background(sys, db, map_tree) if db && map_tree && self.map
       # Screen-transition slots 0..5 map to chunks 111..116 in order.
       @screen_transitions.each_with_index { |style, i| sys[111 + i] = style || 0 }
-      # System windowskin / font override (Change System Graphics). Font id
-      # is elided at its own declared default (0) -- confirmed against a
-      # genuine kk1.12 save under wine, whose party never touched Change
-      # System Graphics' font option, omitting field 23 entirely rather than
-      # writing an explicit 0 the way this codebase's own writer always did.
-      State.put_fields(sys, [21, @system_graphic, nil, 23, @font_id, 0])
+      # System windowskin / stretch / font override (Change System Graphics).
+      # The stretch (field 22) and font id (field 23) are each elided at
+      # their own declared default (0) -- confirmed against genuine RPG_RT
+      # under wine 2026-12-29: a Change System Graphics with stretch 1,
+      # font 2 wrote 22 = 1 / 23 = 2, and the same command with stretch 0
+      # omitted field 22 entirely.
+      State.put_fields(sys, [21, @system_graphic, nil, 22, @wallpaper_type, 0, 23, @font_id, 0])
       # RPG2003's wait/active toggle (chunk 140). Written only when it leaves
       # the default 0 (wait) -- the chunk is 2003-only, so an RPG2000 save
       # must not gain a stray 0 here.
@@ -1184,10 +1185,11 @@ module Game
         sys[:battle_end_erase_transition], sys[:battle_end_show_transition]
       ]
       state.seed_screen_transitions(db)
-      # System windowskin / font override; an empty graphic means "use the
-      # database default" (left unset).
+      # System windowskin / stretch / font override; an empty graphic means
+      # "use the database default" (left unset).
       sg = sys[:system_graphic]
       state.system_graphic = sg unless sg.nil? || sg.empty?
+      state.wallpaper_type = sys[:wallpaper_type] || 0
       state.font_id = sys[:font] || 0
       # RPG2003's wait/active toggle. The chunk's own default is 0 (wait), so
       # an absent chunk (RPG2000 saves, or a wait-mode 2003 save) reads wait.

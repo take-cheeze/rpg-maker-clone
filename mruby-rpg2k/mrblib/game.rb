@@ -2771,9 +2771,10 @@ module Game
     # weapon's own hit count) stands as written; what changed is that
     # `#swing_weapon_data` now hands each swing its own weapon's data on
     # RPG2000 too, and `#swing` only ever applies the first landed swing's
-    # damage. Still open: whether a `dual_attack` weapon's own double count
-    # behaves the same way (the 2026-09-05 identical-dual_attack capture's
-    # single 48 line fits first-landed-only, but one sample).
+    # damage. The `dual_attack` double count was probed again 2026-12-29
+    # (item 36 in both slots: one crit line of 52, single damage line) --
+    # consistent with first-landed-only but not discriminating 2 vs 4
+    # swings, so the sum-per-weapon count stands as ported.
     def strike_count
       weapons = equipped_weapons
       return weapon_attack_multiplier(weapons.first) unless weapons.size >= 2
@@ -10372,13 +10373,13 @@ module Game
     # LSD chunks 111–116); the teleport / battle fades that would read them still
     # use their own transition, so nothing consumes these at runtime yet.
     attr_accessor :screen_transitions
-    # The system windowskin graphic (System/<name>) and font id set by Change
-    # System Graphics (10680), overriding the database defaults. `system_graphic`
-    # is nil until a command sets it (the database's own graphic then applies)
-    # and `font_id` defaults to 0. Both persist in the save (LSD SAVE_SYSTEM
-    # chunks 21 / 23); Scene::Map reloads the windowskin when the override
-    # changes.
-    attr_accessor :system_graphic, :font_id
+    # The system windowskin graphic (System/<name>), stretch flag and font id
+    # set by Change System Graphics (10680), overriding the database defaults.
+    # `system_graphic` is nil until a command sets it (the database's own
+    # graphic then applies) and `font_id` / `wallpaper_type` default to 0.
+    # All three persist in the save (LSD SAVE_SYSTEM chunks 21 / 22 / 23);
+    # Scene::Map reloads the windowskin when the override changes.
+    attr_accessor :system_graphic, :wallpaper_type, :font_id
     # RPG2003's active-time wait/active toggle (`SaveSystem.atb_mode`, LSD
     # SAVE_SYSTEM chunk 140): 0 = active (gauges keep filling while a menu is
     # open and a ready non-controllable combatant's action interrupts it),
@@ -10664,6 +10665,7 @@ module Game
       # from the database when the game starts.
       @screen_transitions = Array.new(SCREEN_TRANSITION_SLOTS, nil)
       @system_graphic = nil
+      @wallpaper_type = 0
       @font_id = 0
       # RPG2003's wait/active toggle; wait mode (0) is the default.
       @atb_mode = 0
@@ -10901,11 +10903,12 @@ module Game
     end
 
     # Change System Graphics: override the windowskin graphic (System/<name>) and
-    # font id. Scene::Map reloads the windowskin so windows created afterwards use
-    # the new skin.
-    def set_system_graphic(name, font)
+    # stretch flag and font id. Scene::Map reloads the windowskin so windows
+    # created afterwards use the new skin.
+    def set_system_graphic(name, font, stretch = 0)
       @system_graphic = name
       @font_id = font || 0
+      @wallpaper_type = stretch || 0
     end
 
   end

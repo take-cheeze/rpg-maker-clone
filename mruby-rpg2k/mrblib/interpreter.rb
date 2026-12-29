@@ -4863,7 +4863,7 @@ module Game
     # scene reloads the windowskin, and the override persists across Save /
     # Continue.
     def do_change_system_graphic(cmd)
-      @state.set_system_graphic(cmd.string || '', cmd.param(1))
+      @state.set_system_graphic(cmd.string || '', cmd.param(1), cmd.param(0))
       @system_graphic_changed = true
     end
 
