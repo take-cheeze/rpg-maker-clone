@@ -1,0 +1,1 @@
+Item drop rates floor at 1%: a foe with a drop item set and a 0% drop rate still yields the item 1% of the time, confirmed against genuine RPG_RT under wine (one drop in 170 rolls). `Troop#drops` now floors the effective rate at 1.
