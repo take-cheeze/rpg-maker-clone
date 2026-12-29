@@ -3942,7 +3942,16 @@ The work below is roughly ordered by the critical path to a walkable game
   RPG_RT" aside from cycle #152 is unchanged too; and the rest of
   SAVE_SYSTEM beyond 41-44/61/121 (fields 71-140) is still unaudited for
   this same unconditional-write question -- this cycle closed the specific
-  cluster cycle #152 flagged, not the whole table.
+  cluster cycle #152 flagged, not the whole table. **Follow-up (2026-12-28):
+  audited fields 71-140 against all four genuine Nepheshel Save01-03.lsd
+  files in the corpus (no wine needed): 71-82/91-102/111-116/131 are present
+  as written, 11/22 are absent as written (never written), and field 75
+  (`current_bgm`) was found wrongly omitted when no BGM was current -- it is
+  always present, "(OFF)" when idle, like 76-78; fixed. Still open: field
+  33 (`variable_size`) at zero variables (field 31 elides at zero, but the
+  zero-variable case needs a genuine save taken before any variable is
+  touched), and field 22 (`wallpaper_type`) if Change System Graphics ever
+  writes it -- no local genuine save carries it.
   ✅ **Follow-up (cycle #154, 2026-08-25): picked up cycle #153's own
   closing aside -- the EasyRPG-mislabeled "confirmed against RPG_RT's live
   source: `Scene_Save::...` (`src/scene_save.cpp`)" comments on
