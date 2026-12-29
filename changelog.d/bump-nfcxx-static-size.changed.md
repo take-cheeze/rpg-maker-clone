@@ -1,7 +1,12 @@
-- **3rd/nfcxx** updated to `1db3e87b6` to pull in `BY_NAME_KEPT` dispatch trimming
+- **3rd/nfcxx** updated to `4ca98f88c` to pull in `BY_NAME_KEPT` dispatch trimming
   (`nfcxx#3207`, −422 B `.text`), `nb4` static resolution (`nfcxx#3219`, −106
   sites), recursive `method_cannot_unwind` widening (`nfcxx#3220`), expanded
   flat-slot ivars (`nfcxx#3221`), compact `RECV_GUARD_TABLE` with hot-first
   indexing (`nfcxx#3222`, −2,070 B guard data), default `--ivar-slot-hints`
-  (`nfcxx#3229`), and `MRBBC_NO_WORLD_DUMP` (`nfcxx#3237`, −5.4 KiB on
-  Cortex-M4).
+  (`nfcxx#3229`), `MRBBC_NO_WORLD_IMAGE` (`nfcxx#3231`, −14.2 KiB on
+  Cortex-M4), `MRBBC_NO_WORLD_DUMP` (`nfcxx#3237`, −5.4 KiB on Cortex-M4), and
+  compact `mrbbc_garms` parsing in `scripts/mrbbc-used-builtins.rb`
+  (`nfcxx#3249`).
+- **Desktop/wasm `mrbbc` lowering** (`scripts/mrbbc/desktop.rb`) passes
+  `--no-closed-consts` until desktop/wasm carry a `--closed-host`/
+  `--closed-native` manifest (Wio keeps `--closed-consts` enabled explicitly).
