@@ -4647,6 +4647,22 @@ check 'both timers round-trip through the save; an old save still loads' do
 
 end
 
+# Wine-confirmed 2026-12-29: Change System Graphics writes SAVE_SYSTEM
+# field 22 (stretch) only when nonzero, like field 23 (font).
+check 'Change System Graphics stretch (field 22) round-trips through the save' do
+  db = FakeActorDB.new({ 1 => FakePlayerRow.new('Hero', '', 0, 1, max_hp: 10) }, [1])
+  st = Game::State.new(Game::Party.new(db), 1, 0, 0)
+  st.set_system_graphic('Skin', 2, 1)
+  eq 1, st.to_lsd[101][22], 'stretch 1 writes field 22'
+  loaded = Game::State.from_lsd(db, st.to_lsd)
+  eq 'Skin', loaded.system_graphic
+  eq 1, loaded.wallpaper_type
+  eq 2, loaded.font_id
+  st.set_system_graphic('Skin', 2, 0)
+  eq nil, st.to_lsd[101][22], 'stretch 0 omits field 22'
+  eq 0, Game::State.from_lsd(db, st.to_lsd).wallpaper_type
+end
+
 check 'to_lsd/from_lsd round-trips a non-leader actor\'s Change Actor Name' do
   # Chunk 100 (the file-screen title) only ever carries the *leader's* name, so
   # a Change Actor Name on a companion used to have nowhere to land in the real

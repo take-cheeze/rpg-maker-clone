@@ -3948,15 +3948,19 @@ The work below is roughly ordered by the critical path to a walkable game
   as written, 11/22 are absent as written (never written), and field 75
   (`current_bgm`) was found wrongly omitted when no BGM was current -- it is
   always present, "(OFF)" when idle, like 76-78; fixed. Still open: field
-  22 (`wallpaper_type`) if Change System Graphics ever writes it -- no local
-  genuine save carries it. **Field 33 settled by wine capture (2026-12-29):**
-  stripping fields 33/34 from a genuine Save01 and re-saving through
-  genuine RPG_RT (via an autostart Open Save Menu) wrote 33 = 98 with a
-  98-entry array, even though no variable was touched -- the size is the
-  highest variable id the game's events reference, never omitted and never
-  0. The writer's max-touched-id sizing is byte-divergent only for a fresh
-  game before the first variable is set; load+re-save is stable (id 98 is
-  nonzero in both saves), so no event scan was added.
+  33 (`variable_size`) and field 22 (`wallpaper_type`) both settled by
+  wine capture (2026-12-29): stripping fields 33/34 from a genuine
+  Save01 and re-saving through genuine RPG_RT (via an autostart Open
+  Save Menu) wrote 33 = 98 with a 98-entry array, even though no
+  variable was touched -- the size is the highest variable id the game's
+  events reference, never omitted and never 0; the writer's
+  max-touched-id sizing is byte-divergent only for a fresh game before
+  the first variable is set, and load+re-save is stable (id 98 is
+  nonzero in both saves), so no event scan was added. Change System
+  Graphics writes field 22 (the stretch flag) only when nonzero --
+  stretch 1 / font 2 wrote 22 = 1 / 23 = 2, stretch 0 omitted field 22;
+  the writer now persists the stretch flag (`State#wallpaper_type`, from
+  `cmd.param(0)`) with the same omit-at-default elision as font.
   ✅ **Follow-up (cycle #154, 2026-08-25): picked up cycle #153's own
   closing aside -- the EasyRPG-mislabeled "confirmed against RPG_RT's live
   source: `Scene_Save::...` (`src/scene_save.cpp`)" comments on
