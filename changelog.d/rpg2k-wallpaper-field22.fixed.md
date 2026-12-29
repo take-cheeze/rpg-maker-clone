@@ -1,0 +1,1 @@
+Change System Graphics now persists its stretch flag (SAVE_SYSTEM field 22, `wallpaper_type`) in saves, confirmed against genuine RPG_RT under wine: written only when nonzero (stretch 1 / font 2 wrote 22 = 1 / 23 = 2; stretch 0 omitted field 22). The interpreter now reads the stretch flag from `cmd.param(0)` and `State#wallpaper_type` round-trips through load and save.

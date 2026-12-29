@@ -3950,8 +3950,12 @@ The work below is roughly ordered by the critical path to a walkable game
   always present, "(OFF)" when idle, like 76-78; fixed. Still open: field
   33 (`variable_size`) at zero variables (field 31 elides at zero, but the
   zero-variable case needs a genuine save taken before any variable is
-  touched), and field 22 (`wallpaper_type`) if Change System Graphics ever
-  writes it -- no local genuine save carries it.
+  touched), and field 22 (`wallpaper_type`) settled by wine capture
+  (2026-12-29): Change System Graphics writes field 22 (the stretch flag)
+  only when nonzero -- stretch 1 / font 2 wrote 22 = 1 / 23 = 2, stretch 0
+  omitted field 22. The writer now persists the stretch flag
+  (`State#wallpaper_type`, from `cmd.param(0)`) with the same
+  omit-at-default elision as font.
   ✅ **Follow-up (cycle #154, 2026-08-25): picked up cycle #153's own
   closing aside -- the EasyRPG-mislabeled "confirmed against RPG_RT's live
   source: `Scene_Save::...` (`src/scene_save.cpp`)" comments on
