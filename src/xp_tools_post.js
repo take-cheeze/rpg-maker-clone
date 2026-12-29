@@ -21,18 +21,24 @@ Module['compile'] = (source, filename, methodBase, blockBase, externNames, posit
   FS.writeFile('/m.names', externNames.join('\n') + '\n');
   out.length = 0;
   err.length = 0;
-  if (run('_mrbc_rb_main', ['mrbc_rb', '--eval-locals', ...(positions ? ['-g'] : []), '-o', '/m.rite', '/m.rb']) !== 0) {
-    const msg = err.concat(out).join('\n').split('/m.rb').join(filename) || 'mrbc failed';
-    return { error: msg, syntax: /parse error|syntax error/.test(msg) };
-  }
-  out.length = 0;
-  err.length = 0;
-  // the World's interpreted flags (nfcast_rb_world.cpp), for the browser's runtime (4-byte values and pointers)
-  const flags = ['--value=4', '--pointer=4', '--no-ic', '--no-flt-inline', '--no-enter-inline', '--no-send-ic-inline',
-                 ...(positions ? ['--source-positions'] : []), `--module=${methodBase},${blockBase}`,
-                 '--native-methods=/m.names', '/m.rite'];
-  if (run('_xp_lower_main', ['mrbbc_lower', ...flags]) !== 0) {
-    return { error: err.join('\n') || 'mrbbc_lower failed', syntax: false };
+  try {
+    if (run('_mrbc_rb_main', ['mrbc_rb', '--eval-locals', ...(positions ? ['-g'] : []), '-o', '/m.rite', '/m.rb']) !== 0) {
+      const msg = err.concat(out).join('\n').split('/m.rb').join(filename) || 'mrbc failed';
+      return { error: msg, syntax: /parse error|syntax error/.test(msg) };
+    }
+    out.length = 0;
+    err.length = 0;
+    // the World's interpreted flags (nfcast_rb_world.cpp), for the browser's runtime (4-byte values and pointers)
+    const flags = ['--value=4', '--pointer=4', '--no-ic', '--no-flt-inline', '--no-enter-inline', '--no-send-ic-inline',
+                   ...(positions ? ['--source-positions'] : []), `--module=${methodBase},${blockBase}`,
+                   '--native-methods=/m.names', '/m.rite'];
+    if (run('_xp_lower_main', ['mrbbc_lower', ...flags]) !== 0) {
+      return { error: err.join('\n') || 'mrbbc_lower failed', syntax: false };
+    }
+  } catch (e) {
+    const detail = (e && (e.stack || e.message)) || String(e);
+    const msg = err.concat(out, [detail]).join('\n').split('/m.rb').join(filename);
+    return { error: `xp-tools threw: ${msg}`, syntax: false };
   }
   const ir = out.join('\n') + '\n';
   // the positions name the section as the caller does, not the file it was compiled from (a C string's escapes)
