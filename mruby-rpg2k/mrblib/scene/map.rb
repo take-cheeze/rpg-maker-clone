@@ -1187,8 +1187,7 @@ class RPG2k
         # effect. See Game::Party#reorder's own citation for the reference
         # implementation this ports (NOT independently confirmed against
         # genuine RPG_RT under wine -- see that method's own disclosure).
-        refresh_player_graphic if @state.party.respond_to?(:take_leader_graphic_dirty) &&
-                                   @state.party.take_leader_graphic_dirty
+        refresh_player_graphic if @state.party.take_leader_graphic_dirty
         # An Escape / Teleport field skill queues its destination here rather
         # than jumping directly -- it is cast from the skill menu, a scene with
         # none of this one's map-load machinery, and this scene does not even
@@ -1236,7 +1235,11 @@ class RPG2k
         @anim_frame += 1 # water / animated tiles cycle even during events
         # An event page's conditions may have just stopped (or started) holding;
         # re-select before anything reads a trigger or a graphic this frame.
-        RGSS::Profiler.section(:"map.refresh_pages") { refresh_event_pages }
+        if RGSS::Profiler.enabled?
+          RGSS::Profiler.section(:"map.refresh_pages") { refresh_event_pages }
+        else
+          refresh_event_pages
+        end
         # Parallel processes run every frame on their own schedule, independent
         # of whatever the foreground is doing (yado.tk: a message window or a
         # foreground event parked on a blocking wait is not a pause condition,
