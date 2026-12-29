@@ -8154,7 +8154,8 @@ check 'Enemy Encounter (param2=1) names an explicit battle background, ' \
   auto = page(trigger: 3)
   # troop 1, backdrop source 1 (explicit name); the string names it directly.
   auto.event_commands = [
-    ECmd.new(ic::ENEMY_ENCOUNTER, [0, 1, 1, 0, 0, 0], indent: 0, string: 'ExplicitBack')
+    ECmd.new(ic::ENEMY_ENCOUNTER, [0, 1, 1, 0, 0, 0], indent: 0, string: 'ExplicitBack'),
+    ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing: genuine drops an autostart ending on the encounter')
   ]
   scene = new_scene({ 1 => event(2, 2, auto) })
   5.times { scene.update }
@@ -8173,7 +8174,8 @@ check 'Enemy Encounter (param2=2) reads an explicit terrain id for the ' \
   # tagged with (see fake_db), so this only passes if the override actually
   # bypasses the party's own standing terrain.
   auto.event_commands = [
-    ECmd.new(ic::ENEMY_ENCOUNTER, [0, 1, 2, 0, 0, 0, 0, 0, 7], indent: 0)
+    ECmd.new(ic::ENEMY_ENCOUNTER, [0, 1, 2, 0, 0, 0, 0, 0, 7], indent: 0),
+    ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing: genuine drops an autostart ending on the encounter')
   ]
   scene = new_scene({ 1 => event(2, 2, auto) })
   scene.db.terrain[7] = OpenStruct.new(background_name: 'OverrideTerrainBack')
@@ -8921,7 +8923,8 @@ check 'Enemy Encounter scene: a game-over defeat returns to the title' do
   ic = Game::Interpreter::Cmd
   auto = page(trigger: 3)
   # A bare encounter with defeat mode 0 (game over) and no handler block.
-  auto.event_commands = [ECmd.new(ic::ENEMY_ENCOUNTER, [0, 1, 0, 0, 0, 0], indent: 0)]
+  auto.event_commands = [ECmd.new(ic::ENEMY_ENCOUNTER, [0, 1, 0, 0, 0, 0], indent: 0),
+                        ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing: genuine drops an autostart ending on the encounter')]
   scene = new_scene({ 1 => event(2, 2, auto) })
   st = scene.instance_variable_get(:@state)
   # A frail hero the two Slimes overwhelm.
@@ -8936,6 +8939,24 @@ check 'Enemy Encounter scene: a game-over defeat returns to the title' do
   ok st.party.all_dead?, 'the party was wiped out'
   parent = scene.parent
   ok parent.game_over_shown, 'a game-over defeat puts up the Game Over screen'
+end
+
+# Wine-confirmed 2026-12-29: an auto-start event whose command list ends
+# on a scene-switching command never fires (lone Enemy Encounter / Open
+# Save Menu); any trailing command -- even a no-op Comment -- unblocks it.
+check 'auto-start ending on Enemy Encounter is dropped; a trailing command unblocks it' do
+  ic = Game::Interpreter::Cmd
+  bare = page(trigger: 3)
+  bare.event_commands = [ECmd.new(ic::ENEMY_ENCOUNTER, [0, 1, 0, 0, 0, 0], indent: 0)]
+  scene = new_scene({ 1 => event(2, 2, bare) })
+  5.times { scene.update }
+  ok scene.instance_variable_get(:@battle).nil?, 'a lone encounter never opens the battle'
+  tailed = page(trigger: 3)
+  tailed.event_commands = [ECmd.new(ic::ENEMY_ENCOUNTER, [0, 1, 0, 0, 0, 0], indent: 0),
+                           ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing')]
+  scene2 = new_scene({ 1 => event(2, 2, tailed) })
+  5.times { scene2.update }
+  ok !scene2.instance_variable_get(:@battle).nil?, 'the same encounter with a trailing command opens it'
 end
 
 # The real RPG2k Battle/Auto Battle/Escape options window -- ported from
@@ -9224,7 +9245,8 @@ check 'a game-over defeat does not touch this scene\'s own sprites after ' \
   ic = Game::Interpreter::Cmd
   auto = page(trigger: 3)
   auto.event_commands = [
-    ECmd.new(ic::ENEMY_ENCOUNTER, [0, 1, 0, 0, 0, 0], indent: 0)
+    ECmd.new(ic::ENEMY_ENCOUNTER, [0, 1, 0, 0, 0, 0], indent: 0),
+    ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing: genuine drops an autostart ending on the encounter')
   ]
   scene = new_scene({ 1 => event(2, 2, auto) })
   st = scene.instance_variable_get(:@state)
@@ -9407,7 +9429,8 @@ check 'a game-over battle defeat hands its Game::State to the Game Over screen' 
   auto = page(trigger: 3)
   # A bare encounter with defeat mode 0 (game over) and no handler block, the
   # same setup the "returns to the title" check above uses.
-  auto.event_commands = [ECmd.new(ic::ENEMY_ENCOUNTER, [0, 1, 0, 0, 0, 0], indent: 0)]
+  auto.event_commands = [ECmd.new(ic::ENEMY_ENCOUNTER, [0, 1, 0, 0, 0, 0], indent: 0),
+                        ECmd.new(ic::COMMENT, [], indent: 0, string: 'trailing: genuine drops an autostart ending on the encounter')]
   scene = new_scene({ 1 => event(2, 2, auto) })
   st = scene.instance_variable_get(:@state)
   st.instance_variable_set(:@party,

@@ -3446,6 +3446,20 @@ class RPG2k
       # may re-fire on later frames (Scene::Map#update clears @started_auto each
       # frame) but is still skipped within a frame so distinct auto-starts
       # cascade. Parallel processes are driven separately by #step_parallels.
+      # Genuine RPG_RT drops an auto-start event whose command list *ends* on
+      # a scene-switching command (wine-confirmed 2026-12-29: a lone
+      # Enemy Encounter or Open Save Menu never fires, while the same
+      # command followed by any trailing command -- even a no-op Comment --
+      # does). Only the two confirmed codes are listed; other scene switches
+      # (Teleport, Open Load Menu, Game Over) are untested.
+      AUTOSTART_DROPPED_LAST = [Game::Interpreter::Cmd::ENEMY_ENCOUNTER,
+                                Game::Interpreter::Cmd::OPEN_SAVE_MENU].freeze
+
+      def autostart_dropped?(commands)
+        !commands.nil? && !commands.empty? &&
+          AUTOSTART_DROPPED_LAST.include?(commands[-1].code)
+      end
+
       def start_autostart
         ev = nil
         evs = @events
@@ -3455,6 +3469,10 @@ class RPG2k
           i += 1
           next unless e.trigger == TRIGGER_AUTO_START && e.commands && !@started_auto[e.id] &&
                       !(e.guarded && @auto_once[e.id])
+          if autostart_dropped?(e.commands)
+            @started_auto[e.id] = true # dropped, not deferred: never retried
+            next
+          end
           ev = e
           break
         end
@@ -3478,6 +3496,10 @@ class RPG2k
         end
         unless ce
           @auto_common_idle = switches if @started_common.empty?
+          return
+        end
+        if autostart_dropped?(ce.commands)
+          @started_common[ce.id] = true # dropped, not deferred: never retried
           return
         end
         @started_common[ce.id] = true

@@ -1,0 +1,1 @@
+Auto-start events whose command list ends on a scene-switching command (Enemy Encounter, Open Save Menu) are now dropped on map entry, matching genuine RPG_RT under wine: a lone such command never fires, while any trailing command -- even a no-op Comment -- unblocks it. `Scene::Map#start_autostart` marks dropped events started so they are never retried.
