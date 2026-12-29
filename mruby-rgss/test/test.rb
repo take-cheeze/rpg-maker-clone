@@ -151,7 +151,6 @@ end
 assert "nested `::Const = value` defines the constant at the top level" do
   assert_true Object.const_defined?(:RGSSTestColon3Target)
   assert_true RGSSTestColon3Target.equal?(RGSSTestColon3Outer)
-  Object.send(:remove_const, :RGSSTestColon3Target)
 end
 
 # From: https://github.com/uni-algo/uni-algo?tab=readme-ov-file#normalization-functions
