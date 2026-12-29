@@ -27302,9 +27302,9 @@ not yet verified:
   four sites above, right before it's subtracted from HP. Special-skill HP
   recovery's own 999-per-use cap — bundled into this same bullet
   originally — is now ✅ too, its own bullet above (`RECOVER_CAP`); the
-  item drop rate's 1% floor remains open (see the "Numeric constants worth
-  asserting directly" bullet above, which has had both of these removed now
-  that they're covered).
+  item drop rate's 1% floor is now ✅ too, wine-confirmed 2026-12-29 (one
+  薬草 drop across 170 rolls in 17 ten-member battles at `drop_prob` 0);
+  `Troop#drops` floors the effective rate at 1 when a drop item is set.
   Regression coverage added to `scripts/rpg2k/logic_check.rb`: a
   high-ATK, always-critical normal attack against a defenceless target
   clamps at 999 rather than the uncapped 6000 (2000 base × 3 crit), and an
