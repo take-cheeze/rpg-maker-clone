@@ -333,7 +333,13 @@ module Game
       # carries it present, always at its own blank-name default, alongside
       # 72-82. Written unconditionally to match.
       sys[71] = bgm_chunk({})
-      sys[75] = bgm_chunk(@current_bgm) if @current_bgm
+      # Field 75 (current_bgm) follows the same "always present, (OFF) when
+      # idle" convention as 76-78 below -- present in all four genuine
+      # Nepheshel Save01-03.lsd files audited 2026-12-28 ("(OFF)" when no
+      # track was playing, a real track name otherwise), not omitted when
+      # no BGM is current as this writer used to do. #bgm_from_chunk maps
+      # "(OFF)" back to nil, so the round-trip is unchanged.
+      sys[75] = bgm_chunk(@current_bgm || { name: '(OFF)' })
       # Fields 76/77 (before_vehicle_music/before_battle_music) are the
       # restore point #restore_pre_vehicle_bgm/#restore_pre_battle_bgm
       # (Scene::Map) bring back on disembark/after a fight -- unlike the

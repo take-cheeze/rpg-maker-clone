@@ -5373,6 +5373,31 @@ check 'to_lsd writes chunk 101 field 78 (stored_bgm/Memorize BGM) ' \
   eq nil, round.memorized_bgm, '"(OFF)" reads back as nil, not a literal track named "(OFF)"'
 end
 
+check 'to_lsd writes chunk 101 field 75 (current_bgm) unconditionally, ' \
+      '"(OFF)" when no BGM is current' do
+  # Audited 2026-12-28 against all four genuine Nepheshel Save01-03.lsd
+  # files in the test-bed corpus: field 75 is present in every one, "(OFF)"
+  # when no track was playing and a real track name otherwise -- the same
+  # "always present, (OFF) as placeholder" convention fields 76-78 follow,
+  # not the "omit when nil" this writer used before.
+  db = FakeActorDB.new({ 1 => FakePlayerRow.new('Hero', '', 0, 1, max_hp: 10) }, [1])
+  st = Game::State.new(Game::Party.new(db), 1, 0, 0)
+  eq nil, st.current_bgm
+
+  saved = st.to_lsd
+  eq true, saved[101].key?(75), 'always present, unlike an ordinary omit-at-default field'
+  eq '(OFF)', saved[101][75][:file]
+
+  round = Game::State.from_lsd(db, saved)
+  eq nil, round.current_bgm, '"(OFF)" reads back as nil, not a literal track named "(OFF)"'
+
+  st.current_bgm = { name: 'town01', volume: 80, tempo: 100, balance: 50, fadein: 0 }
+  saved2 = st.to_lsd
+  eq 'town01', saved2[101][75][:file]
+  round2 = Game::State.from_lsd(db, saved2)
+  eq 'town01', round2.current_bgm[:name]
+end
+
 check 'to_lsd/from_lsd round-trips the vehicle/battle BGM restore point ' \
       '(chunk 101 fields 76/77), "(OFF)" when nothing to restore' do
   # Confirmed against a genuine kk1.12 save under wine, taken outside any
