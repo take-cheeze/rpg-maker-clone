@@ -1,0 +1,1 @@
+SAVE_SYSTEM field 33 (`variable_size`) characterized against genuine RPG_RT under wine: it is never omitted and never 0 -- it is the highest variable id the game's events reference (98 in the Nepheshel probe), even when no variable was touched. The writer's max-touched-id sizing is byte-divergent only for a fresh game before the first variable is set; load+re-save is stable.
