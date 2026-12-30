@@ -36,9 +36,9 @@ class RPG2k
       # message window, an interpreter mid-wait) still gates the ordinary
       # field-map case exactly as before.
       def try_open_debug_menu
-        return if event_busy? && @battle.nil?
         return unless parent.test_play
         return unless Input.trigger?(Input::F9)
+        return if event_busy? && @battle.nil?
         # psp's rbfiles drop debug_menu.rb (mruby-rpg2k/mrbgem.rake) but keep this file: a no-op rather than a
         # NameError there.
         return unless defined?(Scene::DebugMenu)

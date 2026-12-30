@@ -8596,12 +8596,15 @@ module Game
     # True while a flash is still fading out.
     def flashing?; @flash_frames > 0; end
 
+    ZERO_PAN = [0, 0].freeze
+
     # The current pan offset [x, y] in whole pixels, added to the camera by the
     # scene. @pan_x/@pan_y are 1/16-pixel units and are rounded (half away from
     # zero) only here, where they are consumed.
     def pan_offset
       x = @pan_x
       y = @pan_y
+      return ZERO_PAN if x == 0 && y == 0
       [x < 0 ? -((-x + 8) / 16) : (x + 8) / 16, y < 0 ? -((-y + 8) / 16) : (y + 8) / 16]
     end
 

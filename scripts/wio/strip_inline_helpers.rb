@@ -261,7 +261,7 @@ REWRITES = {
         expect_lines: 4, digest: '6b5b53c42754ef54' },
       { first: '      def try_open_menu',
         last: '      end', # def try_open_menu's own `end`
-        expect_lines: 6, digest: 'f49bd247e5bbee45' },
+        expect_lines: 6, digest: '880f488cee98a43d' },
       { first: '      def drive_wait_key_enter',
         last: '      end', # def drive_wait_key_enter's own `end`
         expect_lines: 4, digest: '9a6440c50b582e17' },
@@ -270,7 +270,7 @@ REWRITES = {
         expect_lines: 4, digest: '8ded3a03cf71170e' },
       { first: '      def try_board_vehicle',
         last: '      end', # def try_board_vehicle's own `end`
-        expect_lines: 24, digest: '59b7c2b0f6d246fc' },
+        expect_lines: 24, digest: '486bd969b0078f7e' },
       { first: '      def warn_stale_terrain(x, y, tid)',
         last: '      end', # def warn_stale_terrain's own `end`
         expect_lines: 6, digest: '32bba9babd60e97f' },
@@ -481,14 +481,6 @@ REWRITES = {
 ',
         new: '        spr ||= (@timer_sprites[id] = (spr = Sprite.new; spr.z = 250; spr.bitmap = contents_bitmap(TIMER_INNER_W, TIMER_INNER_H); spr))
 ' }, # build_timer_sprite
-      { old: '        charset, charset_index = player_draw_charset
-',
-        new: '        charset, charset_index = (if @player_char && @player_char.graphic_name
-          [event_charset(@player_char.graphic_name), @player_char.graphic_index]
-        else
-          [@charset, @charset_index]
-        end)
-' }, # player_draw_charset
       { old: '        release_transition_capture
 ',
         new: '        (unless !(@transition_capture); @transition_capture.dispose; @transition_capture = nil; @captured_transition = nil; end)
@@ -499,7 +491,7 @@ REWRITES = {
 ' }, # player_jump_offset
       { old: '            try_open_menu
 ',
-        new: '            (unless (event_busy?) || !(@state.menu_access) || !(Input.trigger?(Input::B)); parent.push Scene::Menu.new(parent, @state); end)
+        new: '            (unless !(@state.menu_access) || !(Input.trigger?(Input::B)) || (event_busy?); parent.push Scene::Menu.new(parent, @state); end)
 ' }, # try_open_menu
       { old: '            drive_wait_key_enter
 ',
@@ -511,7 +503,7 @@ REWRITES = {
 ' }, # common_gate_open?
       { old: '            try_action_trigger unless try_board_vehicle
 ',
-        new: '            try_action_trigger unless (event_busy? ? false : (!(Input.trigger?(Input::C)) ? false : (if @state.boarded?
+        new: '            try_action_trigger unless (!(Input.trigger?(Input::C)) ? false : (event_busy? ? false : (if @state.boarded?
           airship = @state.boarded == :airship
           disembarked = disembark_vehicle
           # Ported from a reference implementation\'s action-trigger check,
