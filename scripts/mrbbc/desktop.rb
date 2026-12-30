@@ -300,7 +300,7 @@ closed_flags << '--no-core-natives' unless WASM
 LOWER_NOTES = /: off \(|direct_static_sends: 0 sends/
 # As one C file of 270 MB the closed world takes the compiler over 20 minutes and 10 GB: it is written and compiled in
 # pieces. (The browser's stays whole: it is lowered for size, and emcc's per-chunk overhead makes splitting slower.)
-split_world = !WASM
+split_world = !WASM && File.exist?(File.join(NFCXX, 'scripts/pathb-c-split.rb'))
 reuse_world = ENV['RPGMAKER_MRBBC_REUSE_WORLD'].to_s
 if WASM && !reuse_world.empty? && File.exist?(File.join(reuse_world, 'world.c')) &&
    File.exist?(File.join(reuse_world, 'xp', 'world.c'))
