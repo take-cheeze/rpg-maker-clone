@@ -439,6 +439,50 @@ rescue StandardError => e
   warn "  FAIL boot skip shell: #{e.class}: #{e.message}"
 end
 
+# --- 9. optional real TyranoScript beds (ARGV and/or TYRANO_BED env) --------
+# Lenient: plan namespaced save/config keys for the bed and round-trip a
+# synthetic envelope through an in-memory NullHost bridge (no JS/network/SDK).
+probe_real_bed = lambda do |dir|
+  puts "== #{dir}"
+  unless File.directory?(dir)
+    errors << "bed path is not a directory: #{dir}"
+    warn "  FAIL bed path is not a directory: #{dir}"
+    next
+  end
+
+  analysis = Tyrano.analyze(dir)
+  if !analysis[:index] && analysis[:scenarios].empty?
+    errors << "#{dir}: not a TyranoScript layout (no index.html and no data/scenario/*.ks)"
+    warn "  FAIL #{dir}: not a TyranoScript layout (no index.html and no data/scenario/*.ks)"
+    next
+  end
+
+  ns = 'tyrano'
+  bed_web = Tyrano::WebHost.new(bed_root: dir, storage_namespace: ns)
+  planner = Tyrano::SaveBridge.new(host: bed_web)
+  slots = planner.list_slots
+  check.call("#{File.basename(dir)} list planned", slots[:performed], false)
+  check.call("#{File.basename(dir)} key prefix", slots[:key_prefix], "#{ns}:save_")
+  plan = planner.save_slot(1, { 'pc' => analysis[:scenarios].first.to_s })
+  check.call("#{File.basename(dir)} save planned", plan[:performed], false)
+  check.call("#{File.basename(dir)} save key namespaced",
+             plan[:localStorage_key], "#{ns}:save_1")
+
+  # In-memory round-trip via a NullHost (no disk, no browser storage).
+  nh = Tyrano::NullHost.new(dir)
+  nb = Tyrano::SaveBridge.new(host: nh)
+  env = Tyrano::SaveBridge.build_envelope(slot: 1, vars: { 'probe' => true }, saved_at: TS)
+  loaded = Tyrano::SaveBridge.load(Tyrano::SaveBridge.dump(env))
+  check.call("#{File.basename(dir)} envelope round-trips", loaded['vars'], { 'probe' => true })
+
+  puts "  index=#{analysis[:index]} scenarios=#{analysis[:scenarios].size}"
+  puts "  ok: #{dir}: save planner + in-memory envelope round-trip (no JS/network)"
+end
+
+extra_beds = ARGV.dup
+extra_beds << ENV['TYRANO_BED'] if ENV['TYRANO_BED'] && !ENV['TYRANO_BED'].to_s.empty?
+extra_beds.each { |raw| probe_real_bed.call(File.expand_path(raw)) }
+
 # --- result ------------------------------------------------------------------
 if errors.empty?
   puts "ok: TyranoScript save/storage host bridge (#{checks} checks; " \

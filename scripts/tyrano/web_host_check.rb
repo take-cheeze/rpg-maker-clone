@@ -341,6 +341,60 @@ check.call('marker fixture boot_check exits 0 (never runs the stub)',
 check.call('marker fixture prints skip message',
            fixture_out.include?(SKIP_MESSAGE), true)
 
+# --- 8. optional real TyranoScript beds (ARGV and/or TYRANO_BED env) --------
+# Lenient static probe: map every discovered .ks to a serve.rb static fetch URL
+# and plan a namespaced storage key for the bed. No JS, no network, no server.
+probe_real_bed = lambda do |dir|
+  puts "== #{dir}"
+  unless File.directory?(dir)
+    errors << "bed path is not a directory: #{dir}"
+    warn "  FAIL bed path is not a directory: #{dir}"
+    next
+  end
+
+  analysis = Tyrano.analyze(dir)
+  if !analysis[:index] && analysis[:scenarios].empty?
+    errors << "#{dir}: not a TyranoScript layout (no index.html and no data/scenario/*.ks)"
+    warn "  FAIL #{dir}: not a TyranoScript layout (no index.html and no data/scenario/*.ks)"
+    next
+  end
+
+  eng = analysis[:engine]
+  bed_web = Tyrano::WebHost.new(bed_root: dir)
+  mapped = 0
+  analysis[:scenarios].each do |rel|
+    begin
+      plan = bed_web.load_scenario(rel)
+      expected = "#{Tyrano::WebHost::DEFAULT_STATIC_ORIGIN}/#{rel}"
+      check.call("#{File.basename(dir)}/#{rel} static url", plan[:url], expected)
+      check.call("#{File.basename(dir)}/#{rel} via static", plan[:via], :static)
+      check.call("#{File.basename(dir)}/#{rel} no proxy", plan[:proxy_applied], false)
+      mapped += 1
+    rescue StandardError => e
+      errors << "#{rel}: #{e.class}: #{e.message}"
+      warn "  FAIL #{rel}: #{e.class}: #{e.message}"
+    end
+  end
+
+  # A representative asset path plans to the same static origin (no proxy).
+  sample_asset = bed_web.asset_url('data/bgimage/dummy.png')
+  check.call("#{File.basename(dir)} asset static origin",
+             sample_asset[:url].start_with?(Tyrano::WebHost::DEFAULT_STATIC_ORIGIN + '/'), true)
+  check.call("#{File.basename(dir)} asset no proxy", sample_asset[:proxy_applied], false)
+
+  sg = bed_web.storage_get('probe_slot')
+  check.call("#{File.basename(dir)} storage key namespaced",
+             sg[:localStorage_key], "#{Tyrano::WebHost::DEFAULT_NAMESPACE}:probe_slot")
+
+  puts "  index=#{analysis[:index]} scenarios=#{analysis[:scenarios].size} " \
+       "engine_dirs=#{eng[:engine_dirs].inspect} plugins=#{eng[:plugins_dir]}"
+  puts "  ok: #{dir}: #{mapped} scenario(s) mapped to static serve.rb URLs (no JS/network)"
+end
+
+extra_beds = ARGV.dup
+extra_beds << ENV['TYRANO_BED'] if ENV['TYRANO_BED'] && !ENV['TYRANO_BED'].to_s.empty?
+extra_beds.each { |raw| probe_real_bed.call(File.expand_path(raw)) }
+
 # --- result ------------------------------------------------------------------
 if errors.empty?
   puts "ok: TyranoScript web-host adapter + boot-probe readiness " \
