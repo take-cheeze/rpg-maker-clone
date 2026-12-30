@@ -42,12 +42,13 @@ if [ "${#GAMES[@]}" -eq 0 ] ; then
     # kk1.12's own System chunk carries no default initial party (`party` is
     # an empty array, confirmed by loading its real RPG_RT.ldb) -- its real
     # party is assembled by the opening cutscene's own event commands, which
-    # `--rpg2k_new_game` does not simulate. A bare New Game against it left
-    # the engine itself raising ("undefined method '*' for NilClass",
-    # somewhere in the empty-party stats/UI path) before ever reaching the
-    # map, confirmed against CI. mtf-meido-action's own default party is
-    # `[1]`, which is what this headless smoke test actually needs.
-    GAMES=(data/Nepheshel206beta/Nepheshel206Rbeta data/mtf-meido-action/Debug)
+    # `--rpg2k_new_game` does not simulate. Genuine RPG_RT tolerates that
+    # (wine-confirmed 2026-12-30: New Game reaches the map with no hero, and
+    # the field menu opens with an empty panel), and this engine now does
+    # too, so kk1.12 is back in the defaults -- it is the only genuine
+    # RPG2003 test-bed here, and the only one that exercises the 2003
+    # New Game path end to end.
+    GAMES=(data/Nepheshel206beta/Nepheshel206Rbeta data/mtf-meido-action/Debug data/kk1.12)
 fi
 
 if [ ! -x "${ENGINE}" ] ; then
@@ -104,14 +105,12 @@ done
 # -- end to end against real data. Overridable so a
 # different project/troop can be driven instead.
 #
-# kk1.12 cannot stand in here either, for the same empty-default-party
-# reason the GAMES list above stays on mtf-meido-action: a bare New Game
-# against it never even reaches the map (see that comment), so a battle
-# can't follow. kk1.12 remains the right choice for genuine-RPG_RT-under-
-# wine verification (it ships a real RPG_RT.EXE, unlike mtf-meido-action's
-# EasyRPG-only Player.exe) and for scripts/rpg2k3/battle_command_check.rb's
-# static database decode, neither of which drives a bare New Game.
-BATTLE_GAME="${RPG2K_BATTLE_GAME:-data/mtf-meido-action/Debug}"
+# kk1.12's empty default party is no obstacle any more (see the GAMES
+# comment above), and its troop 14 is a real one-member fight, so the
+# battle pass runs against it by default -- the 2003 battle path end to
+# end, on genuine 2003 data, instead of only the map. mtf-meido-action
+# remains usable via RPG2K_BATTLE_GAME.
+BATTLE_GAME="${RPG2K_BATTLE_GAME:-data/kk1.12}"
 BATTLE_TROOP="${RPG2K_BATTLE_TROOP:-14}"
 if [ -f "${BATTLE_GAME}/RPG_RT.ldb" ] ; then
     checked=$((checked + 1))
