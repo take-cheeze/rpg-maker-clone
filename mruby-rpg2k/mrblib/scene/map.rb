@@ -12909,7 +12909,7 @@ class RPG2k
         @upper_bmp.clear
         if @chipset_bmp
           @lower_bmp.tile_grid @chipset_bmp, @tile_cells, ox, oy, @tiles_abf, @tiles_cf, false
-          @upper_bmp.tile_grid @chipset_bmp, @tile_cells, ox, oy, @tiles_abf, @tiles_cf, true
+          @upper_bmp.tile_grid @chipset_bmp, @tile_cells, ox, oy, @tiles_abf, @tiles_cf, true if @tiles_uses_upper > 0
         else
           draw_tile_colors ox, oy
         end
@@ -13120,6 +13120,7 @@ class RPG2k
       def fill_tile_cells(first_tx, first_ty)
         @tiles_uses_abf = 0
         @tiles_uses_cf = 0
+        @tiles_uses_upper = 0
         @tile_cells ||= RGSS::Table.new(COLS, ROWS, TILE_PLANES)
         fill_cell_block(0, COLS, 0, ROWS, first_tx, first_ty)
         @tiles_built = true
@@ -13159,7 +13160,7 @@ class RPG2k
       # Take columns +x0+...+x1+ of rows +y0+...+y1+ out of the animated cells' counts.
       def drop_cell_block(x0, x1, y0, y1)
         # (counts already at 0 have nothing to give back)
-        return if @tiles_uses_abf == 0 && @tiles_uses_cf == 0
+        return if @tiles_uses_abf == 0 && @tiles_uses_cf == 0 && @tiles_uses_upper == 0
         cells = @tile_cells
         ry = y0
         while ry < y1
@@ -13168,7 +13169,10 @@ class RPG2k
             p = 0
             while p < TILE_PLANES
               id = cells[rx, ry, p]
-              note_anim_input id, -1 if id != TILE_NONE
+              if id != TILE_NONE
+                note_anim_input id, -1
+                @tiles_uses_upper -= 1 if p == 2
+              end
               p += 1
             end
             rx += 1
@@ -13211,7 +13215,12 @@ class RPG2k
               upper = tile_cell_id(upper)
               note_anim_input upper, 1 if upper != TILE_NONE
               cells[rx, ry, 1] = above ? TILE_NONE : upper
-              cells[rx, ry, 2] = above ? upper : TILE_NONE
+              if above && upper != TILE_NONE
+                cells[rx, ry, 2] = upper
+                @tiles_uses_upper += 1
+              else
+                cells[rx, ry, 2] = TILE_NONE
+              end
             end
             rx += 1
           end
