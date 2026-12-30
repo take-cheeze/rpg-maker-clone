@@ -14296,6 +14296,15 @@ The work below is roughly ordered by the critical path to a walkable game
   need a genuine RPG2003 `RPG_RT.exe` driven the same header-only way
   (no save file at all, straight to New Game) with its own database's
   initial party emptied out first.
+  ✅ **Settled by wine capture (2026-12-30): genuine RPG_RT tolerates a
+  truly party-less New Game, and this engine does too.** A probe copy of
+  kk1.12 with map 1's autostart opening event (id 2) dropped and map 1
+  re-skinned from colourful map 2 reached the map on New Game with no
+  hero and no error, and Escape opened the field menu with an empty
+  party panel and gold 0 (no crash). The same bare New Game and the
+  troop-14 battle pass now reach their scenes in this engine as well, so
+  `scripts/rpg2k/boot_check.bash`'s defaults are restored to kk1.12 for
+  both passes instead of excluding it for the empty default party.
   ✅ **Follow-up (2026-09-06): the "permanently unverifiable" half above no
   longer holds — a genuine RPG2003 `RPG_RT.exe` test bed now exists
   (`data/kk1.12` + the official RTP via `scripts/rtp/2003_install.bash`, see

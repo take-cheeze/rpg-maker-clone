@@ -1,0 +1,1 @@
+- `scripts/rpg2k/boot_check.bash` runs its New Game and battle passes against kk1.12 again: genuine RPG_RT tolerates the game's empty default party under wine (New Game reaches the map, field menu opens empty), and so does this engine, so the 2003 test-bed is back in the defaults instead of excluded.
