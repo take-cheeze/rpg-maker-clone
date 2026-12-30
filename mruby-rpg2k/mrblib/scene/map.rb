@@ -4277,8 +4277,8 @@ class RPG2k
       MAX_COUNTER_REACH = 3
 
       def try_action_trigger
-        return if event_busy?
         return unless Input.trigger?(Input::C)
+        return if event_busy?
         # An action event **under the player** fires too: RPG_RT checks the tile
         # the party is standing on before the one it faces, which is how a
         # trigger-0 event on a doorway tile answers the action button. ~~Overlap
@@ -4384,8 +4384,8 @@ class RPG2k
       # onto the tile ahead. Returns true when it claimed the button, so the
       # ordinary event-action check is skipped that frame.
       def try_board_vehicle
-        return false if event_busy?
         return false unless Input.trigger?(Input::C)
+        return false if event_busy?
         if @state.boarded?
           airship = @state.boarded == :airship
           disembarked = disembark_vehicle
@@ -5089,6 +5089,7 @@ class RPG2k
         i = 0
         evs = @events
         size = evs.size
+        return if size == 0
         busy = allow_trigger && event_busy? ? true : false
         while i < size
           e = evs[i]
@@ -7091,9 +7092,9 @@ class RPG2k
       # The cancel button opens the main menu over the map, unless a Change Main
       # Menu Access command has forbidden it.
       def try_open_menu
-        return if event_busy?
         return unless @state.menu_access
         return unless Input.trigger?(Input::B)
+        return if event_busy?
         parent.push Scene::Menu.new(parent, @state)
       end
 
@@ -11738,21 +11739,21 @@ class RPG2k
       # reads agree.
       def player_intended_target
         return nil if @moving
-        return nil if event_busy?
         return nil if @player_route
         return nil if @state.boarded? # no touch trigger applies while riding
         dir = Input.dir4
         return nil if dir == 0
+        return nil if event_busy?
         target_tile(@state.x, @state.y, dir)
       end
 
       def step_movement
         return if advance_player_slide
 
-        return if event_busy? # don't start a new move while an event runs
         return if @player_route # a forced route controls the player
         dir = Input.dir4
         return if dir == 0
+        return if event_busy? # don't start a new move while an event runs
 
         @state.direction = dir
         nx, ny = target_tile(@state.x, @state.y, dir)
@@ -12317,8 +12318,27 @@ class RPG2k
 
       def render
         return if @covered
-        px, py = player_pixel
-        cam_x, cam_y = camera_position(px, py)
+        if @moving
+          px = @state.x * TILE + (@dest_x - @state.x) * @move_count
+          py = @state.y * TILE + (@dest_y - @state.y) * @move_count
+        else
+          px = @state.x * TILE
+          py = @state.y * TILE
+        end
+        screen = @state.screen
+        hero_cx = Game.camera_offset(px + TILE / 2, SCREEN_W, @map.width * TILE)
+        hero_cy = Game.camera_offset(py + TILE / 2, SCREEN_H, @map.height * TILE)
+        if screen.pan_locked?
+          @locked_cam ||= [hero_cx, hero_cy]
+          base_x, base_y = @locked_cam
+        else
+          @locked_cam = nil
+          base_x = hero_cx
+          base_y = hero_cy
+        end
+        ox, oy = screen.pan_offset
+        cam_x = base_x + ox - screen.shake_offset
+        cam_y = base_y + oy
 
         # The map itself never shows on the battle screen -- see
         # #set_map_layers_visible, which explains why the backdrop needs it gone
@@ -13555,7 +13575,14 @@ class RPG2k
       end
 
       def draw_player_frame
-        charset, charset_index = player_draw_charset
+        ch = @player_char
+        if ch && ch.graphic_name
+          charset = event_charset(ch.graphic_name)
+          charset_index = ch.graphic_index
+        else
+          charset = @charset
+          charset_index = @charset_index
+        end
         return unless charset
         pat = player_walk_pattern
         bush = player_bush_depth
