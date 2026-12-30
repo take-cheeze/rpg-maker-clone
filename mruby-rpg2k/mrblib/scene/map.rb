@@ -1229,9 +1229,9 @@ class RPG2k
         @state.update_pictures # picture moves progress every frame too
         update_sprite_flashes # Flash Sprite decays during events too
         update_vehicle_flashes # a vehicle's own map-triggered animation flash decays too
-        step_ownerless_map_animation # a fire-and-forget Show Battle Animation plays on, unattended
-        update_closing_windows # a closed message keeps shrinking in the background
-        watch_bgm_loop # so the "BGM played once" branch can be answered
+        step_ownerless_map_animation if @map_animation || @anim_wait # a fire-and-forget Show Battle Animation plays on, unattended
+        update_closing_windows if @closing_windows && !@closing_windows.empty? # a closed message keeps shrinking in the background
+        watch_bgm_loop unless @bgm_pos_unavailable # so the "BGM played once" branch can be answered
         @anim_frame += 1 # water / animated tiles cycle even during events
         # An event page's conditions may have just stopped (or started) holding;
         # re-select before anything reads a trigger or a graphic this frame.
@@ -1275,8 +1275,8 @@ class RPG2k
         # with no wait re-fires every frame for as long as its page condition
         # holds). See the "Autorun (auto-start) events run at most once per map
         # visit" bullet in docs/TODO.md.
-        @started_auto.clear
-        @started_common.clear
+        @started_auto.clear unless @started_auto.empty?
+        @started_common.clear unless @started_common.empty?
         # This real frame's foreground step budget starts fresh here (see
         # Game::Interpreter::MAX_STEPS/#reset_frame_steps) -- every
         # @interpreter.update call below, however many times #drive_event and
@@ -1327,8 +1327,13 @@ class RPG2k
         record_map_event_positions
         record_foreground_event_exec
         record_tile_substitutions
-        RGSS::Profiler.section(:"map.animate_events") { animate_events }
-        RGSS::Profiler.section(:"map.render") { render }
+        if RGSS::Profiler.enabled?
+          RGSS::Profiler.section(:"map.animate_events") { animate_events }
+          RGSS::Profiler.section(:"map.render") { render }
+        else
+          animate_events
+          render
+        end
       end
 
       private
@@ -1514,21 +1519,25 @@ class RPG2k
         draw_transition_mask screen
         update_map_tone screen.tint unless screen.tint_equal?(@map_tint)
 
-        r, g, b, strength = screen.flash_color
-        if strength <= 0
-          @flash_sprite.opacity = 0
-        else
-          rgb = [r, g, b]
-          if @flash_rgb != rgb
-            unless @flash_bmp
-              @flash_bmp = Bitmap.new(SCREEN_W, SCREEN_H)
-              @flash_bmp._defer
-              @flash_sprite.bitmap = @flash_bmp
+        if screen.flashing?
+          r, g, b, strength = screen.flash_color
+          if strength <= 0
+            @flash_sprite.opacity = 0
+          else
+            rgb = [r, g, b]
+            if @flash_rgb != rgb
+              unless @flash_bmp
+                @flash_bmp = Bitmap.new(SCREEN_W, SCREEN_H)
+                @flash_bmp._defer
+                @flash_sprite.bitmap = @flash_bmp
+              end
+              @flash_bmp.fill_rect 0, 0, SCREEN_W, SCREEN_H, Color.new(r, g, b, 255)
+              @flash_rgb = rgb
             end
-            @flash_bmp.fill_rect 0, 0, SCREEN_W, SCREEN_H, Color.new(r, g, b, 255)
-            @flash_rgb = rgb
+            @flash_sprite.opacity = strength
           end
-          @flash_sprite.opacity = strength
+        elsif @flash_sprite.opacity != 0
+          @flash_sprite.opacity = 0
         end
 
         draw_weather
@@ -6129,8 +6138,10 @@ class RPG2k
         # Invalidate the hero's cached frame whenever a flash was running this
         # tick — including the tick it ends on, so the last toned frame is
         # replaced by the plain one instead of staying baked in.
-        @last_frame = nil if @state.player_flash
-        @state.player_flash = tick_flash(@state.player_flash)
+        if @state.player_flash
+          @last_frame = nil
+          @state.player_flash = tick_flash(@state.player_flash)
+        end
         # A plain while loop instead of #each avoids allocating a Proc+env for
         # the block on every single frame. Safe without a defensive #dup:
         # #tick_flash only mutates the flash hash it is handed, it never
@@ -6169,7 +6180,7 @@ class RPG2k
       # Over TYPES (the keys #setup_sprites gives the Hash, in its order):
       # each_value builds an Array of the values every frame.
       def update_vehicle_flashes
-        return unless @vehicle_sprites
+        return if @vehicle_sprites.nil? || @vehicle_sprites.empty?
         types = Game::Vehicle::TYPES
         i = 0
         while i < types.size

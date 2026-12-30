@@ -572,6 +572,7 @@ module Game
 
       # For handlers in Ruby; Bridge.frame serves the DLLs.
       def frame(state)
+        return if @frame_hooks.empty?
         @frame_hooks.each { |h| h.call(state) }
       end
 
