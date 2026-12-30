@@ -1,0 +1,1 @@
+`scripts/tyrano/web_host_check.rb` and `scripts/tyrano/save_bridge_check.rb` accept optional real TyranoScript bed dirs (like `testbed_check.rb`), mapping scenarios to static serve.rb URLs and round-tripping a synthetic save envelope in-memory (no JS/network).
