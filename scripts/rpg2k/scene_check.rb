@@ -39,6 +39,10 @@ module RGSS
   # plain yield when profiling is off -- so stubbing it as exactly that keeps
   # the measured code path identical here.
   module Profiler
+    def self.enabled?
+      false
+    end
+
     def self.section(_name)
       yield
     end
