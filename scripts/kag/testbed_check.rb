@@ -365,9 +365,60 @@ sample_nodes.each { |n| sample_kinds[n[0]] = (sample_kinds[n[0]] || 0) + 1 }
 check.call('real sample.ks has tags/labels/text', (sample_kinds[:tag] || 0) >= 1 && (sample_kinds[:label] || 0) >= 1 && (sample_kinds[:text] || 0) >= 1, true)
 check.call('real sample.ks line numbers positive ints', sample_nodes.all? { |n| n.last.is_a?(Integer) && n.last >= 1 }, true)
 
+# --- optional real .ks beds (ARGV dirs/files; parse-only, no JS/TJS2/eval) --
+# Lenient sweep for a Tyrano/KAG game or SDK tree: parse every *.ks found under
+# each argument. Reports failures per file without aborting the sweep. No tag
+# execution, no TJS2, no network.
+extra_beds = ARGV.dup
+extra_total = 0
+extra_files = 0
+extra_beds.each do |raw|
+  dir = File.expand_path(raw)
+  unless File.exist?(dir)
+    errors << "bed path missing: #{dir}"
+    warn "  FAIL bed path missing: #{dir}"
+    next
+  end
+  files = if File.directory?(dir)
+            Dir.glob(File.join(dir, '**', '*.ks')).sort
+          else
+            [dir]
+          end
+  if files.empty?
+    warn "  skip #{dir}: no .ks files"
+    next
+  end
+  puts "== #{dir}"
+  bed_errors_before = errors.size
+  bed_nodes = 0
+  files.each do |f|
+    begin
+      src = File.open(f, 'rb') { |io| io.read }
+      nodes_b = KagScenario.parse(src)
+      bed_nodes += nodes_b.size
+      extra_total += nodes_b.size
+      extra_files += 1
+      # basic sanity: every node has a valid type and positive int line
+      nodes_b.each do |n|
+        unless valid_types.include?(n[0]) && n.last.is_a?(Integer) && n.last >= 1
+          errors << "#{f}: invalid node #{n.inspect}"
+          warn "  FAIL #{f}: invalid node #{n.inspect}"
+          break
+        end
+      end
+    rescue StandardError => e
+      errors << "#{f}: #{e.class}: #{e.message}"
+      warn "  FAIL #{f}: #{e.class}: #{e.message}"
+    end
+  end
+  bed_fail = errors.size - bed_errors_before
+  puts "  ok: #{dir}: #{files.size} .ks file(s), #{bed_nodes} node(s) parsed (#{bed_fail} failure(s); no TJS2/eval)"
+end
+
 # --- result -----------------------------------------------------------------
 if errors.empty?
-  puts "ok: KAG .ks parser coverage (sample.ks: #{nodes.size} nodes; coverage.ks: #{cov_nodes.size} nodes; real tyrano-sample: #{sample_nodes.size} nodes; comments, labels, tags/attrs/flags, &/* refs, structural control/macro/eval, mixed text, CRLF/CR)"
+  extra = extra_files > 0 ? "; real beds: #{extra_files} .ks file(s), #{extra_total} node(s)" : ""
+  puts "ok: KAG .ks parser coverage (sample.ks: #{nodes.size} nodes; coverage.ks: #{cov_nodes.size} nodes; real tyrano-sample: #{sample_nodes.size} nodes#{extra}; comments, labels, tags/attrs/flags, &/* refs, structural control/macro/eval, mixed text, CRLF/CR)"
   exit 0
 else
   warn "#{errors.size} KAG parser check(s) failed"
