@@ -3330,6 +3330,7 @@ end
  end
 
 class InnStubParty
+  def take_leader_graphic_dirty; false; end
   attr_reader :actors, :gold
   attr_accessor :leader
   def initialize(gold); @gold = gold; @actors = [InnStubActor.new('Hero')]; @leader = nil; end
@@ -3437,6 +3438,7 @@ class BattleStubActor
 end
 
 class BattleStubParty
+  def take_leader_graphic_dirty; false; end
   attr_reader :actors, :gold, :roster
   attr_accessor :leader
   # `rpg2003` stands in for the real `Game::Party#rpg2003?` (`Scene::Map
@@ -5500,6 +5502,7 @@ class RosterStub
   def existing(id); @h[id]; end
 end
 class RosterStubParty
+  def take_leader_graphic_dirty; false; end
   attr_reader :actors, :roster, :revision
   def initialize
     hero = RosterStubActor.new(1, 'Named')      # renamed by Enter Hero Name
@@ -9304,6 +9307,7 @@ class WipeStubActor
 end
 
 class WipeStubParty
+  def take_leader_graphic_dirty; false; end
   attr_reader :actors
   attr_accessor :leader
   def initialize; @actors = [WipeStubActor.new]; @leader = nil; end
@@ -9635,6 +9639,7 @@ class NameStubActor
   def initialize(id, name); @id = id; @name = name; end
 end
 class NameStubParty
+  def take_leader_graphic_dirty; false; end
   attr_reader :actors, :roster
   attr_accessor :leader
   # leader stays nil (no sprite to render) — the name widget doesn't need it.
@@ -10530,6 +10535,7 @@ class LevelStubActor
   def change_level_by(n); @level += n; end
 end
 class LevelStubParty
+  def take_leader_graphic_dirty; false; end
   attr_reader :actors, :roster
   attr_accessor :leader
   # A Change Level naming a fixed actor id resolves through the roster.
@@ -13498,6 +13504,7 @@ end
 # The battle_* hooks return canned commands so the checks assert the scene wires
 # them through (the numbers themselves are exercised in rpg2k_logic_check).
 class BattleMagicParty
+  def take_leader_graphic_dirty; false; end
   attr_reader :actors, :gold, :items
   attr_accessor :leader
   def initialize(hurt: false)
