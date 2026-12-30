@@ -177,7 +177,7 @@ REWRITES = {
         expect_lines: 46, digest: 'bde5e3ac2083f28d' },
       { first: '      def update_screen_overlay',
         last: '      end', # def update_screen_overlay's own `end`
-        expect_lines: 24, digest: '66c9787d3536f330' },
+        expect_lines: 28, digest: 'ebffd3472020706c' },
       { first: '      def reset_fade_bitmap',
         last: '      end', # def reset_fade_bitmap's own `end`
         expect_lines: 4, digest: '7108c1d9684772da' },
@@ -336,20 +336,25 @@ REWRITES = {
 ' }, # setup_screen_overlay
       { old: '        RGSS::Profiler.section(:"map.overlay") { update_screen_overlay }
 ',
-        new: '        RGSS::Profiler.section(:"map.overlay") { (screen = @state.screen; draw_transition_mask screen; update_map_tone screen.tint unless screen.tint_equal?(@map_tint); r, g, b, strength = screen.flash_color; if strength <= 0
-          @flash_sprite.opacity = 0
-        else
-          rgb = [r, g, b]
-          if @flash_rgb != rgb
-            unless @flash_bmp
-              @flash_bmp = Bitmap.new(SCREEN_W, SCREEN_H)
-              @flash_bmp._defer
-              @flash_sprite.bitmap = @flash_bmp
+        new: '        RGSS::Profiler.section(:"map.overlay") { (screen = @state.screen; draw_transition_mask screen; update_map_tone screen.tint unless screen.tint_equal?(@map_tint); if screen.flashing?
+          r, g, b, strength = screen.flash_color
+          if strength <= 0
+            @flash_sprite.opacity = 0
+          else
+            rgb = [r, g, b]
+            if @flash_rgb != rgb
+              unless @flash_bmp
+                @flash_bmp = Bitmap.new(SCREEN_W, SCREEN_H)
+                @flash_bmp._defer
+                @flash_sprite.bitmap = @flash_bmp
+              end
+              @flash_bmp.fill_rect 0, 0, SCREEN_W, SCREEN_H, Color.new(r, g, b, 255)
+              @flash_rgb = rgb
             end
-            @flash_bmp.fill_rect 0, 0, SCREEN_W, SCREEN_H, Color.new(r, g, b, 255)
-            @flash_rgb = rgb
+            @flash_sprite.opacity = strength
           end
-          @flash_sprite.opacity = strength
+        elsif @flash_sprite.opacity != 0
+          @flash_sprite.opacity = 0
         end; draw_weather) }
 ' }, # update_screen_overlay
       { old: '          reset_fade_bitmap if @fade_masked
@@ -532,13 +537,15 @@ REWRITES = {
         new: '        (@warned_stale_terrain[[x, y]] ? nil : (@warned_stale_terrain[[x, y]] = true; $stderr.puts "[RPG2k] Terrain: tile (#{x}, #{y}) references terrain " \\
                      "##{tid}, which no longer exists in the database")) if row.nil?
 ' }, # warn_stale_terrain
-      { old: '        step_ownerless_map_animation # a fire-and-forget Show Battle Animation plays on, unattended
+      { old: '        step_ownerless_map_animation if @map_animation || @anim_wait # a fire-and-forget Show Battle Animation plays on, unattended
 ',
-        new: '        (!(@map_animation_interp.nil?) ? nil : (if @map_animation
+        new: '        if @map_animation || @anim_wait
+          (!(@map_animation_interp.nil?) ? nil : (if @map_animation
           step_map_animation unless @map_animation[:battle]
         elsif @anim_wait
           step_animation_wait
-        end)) # a fire-and-forget Show Battle Animation plays on, unattended
+        end))
+        end # a fire-and-forget Show Battle Animation plays on, unattended
 ' }, # step_ownerless_map_animation
       { old: '        @map_animation = start_map_animation(req)
 ',
