@@ -1,0 +1,1 @@
+- Cut idle per-frame Ruby and block calls in RPG2k's `Scene::Map` by guarding `Game::Screen#update` effect sub-methods and `Game::State#tick_timer`, skipping `draw_one_timer` when timers are hidden, and unrolling `Scene::Map#draw_vehicles` with direct `map_id` checks.

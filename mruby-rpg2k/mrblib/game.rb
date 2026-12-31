@@ -8852,11 +8852,15 @@ module Game
 
     # Advance every active effect one frame. Called once per frame by the scene.
     def update
-      update_tint
-      update_shake
-      update_flash
-      update_pan
-      update_fade
+      update_tint if @frames > 0
+      if @shake_frames > 0
+        update_shake
+      elsif @shake_offset != 0
+        @shake_offset = 0
+      end
+      update_flash if @flash_frames > 0
+      update_pan if @pan_x != @pan_tx || @pan_y != @pan_ty
+      update_fade if @fade_frames > 0
     end
 
     private
@@ -10735,7 +10739,7 @@ module Game
     # on a map change, alongside erase_all_pictures.
     def clear_parallax; @parallax = nil; end
 
-    attr_reader :pictures
+    attr_reader :pictures, :timers, :vehicles
     # The vehicle the party is currently riding (:boat / :ship / :airship), or
     # nil when on foot. Set by boarding on the map and persisted in the save.
     attr_accessor :boarded
@@ -10821,9 +10825,11 @@ module Game
     # telling them whether a fight is running. Returns true when either reached
     # zero on this frame.
     def tick_timer(battle = false)
-      t0 = @timers[0].tick(battle)
-      t1 = @timers[1].tick(battle)
-      t0 || t1
+      t0 = @timers[0]
+      t1 = @timers[1]
+      r0 = t0.running && t0.frames > 0 ? t0.tick(battle) : false
+      r1 = t1.running && t1.frames > 0 ? t1.tick(battle) : false
+      r0 || r1
     end
 
     # The Game::Timer for slot `id` — 0 the RPG2000 timer, 1 the second one

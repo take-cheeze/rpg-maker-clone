@@ -12469,9 +12469,10 @@ class RPG2k
       # pushed menu/battle scene gets.
       def draw_timer
         battle = !@battle.nil?
-        @timer_sprites ||= [nil, nil]
-        draw_one_timer(0, battle)
-        draw_one_timer(1, battle)
+        sprites = (@timer_sprites ||= [nil, nil])
+        timers = @state.timers
+        draw_one_timer(0, battle) if timers[0].visible || sprites[0]
+        draw_one_timer(1, battle) if timers[1].visible || sprites[1]
       end
 
       def draw_one_timer(id, battle)
@@ -12587,33 +12588,53 @@ class RPG2k
       def draw_vehicles(cam_x, cam_y, px, py)
         return unless @vehicle_sprites
         @airship_shadow.visible = false if @airship_shadow
-        Game::Vehicle::TYPES.each do |type|
-          spr = @vehicle_sprites[type]
-          v = @state.vehicle(type)
-          charset = (v.placed? && v.map_id == @state.map_id) ? vehicle_charset(v) : nil
-          unless charset
-            spr.visible = false if spr
-            next
-          end
-          spr ||= make_vehicle_sprite(type)
-          ridden = @state.boarded == type
-          vpx = ridden ? px : v.x * TILE
-          vpy = ridden ? py : v.y * TILE
-          sx = vpx - cam_x - (Game::CharSet::WIDTH - TILE) / 2
-          sy = vpy - cam_y - (Game::CharSet::HEIGHT - TILE)
-          if type == :airship
-            # The shadow marks the ground tile; the airship floats above it.
-            shadow = airship_shadow
-            shadow.x = vpx - cam_x
-            shadow.y = vpy - cam_y
-            shadow.visible = true
-            sy -= AIRSHIP_ALTITUDE
-          end
-          spr.x = sx
-          spr.y = sy
-          spr.visible = true
-          draw_vehicle_frame(type, v, charset, vehicle_charset_index(v), ridden)
+        vehicles = @state.vehicles
+        map_id = @state.map_id
+        v = vehicles[:boat]
+        if v.map_id > 0 && v.map_id == map_id
+          draw_one_vehicle(:boat, v, cam_x, cam_y, px, py)
+        elsif (spr = @vehicle_sprites[:boat])
+          spr.visible = false
         end
+        v = vehicles[:ship]
+        if v.map_id > 0 && v.map_id == map_id
+          draw_one_vehicle(:ship, v, cam_x, cam_y, px, py)
+        elsif (spr = @vehicle_sprites[:ship])
+          spr.visible = false
+        end
+        v = vehicles[:airship]
+        if v.map_id > 0 && v.map_id == map_id
+          draw_one_vehicle(:airship, v, cam_x, cam_y, px, py)
+        elsif (spr = @vehicle_sprites[:airship])
+          spr.visible = false
+        end
+      end
+
+      def draw_one_vehicle(type, v, cam_x, cam_y, px, py)
+        spr = @vehicle_sprites[type]
+        charset = vehicle_charset(v)
+        unless charset
+          spr.visible = false if spr
+          return
+        end
+        spr ||= make_vehicle_sprite(type)
+        ridden = @state.boarded == type
+        vpx = ridden ? px : v.x * TILE
+        vpy = ridden ? py : v.y * TILE
+        sx = vpx - cam_x - (Game::CharSet::WIDTH - TILE) / 2
+        sy = vpy - cam_y - (Game::CharSet::HEIGHT - TILE)
+        if type == :airship
+          # The shadow marks the ground tile; the airship floats above it.
+          shadow = airship_shadow
+          shadow.x = vpx - cam_x
+          shadow.y = vpy - cam_y
+          shadow.visible = true
+          sy -= AIRSHIP_ALTITUDE
+        end
+        spr.x = sx
+        spr.y = sy
+        spr.visible = true
+        draw_vehicle_frame(type, v, charset, vehicle_charset_index(v), ridden)
       end
 
       # Blit the vehicle's CharSet cell into its sprite buffer, skipping the
