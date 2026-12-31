@@ -90,7 +90,7 @@ REWRITES = {
         expect_lines: 11, digest: '16eb94c7cf38c6f0' },
       { first: '    def update_pan',
         last: '    end', # def update_pan's own `end`
-        expect_lines: 4, digest: 'cf754f7c739d3a9c' },
+        expect_lines: 4, digest: '83f4ae7f6c79d795' },
       { first: '    def finish_move',
         last: '    end', # def finish_move's own `end`
         expect_lines: 4, digest: '0c563b19a2c5db0b' },
@@ -141,7 +141,7 @@ REWRITES = {
 ' }, # zoom_rect
       { old: '      update_pan
 ',
-        new: '      (@pan_x = approach(@pan_x, @pan_tx, @pan_step); @pan_y = approach(@pan_y, @pan_ty, @pan_step_y))
+        new: '      (@pan_x = approach(@pan_x, @pan_tx, @pan_step) unless @pan_x == @pan_tx; @pan_y = approach(@pan_y, @pan_ty, @pan_step_y) unless @pan_y == @pan_ty)
 ' }, # update_pan
       { old: '      finish_move if @frames == 0
 ',
@@ -334,28 +334,55 @@ REWRITES = {
 ',
         new: '        (@fade_sprite = Sprite.new; @fade_sprite.z = 500; @fade_bmp = Bitmap.new(SCREEN_W, SCREEN_H); @fade_bmp._defer; @fade_bmp.fill_rect 0, 0, SCREEN_W, SCREEN_H, Color.new(0, 0, 0, 255); @fade_sprite.bitmap = @fade_bmp; @fade_sprite.opacity = 0; @fade_masked = false; @transition_capture = nil; @captured_transition = nil; @random_blocks_transition = nil; @flash_sprite = Sprite.new; @flash_sprite.z = 450; @flash_sprite.opacity = 0; @flash_rgb = nil; @weather_sprite = Sprite.new; @weather_sprite.z = 430; @weather_sprite.visible = false)
 ' }, # setup_screen_overlay
-      { old: '        RGSS::Profiler.section(:"map.overlay") { update_screen_overlay }
+      { old: '        if profiling
+          RGSS::Profiler.section(:"map.overlay") { update_screen_overlay }
+        else
+          update_screen_overlay
+        end
 ',
-        new: '        RGSS::Profiler.section(:"map.overlay") { (screen = @state.screen; draw_transition_mask screen; update_map_tone screen.tint unless screen.tint_equal?(@map_tint); if screen.flashing?
-          r, g, b, strength = screen.flash_color
-          if strength <= 0
-            @flash_sprite.opacity = 0
-          else
-            rgb = [r, g, b]
-            if @flash_rgb != rgb
-              unless @flash_bmp
-                @flash_bmp = Bitmap.new(SCREEN_W, SCREEN_H)
-                @flash_bmp._defer
-                @flash_sprite.bitmap = @flash_bmp
+        new: '        if profiling
+          RGSS::Profiler.section(:"map.overlay") { (screen = @state.screen; draw_transition_mask screen; update_map_tone screen.tint unless screen.tint_equal?(@map_tint); if screen.flashing?
+            r, g, b, strength = screen.flash_color
+            if strength <= 0
+              @flash_sprite.opacity = 0
+            else
+              rgb = [r, g, b]
+              if @flash_rgb != rgb
+                unless @flash_bmp
+                  @flash_bmp = Bitmap.new(SCREEN_W, SCREEN_H)
+                  @flash_bmp._defer
+                  @flash_sprite.bitmap = @flash_bmp
+                end
+                @flash_bmp.fill_rect 0, 0, SCREEN_W, SCREEN_H, Color.new(r, g, b, 255)
+                @flash_rgb = rgb
               end
-              @flash_bmp.fill_rect 0, 0, SCREEN_W, SCREEN_H, Color.new(r, g, b, 255)
-              @flash_rgb = rgb
+              @flash_sprite.opacity = strength
             end
-            @flash_sprite.opacity = strength
-          end
-        elsif @flash_sprite.opacity != 0
-          @flash_sprite.opacity = 0
-        end; draw_weather) }
+          elsif @flash_sprite.opacity != 0
+            @flash_sprite.opacity = 0
+          end; draw_weather) }
+        else
+          (screen = @state.screen; draw_transition_mask screen; update_map_tone screen.tint unless screen.tint_equal?(@map_tint); if screen.flashing?
+            r, g, b, strength = screen.flash_color
+            if strength <= 0
+              @flash_sprite.opacity = 0
+            else
+              rgb = [r, g, b]
+              if @flash_rgb != rgb
+                unless @flash_bmp
+                  @flash_bmp = Bitmap.new(SCREEN_W, SCREEN_H)
+                  @flash_bmp._defer
+                  @flash_sprite.bitmap = @flash_bmp
+                end
+                @flash_bmp.fill_rect 0, 0, SCREEN_W, SCREEN_H, Color.new(r, g, b, 255)
+                @flash_rgb = rgb
+              end
+              @flash_sprite.opacity = strength
+            end
+          elsif @flash_sprite.opacity != 0
+            @flash_sprite.opacity = 0
+          end; draw_weather)
+        end
 ' }, # update_screen_overlay
       { old: '          reset_fade_bitmap if @fade_masked
 ',

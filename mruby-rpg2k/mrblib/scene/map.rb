@@ -6602,6 +6602,7 @@ class RPG2k
       # tile-snapped, whether parked, ridden, or -- now -- mid-route), so
       # there is no separate slide phase to drive here.
       def step_vehicle_routes
+        return if @vehicle_routes.empty?
         Game::Vehicle::TYPES.each { |type| step_vehicle_route(type) }
       end
 
@@ -6619,7 +6620,7 @@ class RPG2k
         v.y = ch.y
         v.direction = ch.direction
         if route.done?
-          @vehicle_routes[type] = nil
+          @vehicle_routes.delete(type)
           # The frequency in effect before this route started reasserts
           # itself the instant a non-repeating route finishes -- ported from
           # a reference implementation's own cancel-move-route logic, which
@@ -12337,18 +12338,25 @@ class RPG2k
           base_y = hero_cy
         end
         ox, oy = screen.pan_offset
-        cam_x = base_x + ox - screen.shake_offset
+        shake = screen.shake_offset
+        cam_x = base_x + ox - shake
         cam_y = base_y + oy
 
         # The map itself never shows on the battle screen -- see
         # #set_map_layers_visible, which explains why the backdrop needs it gone
         # rather than merely sitting above it.
+        profiling = RGSS::Profiler.enabled?
         if @battle
           set_map_layers_visible false
         else
           set_map_layers_visible true
-          RGSS::Profiler.section(:"map.parallax") { draw_parallax cam_x, cam_y }
-          RGSS::Profiler.section(:"map.layers") { draw_layers cam_x, cam_y }
+          if profiling
+            RGSS::Profiler.section(:"map.parallax") { draw_parallax cam_x, cam_y }
+            RGSS::Profiler.section(:"map.layers") { draw_layers cam_x, cam_y }
+          else
+            draw_parallax cam_x, cam_y
+            draw_layers cam_x, cam_y
+          end
 
           @player_sprite.x = px - cam_x - (Game::CharSet::WIDTH - TILE) / 2
           @player_sprite.y = py - cam_y - (Game::CharSet::HEIGHT - TILE) -
@@ -12356,7 +12364,12 @@ class RPG2k
           # Reflect the Set Transparent Flag command (and the leader graphic's
           # own translucent-ghost flag) every frame -- see #apply_player_visibility.
           apply_player_visibility
-          RGSS::Profiler.section(:"map.chars") do
+          if profiling
+            RGSS::Profiler.section(:"map.chars") do
+              draw_player_frame
+              draw_vehicles cam_x, cam_y, px, py
+            end
+          else
             draw_player_frame
             draw_vehicles cam_x, cam_y, px, py
           end
@@ -12365,7 +12378,11 @@ class RPG2k
         # battlers) and #draw_map_animation drives the in-battle Show Battle
         # Animation through the very same path as the map one -- see its own
         # `ma[:battle]` branch.
-        RGSS::Profiler.section(:"map.animation") { draw_map_animation cam_x, cam_y }
+        if profiling
+          RGSS::Profiler.section(:"map.animation") { draw_map_animation cam_x, cam_y }
+        else
+          draw_map_animation cam_x, cam_y
+        end
 
         # Pictures never show on the battle screen (yado.tk / 01_shoshin's
         # 011_siyou: "none show on Menu/Battle screens") -- unlike the Menu
@@ -12380,13 +12397,23 @@ class RPG2k
         # -- and immediately redraws -- the instant the battle UI is gone.
         if @battle
           @picture_sprite.visible = false
-          Game::Maniac.draw_battle_pictures(self, @state.pictures, cam_x, cam_y, @state.screen.shake_offset)
+          Game::Maniac.draw_battle_pictures(self, @state.pictures, cam_x, cam_y, shake)
         else
-          own = !Game::Maniac.draw_pictures(self, @state.pictures, cam_x, cam_y, @state.screen.shake_offset)
+          own = !Game::Maniac.draw_pictures(self, @state.pictures, cam_x, cam_y, shake)
           @picture_sprite.visible = own
-          RGSS::Profiler.section(:"map.pictures") { draw_pictures cam_x, cam_y } if own
+          if own
+            if profiling
+              RGSS::Profiler.section(:"map.pictures") { draw_pictures cam_x, cam_y }
+            else
+              draw_pictures cam_x, cam_y
+            end
+          end
         end
-        RGSS::Profiler.section(:"map.overlay") { update_screen_overlay }
+        if profiling
+          RGSS::Profiler.section(:"map.overlay") { update_screen_overlay }
+        else
+          update_screen_overlay
+        end
         draw_timer
       end
 
