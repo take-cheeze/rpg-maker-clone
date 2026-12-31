@@ -139,15 +139,15 @@ REWRITES = {
         sh = @height - @height * p / d
       end; [0, 0, @width, @height, (@width - sw) / 2, (@height - sh) / 2, sw, sh])]
 ' }, # zoom_rect
-      { old: '      update_pan
+      { old: '      update_pan if @pan_x != @pan_tx || @pan_y != @pan_ty
 ',
-        new: '      (@pan_x = approach(@pan_x, @pan_tx, @pan_step) unless @pan_x == @pan_tx; @pan_y = approach(@pan_y, @pan_ty, @pan_step_y) unless @pan_y == @pan_ty)
+        new: '      (@pan_x = approach(@pan_x, @pan_tx, @pan_step) unless @pan_x == @pan_tx; @pan_y = approach(@pan_y, @pan_ty, @pan_step_y) unless @pan_y == @pan_ty) if @pan_x != @pan_tx || @pan_y != @pan_ty
 ' }, # update_pan
       { old: '      finish_move if @frames == 0
 ',
         new: '      (@x = @tx; @y = @ty; @zoom = @tzoom; @opacity = @topacity; @red = @tred; @green = @tgreen; @blue = @tblue; @saturation = @tsat) if @frames == 0
 ' }, # finish_move
-      { old: '      update_flash
+      { old: '      update_flash if @flash_frames > 0
 ',
         new: '      (unless (@flash_frames <= 0); @flash_frames -= 1; if @flash_frames <= 0 && @flash_continuous
         # A Begin strobe never settles: re-arm at peak strength for another
@@ -157,7 +157,7 @@ REWRITES = {
       else
         # Strength fades linearly from the peak power to 0 across the duration.
         @flash_strength = @flash_total > 0 ? @flash_power * @flash_frames / @flash_total : 0
-      end; end)
+      end; end) if @flash_frames > 0
 ' }, # update_flash
     ],
   },
@@ -246,7 +246,7 @@ REWRITES = {
         expect_lines: 5, digest: 'ebdb38f1868b9e1b' },
       { first: '      def draw_timer',
         last: '      end', # def draw_timer's own `end`
-        expect_lines: 6, digest: '6115d4f38fd493a5' },
+        expect_lines: 7, digest: '66f8a476eb26d369' },
       { first: '      def build_timer_sprite',
         last: '      end', # def build_timer_sprite's own `end`
         expect_lines: 6, digest: '4b5acbbd863e7c08' },
@@ -502,7 +502,7 @@ REWRITES = {
 ' }, # hero_screen_y
       { old: '        draw_timer
 ',
-        new: '        (battle = !@battle.nil?; @timer_sprites ||= [nil, nil]; draw_one_timer(0, battle); draw_one_timer(1, battle))
+        new: '        (battle = !@battle.nil?; sprites = (@timer_sprites ||= [nil, nil]); timers = @state.timers; draw_one_timer(0, battle) if timers[0].visible || sprites[0]; draw_one_timer(1, battle) if timers[1].visible || sprites[1])
 ' }, # draw_timer
       { old: '        spr ||= (@timer_sprites[id] = build_timer_sprite)
 ',
