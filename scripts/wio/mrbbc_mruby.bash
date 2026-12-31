@@ -260,6 +260,10 @@ RT_FLAGS=(
   -include "$work/mrbbc_used.h"
 )
 [ -n "${MRBBC_RT_EXTRA:-}" ] && read -r -a _rt_extra <<< "$MRBBC_RT_EXTRA" && RT_FLAGS+=("${_rt_extra[@]}")
+if [ "${WIO_CORE_ARITY:-0}" != 1 ]; then
+  # Skip the core arity table (mrbbc_core_arity.inc); bad builtin arity raises NotImplementedError instead of ArgumentError.
+  RT_FLAGS+=(-DMRBBC_NO_CORE_ARITY=1)
+fi
 if [ "${WIO_RC:-0}" = 1 ]; then
   RT_FLAGS+=(-DMRBBC_RC=1 -DMRBBC_RC_DEFERRED=1 -DMRBBC_RC_CYCLES=1)
 else
