@@ -168,7 +168,7 @@ compile_closed = lambda do |dir, srcs, test_natives, init_flags|
   split_qbe_script = File.join(NFCXX, 'scripts/pathb-qbe-split.rb')
   split_qbe = !File.exist?(split_c_script) && File.exist?(split_qbe_script)
   if split_qbe
-    cg_bin = File.join(work, 'pathb-cg')
+    cg_bin = File.join(desk_work, 'pathb-cg')
     run!(RbConfig.ruby, split_qbe_script, "--jobs=#{split_jobs}", "--cg=#{cg_bin}",
          File.join(dir, 'test.ir'), pieces)
   else
