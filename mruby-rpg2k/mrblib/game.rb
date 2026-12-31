@@ -8576,7 +8576,12 @@ module Game
     # Whether #tint would equal +t+, without building the Array: the map asks
     # every frame and the tint rarely moves.
     def tint_equal?(t)
-      !t.nil? && t.size == 4 && t[0] == @r.to_i && t[1] == @g.to_i && t[2] == @b.to_i && t[3] == @sat.to_i
+      return false if t.nil? || t.size != 4
+      if @frames > 0
+        t[0] == @r.to_i && t[1] == @g.to_i && t[2] == @b.to_i && t[3] == @sat.to_i
+      else
+        t[0] == @r && t[1] == @g && t[2] == @b && t[3] == @sat
+      end
     end
 
     # True while a tint transition is still in progress.
@@ -8974,8 +8979,8 @@ module Game
 
     # Step the pan offset toward its target, landing exactly on the last frame.
     def update_pan
-      @pan_x = approach(@pan_x, @pan_tx, @pan_step)
-      @pan_y = approach(@pan_y, @pan_ty, @pan_step_y)
+      @pan_x = approach(@pan_x, @pan_tx, @pan_step) unless @pan_x == @pan_tx
+      @pan_y = approach(@pan_y, @pan_ty, @pan_step_y) unless @pan_y == @pan_ty
     end
 
     # Move `cur` toward `target` by at most `step` (never overshooting).
@@ -10816,9 +10821,9 @@ module Game
     # telling them whether a fight is running. Returns true when either reached
     # zero on this frame.
     def tick_timer(battle = false)
-      finished = false
-      @timers.each { |t| finished = true if t.tick(battle) }
-      finished
+      t0 = @timers[0].tick(battle)
+      t1 = @timers[1].tick(battle)
+      t0 || t1
     end
 
     # The Game::Timer for slot `id` — 0 the RPG2000 timer, 1 the second one
@@ -10832,12 +10837,12 @@ module Game
     #
     # Everything written before the second timer existed talks to the first one,
     # so these keep reading and writing it by name.
-    def timer_seconds; timer(0).seconds; end
+    def timer_seconds; @timers[0].seconds; end
     def timer_display_text; timer(0).display_text; end
 
     # Timer2's own remaining seconds -- RPG2003's map-event page TIMER2
     # condition reads this, not #timer_seconds (Timer1's).
-    def timer2_seconds; timer(1).seconds; end
+    def timer2_seconds; @timers[1].seconds; end
     def timer_frames; timer(0).frames; end
     def timer_frames=(v); timer(0).frames = v; end
     def timer_running; timer(0).running; end
