@@ -300,7 +300,10 @@ closed_flags << '--no-core-natives' unless WASM
 LOWER_NOTES = /: off \(|direct_static_sends: 0 sends/
 # As one C file of 270 MB the closed world takes the compiler over 20 minutes and 10 GB: it is written and compiled in
 # pieces. (The browser's stays whole: it is lowered for size, and emcc's per-chunk overhead makes splitting slower.)
-split_world = !WASM
+split_c_script = File.join(NFCXX, 'scripts/pathb-c-split.rb')
+split_qbe_script = File.join(NFCXX, 'scripts/pathb-qbe-split.rb')
+split_qbe = !WASM && !File.exist?(split_c_script) && File.exist?(split_qbe_script)
+split_world = !WASM && (File.exist?(split_c_script) || split_qbe)
 reuse_world = ENV['RPGMAKER_MRBBC_REUSE_WORLD'].to_s
 if WASM && !reuse_world.empty? && File.exist?(File.join(reuse_world, 'world.c')) &&
    File.exist?(File.join(reuse_world, 'xp', 'world.c'))
@@ -527,8 +530,13 @@ world_objects = worlds.map do |prefix, dir|
   compile = [*CC_LAUNCHER, *CC, '-std=gnu99', world_opt, '-w', *defines, "-I#{RT}", "-I#{gen}", *renames]
   if split_world && dir == work
     FileUtils.rm_rf(pieces)
-    split_cmd = [RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-split.rb'), "--cc=#{Shellwords.join(compile)}",
-                 File.join(dir, 'world.ir'), pieces]
+    if split_qbe
+      split_cmd = [RbConfig.ruby, split_qbe_script, "--cg=#{qbe_cmd}",
+                   File.join(dir, 'world.ir'), pieces]
+    else
+      split_cmd = [RbConfig.ruby, split_c_script, "--cc=#{Shellwords.join(compile)}",
+                   File.join(dir, 'world.ir'), pieces]
+    end
   else
     # Queue large single-file worlds first to minimize tail latency.
     jobs.unshift([*compile, '-c', File.join(dir, 'world.c'), '-o', obj])
@@ -593,8 +601,11 @@ workers = Array.new([Etc.nprocessors, 8].min) do
 end
 workers.each(&:join)
 abort "compile failures (#{failures.size}):\n#{failures.join("\n")}" unless failures.empty?
-# Run pathb-c-split.rb with the full machine after the C++ jobs so it does not compete for CPU/RAM.
-run!(*split_cmd) if split_cmd
+# Run split script with the full machine after the C++ jobs so it does not compete for CPU/RAM.
+if split_cmd
+  pathb_cg_thread&.join if split_qbe
+  run!(*split_cmd)
+end
 if split_world
   run!(*CC, '-r', '-nostdlib', '-o', File.join(work, 'world.c.o'), "@#{File.join(pieces, 'objects.txt')}")
   FileUtils.rm_rf(pieces)
@@ -604,8 +615,13 @@ world_objects.each do |prefix, obj|
   next objects << obj if WASM
 
   local = File.join(File.dirname(obj), 'world.o')
+  redef = if split_qbe && prefix == 'closed'
+            ENTRIES.flat_map { |n| ['--redefine-sym', "#{n}=#{prefix}_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}"] }
+          else
+            []
+          end
   keep = ENTRIES.flat_map { |n| ['--keep-global-symbol', "#{prefix}_#{n.delete_prefix('mrbbc_').delete_prefix('mrb_')}"] }
-  run!(*tool('OBJCOPY', 'objcopy'), *keep, obj, local)
+  run!(*tool('OBJCOPY', 'objcopy'), *redef, *keep, obj, local)
   objects << local
 end
 
