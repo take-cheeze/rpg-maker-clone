@@ -164,12 +164,22 @@ compile_closed = lambda do |dir, srcs, test_natives, init_flags|
   pieces = File.join(dir, 'world-c')
   FileUtils.rm_rf(pieces)
   split_jobs = combine ? Etc.nprocessors : [Etc.nprocessors / test_jobs, 1].max
-  run!(RbConfig.ruby, File.join(NFCXX, 'scripts/pathb-c-split.rb'), "--jobs=#{split_jobs}",
-       "--cc=#{Shellwords.join(world_cc)}", File.join(dir, 'test.ir'), pieces)
+  split_c_script = File.join(NFCXX, 'scripts/pathb-c-split.rb')
+  split_qbe_script = File.join(NFCXX, 'scripts/pathb-qbe-split.rb')
+  split_qbe = !File.exist?(split_c_script) && File.exist?(split_qbe_script)
+  if split_qbe
+    cg_bin = File.join(work, 'pathb-cg')
+    run!(RbConfig.ruby, split_qbe_script, "--jobs=#{split_jobs}", "--cg=#{cg_bin}",
+         File.join(dir, 'test.ir'), pieces)
+  else
+    run!(RbConfig.ruby, split_c_script, "--jobs=#{split_jobs}",
+         "--cc=#{Shellwords.join(world_cc)}", File.join(dir, 'test.ir'), pieces)
+  end
   run!(*cc, '-r', '-nostdlib', '-o', File.join(dir, 'world.c.o'), "@#{File.join(pieces, 'objects.txt')}")
   FileUtils.rm_rf(pieces)
   # the program's other symbols stay local: the archive has the XP engine's world
-  run!(ENV.fetch('OBJCOPY', 'objcopy'), *ENTRIES.flat_map { |n| ['--keep-global-symbol', entry.call(n)] },
+  redef = split_qbe ? ENTRIES.flat_map { |n| ['--redefine-sym', "#{n}=#{entry.call(n)}"] } : []
+  run!(ENV.fetch('OBJCOPY', 'objcopy'), *redef, *ENTRIES.flat_map { |n| ['--keep-global-symbol', entry.call(n)] },
        File.join(dir, 'world.c.o'), File.join(dir, 'world.o'))
   objs = [File.join(dir, 'world.o'), File.join(dir, 'main.o')]
   run!(*cxx_launcher, *cxx, '-std=gnu++17', '-O1', *defines, *init_flags, *includes, '-c', main_src, '-o', objs.last)
