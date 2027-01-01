@@ -1441,6 +1441,8 @@ end
 
 # Any real project handed to us, plus whatever is unpacked under ./data.
 games = ARGV.dup
+env_bed = ENV['RPGVX_BED']
+games << env_bed if env_bed && !env_bed.to_s.empty?
 games = discover_games(File.join(ROOT, "data")) if games.empty?
 games.each do |dir|
   db = checker.check_project(dir)
