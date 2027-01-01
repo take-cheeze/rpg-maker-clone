@@ -326,7 +326,9 @@ def check_game(dir)
   end
 end
 
-dirs = ARGV
+dirs = ARGV.dup
+env_bed = ENV['RPG2K_BED']
+dirs << env_bed if env_bed && !env_bed.to_s.empty?
 if dirs.empty?
   dirs = Dir[File.join(root, 'data', '**', 'RPG_RT.ldb')].map { |f| File.dirname(f) }.sort
 end
