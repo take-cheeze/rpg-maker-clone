@@ -2626,9 +2626,11 @@ end
 
 # RPG2003's own Wait dialog adds a "wait until the Decision key is pressed"
 # mode (Interpreter#do_wait's own `:wait_key_enter`, param1 nonzero) that
-# ignores the timed duration in param0 entirely -- ported from a reference implementation
-# Player's `CommandWait`, NOT independently confirmed against genuine
-# RPG_RT under wine. Drives the
+# ignores the timed duration in param0 entirely -- confirmed against
+# genuine RPG_RT.EXE under wine on kk1.12 (an autostart Wait [1,1] then
+# Teleport stayed on the black map 1 through 4s with no input, then
+# teleported on the next Decision keypress; param1=0 teleported on its
+# 0.1s timed wait). Drives the
 # same #message_window_open?-gated convention every other suppressed
 # command in this file already uses (Show/Move/Erase Picture while a
 # message is open, above); not re-proven here, just reused.

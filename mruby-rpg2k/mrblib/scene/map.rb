@@ -10503,9 +10503,11 @@ class RPG2k
       end
 
       # RPG2003's "wait until the Decision key is pressed" mode of the Wait
-      # command (Interpreter#do_wait's own `:wait_key_enter`) -- ported from
-      # a reference implementation's own per-frame check, not
-      # independently confirmed against genuine RPG_RT under wine.
+      # command (Interpreter#do_wait's own `:wait_key_enter`). Confirmed
+      # against genuine RPG_RT.EXE under wine on kk1.12: an autostart Wait
+      # [1,1] then Teleport stayed on the black map 1 through 4s with no
+      # input, then teleported on the next Decision keypress, while the
+      # identical probe with param1=0 teleported on its 0.1s timed wait.
       # A message window open (from any
       # interpreter -- #message_window_open? is scene-global, not per-
       # interpreter) blocks indefinitely without even consulting the key,
