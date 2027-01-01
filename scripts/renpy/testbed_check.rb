@@ -7455,6 +7455,8 @@ Dir.mktmpdir do |tmp|
 end
 
 dirs = ARGV.dup
+env_bed = ENV['RENPY_BED']
+dirs << env_bed if env_bed && !env_bed.to_s.empty?
 if dirs.empty?
   Dir.glob("data/*/game").select { |g| Dir.glob("#{g}/*.rpy").any? }.each do |g|
     dirs.push(File.dirname(g))
