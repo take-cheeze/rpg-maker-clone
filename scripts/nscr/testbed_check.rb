@@ -81,7 +81,9 @@ rescue StandardError => e
   warn "  FAIL fixture detail: #{e.class}: #{e.message}"
 end
 
-ARGV.each do |raw|
+extra_beds = ARGV.dup
+extra_beds << ENV['NSCR_BED'] if ENV['NSCR_BED'] && !ENV['NSCR_BED'].to_s.empty?
+extra_beds.each do |raw|
   dir = File.expand_path(raw)
   puts "== #{dir}"
   if !File.exist?(dir)

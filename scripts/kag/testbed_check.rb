@@ -370,6 +370,7 @@ check.call('real sample.ks line numbers positive ints', sample_nodes.all? { |n| 
 # each argument. Reports failures per file without aborting the sweep. No tag
 # execution, no TJS2, no network.
 extra_beds = ARGV.dup
+extra_beds << ENV['KAG_BED'] if ENV['KAG_BED'] && !ENV['KAG_BED'].to_s.empty?
 extra_total = 0
 extra_files = 0
 extra_beds.each do |raw|
