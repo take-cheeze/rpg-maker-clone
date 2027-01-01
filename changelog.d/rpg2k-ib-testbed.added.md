@@ -1,0 +1,1 @@
+- Added *Ib* (RPG Maker 2000, `FullPackageFlag=1`) as a test bed: `scripts/download/ib.bash` fetches it from archive.org into `data/Ib/Data`, and `scripts/rpg2k/boot_check.bash` boots it (New Game reaches map 2).

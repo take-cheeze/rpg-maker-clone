@@ -47,8 +47,10 @@ if [ "${#GAMES[@]}" -eq 0 ] ; then
     # the field menu opens with an empty panel), and this engine now does
     # too, so kk1.12 is back in the defaults -- it is the only genuine
     # RPG2003 test-bed here, and the only one that exercises the 2003
-    # New Game path end to end.
-    GAMES=(data/Nepheshel206beta/Nepheshel206Rbeta data/mtf-meido-action/Debug data/kk1.12)
+    # New Game path end to end. Ib (RPG Maker 2000, FullPackageFlag=1)
+    # likewise starts with an empty party and reaches its initial map
+    # (map 2, 5,5) on a bare New Game.
+    GAMES=(data/Nepheshel206beta/Nepheshel206Rbeta data/mtf-meido-action/Debug data/kk1.12 data/Ib/Data)
 fi
 
 if [ ! -x "${ENGINE}" ] ; then
