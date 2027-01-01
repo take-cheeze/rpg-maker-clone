@@ -313,6 +313,7 @@ end
 # are reported (counted) but do not abort the sweep; only unexpected crashes
 # become failures. No keys are guessed and no bytes are decrypted.
 extra_beds = ARGV.dup
+extra_beds << ENV['XP3_BED'] if ENV['XP3_BED'] && !ENV['XP3_BED'].to_s.empty?
 extra_archives = 0
 extra_entries = 0
 extra_read = 0

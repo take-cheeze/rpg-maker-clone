@@ -1,0 +1,1 @@
+`scripts/kag/testbed_check.rb`, `scripts/nscr/testbed_check.rb`, and `scripts/xp3/testbed_check.rb` also accept a `KAG_BED` / `NSCR_BED` / `XP3_BED` env var for optional real-bed probing (matching the Tyrano checks).
