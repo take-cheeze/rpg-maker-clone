@@ -1,0 +1,1 @@
+- RPG2003 projects now resolve the RTP through their own registry key (`Software\Enterbrain\RPG2003\RUNTIMEPACKAGEPATH`) instead of the RPG2000 key, which never holds 2003 art. The edition is detected by scanning `RPG_RT.ldb` for chunk 30 before the LCF gem loads.

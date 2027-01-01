@@ -32617,13 +32617,14 @@ above are repeated here)
   the slash — all three left alone because that row geometry is shared with
   the RPG2000 screen measured in cycles #244-#247. (v) Manual placement
   (`placement` 0), back-row `row_x_offset`, and party sizes other than 3 were
-  not reachable in kk1.12. (vi) Out of scope but noted: our engine resolves
-  the RTP through the `Software\ASCII\RPG2000\RuntimePackagePath` registry key
-  only, so an RPG2003 game finds none of its RTP art (kk1.12's own System2 and
-  BattleCharSet folders are empty) — the 2003 key is
-  `Software\Enterbrain\RPG2003\RUNTIMEPACKAGEPATH`; that is native C++
-  (`src/main.cxx`), so this cycle worked around it by copying the RTP into the
-  game-dir copy instead.
+  (vi) ✅ **Settled:** `src/main.cxx`'s `rtp_path` now scans
+  `RPG_RT.ldb` for chunk 30 (the same check as
+  `LCF::Database#rpg2003?`, done in C++ because `RTP_DIR` is resolved
+  before the mruby-lcf gem loads) and reads the 2003 key
+  (`Software\Enterbrain\RPG2003\RUNTIMEPACKAGEPATH`, all-caps value name)
+  for 2003 projects, the 2000 key otherwise. Verified against kk1.12 under
+  the 2003-RTP wine prefix: zero asset load failures (pre-fix the empty
+  2000 key left the chipset unfound).
   Covered by five new `scripts/rpg2k/scene_check.rb` checks (the measured
   three-member line-up; the linear grid-y term; the 1-based pose table; the
   borderless card panel's origin; the gauge layout's command-window rect), one
