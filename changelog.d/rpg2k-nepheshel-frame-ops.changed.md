@@ -1,0 +1,1 @@
+- Track active event flashes in `RPG2k::Scene::Map` so `update_sprite_flashes` and `events_dirty?` skip scanning all map events when no event is flashing.

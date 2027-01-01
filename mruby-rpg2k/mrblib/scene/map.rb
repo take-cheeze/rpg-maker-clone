@@ -788,6 +788,7 @@ class RPG2k
         # Replaced by #build_events below; stored before the first call on self so no read sees it unset (the
         # declaration has no `?`).
         @events = []
+        @flashing_events = nil
         reset_compact_events
         # Named graphics loaded and memoized on demand -- see #cached_bitmap.
         # One cache per graphic category (rather than a single cache keyed by
@@ -2056,6 +2057,7 @@ class RPG2k
       # whatever this same event id's route was doing before the rebuild.
       def build_events(restore_route_index: true, placed: nil)
         @events = []
+        @flashing_events = nil
         reset_event_tiles
         reset_compact_events
         evs = @map.unit[:events]
@@ -6098,6 +6100,31 @@ class RPG2k
         @flash_wait = started if interp.wait_kind == :sprite_flash
       end
 
+      def set_event_flash(ev, flash)
+        return nil unless ev
+        ev.flash = flash
+        if flash
+          list = (@flashing_events ||= [])
+          list << ev unless list.include?(ev)
+        elsif @flashing_events
+          @flashing_events.delete(ev)
+          @flashing_events = nil if @flashing_events.empty?
+        end
+        flash
+      end
+
+      def any_event_flash?
+        list = @flashing_events
+        return false unless list
+        i = 0
+        size = list.size
+        while i < size
+          return true if list[i].flash
+          i += 1
+        end
+        false
+      end
+
       # Start one queued flash, returning the flash it attached to a character
       # (nil when the target could not be resolved, so nothing flashes).
       def apply_sprite_flash(r, this_event)
@@ -6110,7 +6137,7 @@ class RPG2k
           @last_frame = nil # force the hero's cached frame to be re-toned
           flash
         when 0, MOVE_TARGET_THIS
-          this_event ? (this_event.flash = flash) : nil
+          set_event_flash(this_event, flash)
         when MOVE_TARGET_BOAT, MOVE_TARGET_SHIP, MOVE_TARGET_AIRSHIP
           type = Game::Vehicle::TYPES[r[:target] - MOVE_TARGET_BOAT]
           spr = @vehicle_sprites && (@vehicle_sprites[type] || make_vehicle_sprite(type))
@@ -6119,8 +6146,7 @@ class RPG2k
           flash[:vehicle] = true
           flash
         else
-          ev = live_event(r[:target])
-          ev ? (ev.flash = flash) : nil
+          set_event_flash(live_event(r[:target]), flash)
         end
       end
 
@@ -6143,16 +6169,22 @@ class RPG2k
           @last_frame = nil
           @state.player_flash = tick_flash(@state.player_flash)
         end
-        # A plain while loop instead of #each avoids allocating a Proc+env for
-        # the block on every single frame. Safe without a defensive #dup:
-        # #tick_flash only mutates the flash hash it is handed, it never
-        # touches @events itself.
-        i = 0
-        size = @events.size
-        while i < size
-          e = @events[i]
-          e.flash = tick_flash(e.flash) if e.flash
-          i += 1
+        if @flashing_events
+          list = @flashing_events
+          i = list.size - 1
+          while i >= 0
+            e = list[i]
+            cur = e.flash
+            if cur
+              nxt = tick_flash(cur)
+              e.flash = nxt
+              list.delete_at(i) unless nxt
+            else
+              list.delete_at(i)
+            end
+            i -= 1
+          end
+          @flashing_events = nil if list.empty?
         end
         # A vehicle-target Flash Sprite has no CharSet-tone hash of its own to
         # decay here (its visuals are the native sprite #update_vehicle_flashes
@@ -9878,7 +9910,7 @@ class RPG2k
           @last_frame = nil if @state.player_flash
           @state.player_flash = nil
         else
-          target.flash = nil
+          set_event_flash(target, nil)
         end
       end
 
@@ -10233,7 +10265,7 @@ class RPG2k
           @state.player_flash = flash
           @last_frame = nil # force the hero's cached frame to be re-toned
         else
-          target.flash = flash
+          set_event_flash(target, flash)
         end
       end
 
@@ -13105,7 +13137,7 @@ class RPG2k
           store_event_draw_sigs
           return true
         end
-        return true if @state.player_flash || @events.any? { |e| e.flash }
+        return true if @state.player_flash || any_event_flash?
         needed = @events.size * EVENT_DRAW_SIG_FIELDS
         unless @event_draw_sigs && @event_draw_sigs.size == needed
           store_event_draw_sigs
