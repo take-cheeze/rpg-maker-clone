@@ -7155,6 +7155,34 @@ check "a forced route auto-runs to completion before an immediately-following Wa
      'the interpreter resumed once the Wait (started after the route) elapsed'
 end
 
+check 'a forced route keeps sliding while the interpreter waits on a Tint ' \
+      'Screen, not only on Wait/Show Text/Proceed With Movement' do
+  # The implicit auto-run above covers :message/:wait/:movement, but a
+  # fire-and-forget route used to freeze for the whole duration of any other
+  # waited-for command (a Tint Screen's 0.5s wait here, long enough for a
+  # frequency-8 route to finish) because #update's busy branch never
+  # consulted #step_forced_movement for those wait kinds.
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = [
+    ECmd.new(ic::MOVE_EVENT,
+             [2, 8, 0, 0, R::MOVE_RIGHT, R::MOVE_RIGHT, R::MOVE_RIGHT]),
+    ECmd.new(ic::TINT_SCREEN, [200, 100, 100, 100, 5, 1]), # red over 0.5s, wait
+    ECmd.new(ic::CONTROL_SWITCHES, [0, 1, 1, 0]),
+  ]
+  scene = new_scene({ 1 => event(0, 4, auto), 2 => event(0, 1, page) },
+                    player: [5, 5])
+  st = scene.instance_variable_get(:@state)
+  c = chars(scene)[2]
+
+  10.times { scene.update } # mid-tint: the route must already have slid
+  eq 3, c.x, 'the forced route finished during the tint wait'
+  ok !st.switches[1], 'the tint wait itself still holds the next command'
+
+  60.times { scene.update } # enough frames for the tint to settle
+  ok st.switches[1], 'the interpreter resumed once the tint settled'
+end
+
 check 'Tint Screen with a wait holds the interpreter until the tint settles' do
   ic = Game::Interpreter::Cmd
   auto = page(trigger: 3)
