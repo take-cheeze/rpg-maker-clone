@@ -29,7 +29,7 @@
 
 set -u
 SERVER_NUM="${1:-116}"
-BED="${2:-data/renpy-sample}"
+BED="${2:-${RENPY_BED:-data/renpy-sample}}"
 BIN="${BIN:-./build/rpg_maker_clone}"
 MODE="${RENPY_MODE:-play}"
 # The choice probe plays the whole sample up to its menu, so it gets the
