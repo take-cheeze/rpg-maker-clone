@@ -56,7 +56,7 @@ set -eu -o pipefail
 cd "$(dirname "$0")/../.."
 
 SERVER_NUM="${1:-120}"
-GAME="${2:-data/OpenGame.exe/Testbed/XP}"
+GAME="${2:-${RPGXP_BED:-data/OpenGame.exe/Testbed/XP}}"
 ENGINE="${ENGINE:-./build/rpg_maker_clone}"
 # the script sections are compiled before the first frame, which a loaded runner is slow at (as boot_check.bash)
 TIMEOUT_MS="${RGSSAD_TIMEOUT_MS:-45000}"

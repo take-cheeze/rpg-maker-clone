@@ -29,7 +29,7 @@ set -eu -o pipefail
 cd "$(dirname "$0")/../.."
 
 SERVER_NUM="${1:-113}"
-SRC="${2:-data/mz-sample}"
+SRC="${2:-${MZ_BED:-data/mz-sample}}"
 DST="${3:-build/mz-sample-encrypted}"
 
 if [ ! -f "${SRC}/js/rmmz_core.js" ] ; then
