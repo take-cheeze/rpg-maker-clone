@@ -2404,9 +2404,14 @@ module LCF
       # field to 1 unconditionally regardless of the real destination slot.
        132 => { name: :save_slot, type: :int, default: 1 },
       # liblcf's `SaveSystem.atb_mode` (0x8C == 140): the RPG2003 wait/active
-      # toggle. 0 = wait (the command menu pauses the fight), 1 = active
-      # (gauges keep filling while a menu is open and a ready non-controllable
-      # combatant interrupts it). This is a *save-system* runtime field, not a
+      # toggle. 0 = active (the default: gauges keep filling while a menu is
+      # open and a ready non-controllable combatant interrupts it), 1 = wait
+      # (the command menu pauses the fight). Wine-confirmed against genuine
+      # RPG_RT.EXE on kk1.12: saves generated with field 140 set to 1 and 0
+      # render the field menu's Wait row as /Wait and /Active respectively
+      # (the label mapping `Scene::Menu#wait_label` already relied on) -- the
+      # save field is honoured on Continue, not re-derived. This is a
+      # *save-system* runtime field, not a
       # Battle Commands database field -- liblcf's BattleCommands has no wait
       # field at all, correcting an earlier premise -- and it is
       # what the field menu's Wait command (id 8) flips. RPG2000 saves never

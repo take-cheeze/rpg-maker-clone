@@ -55,6 +55,8 @@ load File.join(ROOT, 'mruby-lcf', 'mrblib', 'lcf.rb')
 require_relative '../lcf/native_stand_ins'
 load File.join(ROOT, 'mruby-lcf', 'mrblib', 'schema.rb')
 load File.join(ROOT, 'mruby-lcf', 'mrblib', 'lcf_file.rb')
+load File.join(ROOT, 'mruby-lcf', 'mrblib', 'save_typed.rb')
+load File.join(ROOT, 'mruby-lcf', 'mrblib', 'save_typed_accessors.rb')
 load File.join(ROOT, 'mruby-rpg2k', 'mrblib', 'game.rb')
 require_relative 'native_stand_ins'
 load File.join(ROOT, 'mruby-rpg2k', 'mrblib', 'game', 'battle.rb') # Game::Battle now lives in its own file
@@ -118,7 +120,7 @@ def check_game(dir)
   if hero[:charset_name].nil? || hero[:charset_name].empty?
     puts '  note: save carries no hero sprite (taken before one was set)'
   else
-    eq hero.charset_name, (state.party.leader && state.party.leader.charset_name),
+    eq hero[:charset_name], (state.party.leader && state.party.leader.charset_name),
        'leader charset matches hero'
   end
   eq inv[:gold], state.party.gold, 'gold'
@@ -208,9 +210,11 @@ def check_game(dir)
   Game::State.restore_pictures(Struct.new(:pictures) do
     def show_picture(id, opts); pictures[id] = opts; end
   end.new(restored), pics)
-  eq({ 3 => { name: 'island', x: 80, y: 60, show_x: 200, show_y: 90,
-              zoom: 150, opacity: 191, red: 90, green: 110, blue: 95,
-              saturation: 80, fixed_to_map: true, use_transparent_color: true } },
+  # Restore now hands #show_picture fixed-point values (x1024) with
+  # `raw: true` -- the same form #move_picture_fixed consumes.
+  eq({ 3 => { name: 'island', raw: true, x: 81920, y: 61440, show_x: 204800, show_y: 92160,
+              zoom: 153600, opacity: 195840, red: 92160, green: 112640, blue: 97280,
+              saturation: 81920, fixed_to_map: true, use_transparent_color: true } },
      restored,
      'a saved picture is re-shown at its saved centre, show position, zoom, ' \
      'opacity, tone and flags')
@@ -370,6 +374,10 @@ def check_game(dir)
   eq true, round.escape_access, 'to_lsd: escape_access'
   eq 7, round.save_count, 'to_lsd: save_count'
   eq 1, round.atb_mode, 'to_lsd: the wait atb_mode survives the round-trip'
+  # Wine-confirmed against genuine RPG_RT.EXE on kk1.12: a save with
+  # field 140 = 1 renders the field menu's Wait row as /Wait, field 140
+  # = 0 as /Active, so the raw value is honoured on Continue.
+  eq 1, lsd[101][140], 'to_lsd: wait atb_mode is written as raw field 140 = 1'
   if round.party.leader
     eq 'HeroAlt', round.party.leader.charset_name, 'to_lsd: leader sprite override'
     eq 5, round.party.leader.charset_index, 'to_lsd: leader sprite index'

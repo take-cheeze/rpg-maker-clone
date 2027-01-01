@@ -1,0 +1,1 @@
+- The RPG2003 `atb_mode` save field is wine-confirmed: raw 0 renders the field menu's Wait row as /Active and raw 1 as /Wait in genuine `RPG_RT.EXE`. The schema comment (which had the two values swapped) and the `lsd_io.rb` citations are corrected; `save_load_check.rb` now runs clean and is added to the coverage report.
