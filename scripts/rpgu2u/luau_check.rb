@@ -303,7 +303,10 @@ class Checker
   end
 end
 
-dirs = ARGV.empty? ? [File.expand_path("fixtures", __dir__)] : ARGV
+dirs = ARGV.dup
+env_bed = ENV['RPGU2U_BED']
+dirs << env_bed if env_bed && !env_bed.to_s.empty?
+dirs = [File.expand_path("fixtures", __dir__)] if dirs.empty?
 checker = Checker.new
 dirs.each do |dir|
   if File.file?(dir)
