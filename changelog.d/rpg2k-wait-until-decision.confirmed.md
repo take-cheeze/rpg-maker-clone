@@ -1,0 +1,1 @@
+- Wait's RPG2003-only "wait until Decision is pressed" mode (param1) is now wine-confirmed against genuine `RPG_RT.EXE` on kk1.12; the existing `:wait_key_enter` behaviour stands.

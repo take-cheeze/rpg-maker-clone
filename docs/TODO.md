@@ -8450,14 +8450,12 @@ The work below is roughly ordered by the critical path to a walkable game
   terminated before finishing. No EasyRPG source was consulted for any
   behavioral claim this cycle, and no web search was used. **Left open for a
   future cycle:** the RPG2003 Wait-command "wait until Decision is pressed"
-  citation (`Interpreter#do_wait`, `mruby-rpg2k/mrblib/interpreter.rb`,
-  "ignoring param0 entirely ... NOT independently confirmed") this cycle
-  originally set out to verify -- blocked entirely by Song-of-the-Sea's
-  missing-RTP dialog before a synthetic autostart event could even run; a
-  future cycle would need either a different genuine RPG2003 `RPG_RT.exe`
-  fixture that does not require the RTP, or a legitimate way to obtain the
-  RTP itself, neither available this cycle; everything else already listed
-  as open by cycle #197 above, unchanged.
+  citation (`Interpreter#do_wait`) -- **settled:** an autostart on kk1.12's
+  map 1 (Wait [1,1] then Teleport to map 2) stayed on the black map 1
+  through 4s with no input under genuine `RPG_RT.EXE`, then teleported on
+  the next Decision keypress, while the identical probe with param1=0
+  teleported on its 0.1s timed wait. Everything else already listed as
+  open by cycle #197 above, unchanged.
   **Enemy Encounter** (10710) starts the battle path: `Game::Enemy` / `Game::Troop`
   instantiate a database enemy group into live members and total its EXP / gold
   (and `Troop#drops` rolls each member's treasure item against its `drop_prob`,
