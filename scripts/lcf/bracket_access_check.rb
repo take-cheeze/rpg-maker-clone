@@ -237,6 +237,8 @@ def discover(root)
 end
 
 games = ARGV.dup
+env_bed = ENV['LCF_BED']
+games << env_bed if env_bed && !env_bed.to_s.empty?
 games = discover(File.join(ROOT, 'data')) if games.empty?
 if games.empty?
   puts 'no data/Nepheshel206beta test bed (scripts/download/nepheshel.bash): real-data part skipped'
