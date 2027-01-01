@@ -14,7 +14,7 @@ set -eu -o pipefail
 cd "$(dirname "$0")/../.."
 
 SERVER_NUM="${1:-127}"
-GAME="${2:-scripts/nscr/fixtures/boot}"
+GAME="${2:-${NSCR_BED:-scripts/nscr/fixtures/boot}}"
 ENGINE="${ENGINE:-./build/rpg_maker_clone}"
 TIMEOUT_MS="${NSCR_TIMEOUT_MS:-20000}"
 
