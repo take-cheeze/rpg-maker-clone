@@ -1284,8 +1284,20 @@ class RPG2k
         # #drive_autostart_cascade's own cascading call it this frame, shares
         # this one reset rather than each getting its own fresh 10000.
         @interpreter.reset_frame_steps
+        @forced_stepped_this_frame = false
         if event_busy?
+          was_waiting = @interpreter.waiting?
           drive_event
+          # A fire-and-forget forced route slides in the background while
+          # the interpreter is parked on a waited-for command -- not only
+          # :message/:wait/:movement, whose #drive_event branches already
+          # consult #step_forced_movement (flagged above), but any other
+          # wait kind too (a Tint Screen, Move Picture, ...). Advancing
+          # here, once per frame and only when #drive_event did not, keeps
+          # the route from freezing for the whole wait. `was_waiting` keeps
+          # a route armed by this frame's own #drive_event from stepping
+          # until next frame, exactly as it does when the event simply ends.
+          step_forced_movement if was_waiting && @interpreter.waiting? && !@forced_stepped_this_frame
           # Message Options' "move other events during message" toggle: other
           # map events keep their own autonomous movement / forced routes
           # going while this message window sits open (see
@@ -6844,6 +6856,7 @@ class RPG2k
       # Returns true once no forced route remains, so the caller can resume the
       # interpreter. A repeating forced route never reports done, matching RPG_RT.
       def step_forced_movement
+        @forced_stepped_this_frame = true
         advance_player_slide
         step_player_route
         @events.each { |e| step_forced_event(e) if e.forced_route }

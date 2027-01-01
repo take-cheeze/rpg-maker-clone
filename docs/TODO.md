@@ -24563,7 +24563,7 @@ not yet verified:
   interpreter object after landing on the new map, with no second,
   independent foreground slot a different map's own Autorun could ever
   race into.
-- An Autorun/parallel event whose appearance condition goes false
+- ✅ An Autorun/parallel event whose appearance condition goes false
   mid-execution **keeps running to completion** rather than aborting —
   confirmed by many independent sources, including across a map transfer
   for Autorun specifically. ✅ **The map event Parallel Process half is now
@@ -24605,7 +24605,7 @@ not yet verified:
   the event vanish from `@events` — waits again, then runs a second marker,
   confirmed to still fire once the event is gone), confirmed to fail
   against the pre-fix code before the fix.
-- A **Common Event's** parallel-process state (its interpreter position)
+- ✅ A **Common Event's** parallel-process state (its interpreter position)
   **resumes exactly where it left off** when re-enabled, indefinitely,
   persisting in every future save even after the condition goes false — ✅
   fixed, see "A Common Event's Parallel Process now survives a Transfer
@@ -24646,7 +24646,7 @@ not yet verified:
   intact across an unrelated event's switch-triggered page change),
   confirmed to fail against the pre-fix code (the bystander's first command
   re-running) before the fix.
-- Multiple simultaneous parallel processes are **not concurrent** — the
+- ✅ Multiple simultaneous parallel processes are **not concurrent** — the
   engine advances one command block at a time, round-robin, yielding at a
   blocking command (Wait/Show Text/Show Picture), in definition/event-ID
   order. ✅ **The precise cross-group ordering half of this claim — where a
@@ -24770,7 +24770,7 @@ not yet verified:
   `@vehicle_routes[type] = route` all simply replace whatever route (if any)
   was already running, dropping its remaining queued commands outright. No
   code carries a second route alongside the first for any of the three.
-- Move-route commands are asynchronous/fire-and-forget by default: the
+- ✅ Move-route commands are asynchronous/fire-and-forget by default: the
   interpreter advances immediately while the character keeps sliding in
   the background; only "Proceed With Movement"/"Run All Designated Moves"
   blocks until every pending route finishes. ✅ **An implicit auto-run now
@@ -24809,7 +24809,15 @@ not yet verified:
   stays frozen until one of the three trigger points above is reached,
   same as before this fix; true concurrent background sliding while
   arbitrary non-blocking commands keep executing is a larger,
-  unaddressed change. Covered by two new `scripts/rpg2k/scene_check.rb`
+  unaddressed change. ✅ **Follow-up: closed.** `Scene::Map#update`'s busy
+  branch now also consults `#step_forced_movement` once per frame for any
+  other waited-for command (a Tint Screen, Move Picture, ...) -- gated on
+  the interpreter already being parked when the frame began, so a route
+  armed by this frame's own `#drive_event` still steps next frame, and on
+  `#drive_event` not already having stepped it for :message/:wait/
+  :movement. Pinned by a new `scripts/rpg2k/scene_check.rb` check (a
+  frequency-8 route finishes during a 0.5s Tint Screen wait), confirmed to
+  fail against the pre-fix code before the fix. Covered by two new `scripts/rpg2k/scene_check.rb`
   checks (a 3-tile forced route on a bystander event, immediately followed
   by a Show Text with no Proceed With Movement, only opens the window once
   the route lands; the same setup with a Wait in place of the Show Text
@@ -24969,7 +24977,7 @@ not yet verified:
   Right before an Up-Right step stays Right; facing Left reverses onto
   Right, not Up; facing Up stays Up), confirmed to fail against the pre-fix
   code (`expected 6, got 8`) before the fix.
-- Jump needs paired Begin/End; movement commands between them sum into a
+- ✅ Jump needs paired Begin/End; movement commands between them sum into a
   net displacement vector (opposite-axis moves cancel); only the *landing*
   tile's passability is tested, tiles crossed are ignored; speed/direction
   can't change mid-jump. ✅ **A jump landing where it started (net-zero
@@ -25302,7 +25310,7 @@ not yet verified:
   received the same treatment when they gained their own
   `@last_move_direction` assignment on 2026-08-21, a gap discoverable by
   direct code reading, needing no fresh reference confirmation.
-- A move-route "Change Graphic" sub-command (hero, event, or vehicle) is
+- ✅ A move-route "Change Graphic" sub-command (hero, event, or vehicle) is
   **not persistent** — it reverts to the base graphic on save-load or map
   transfer, unlike the dedicated Change Graphic event commands. ✅ **All three
   targets are now confirmed correct.** The hero was fixed earlier this
@@ -25380,7 +25388,7 @@ not yet verified:
   event's own occupied-tile membership tests the normal way a page-driven
   move does — no distinct finding beyond what's already covered by the
   priority-type/collision work.
-- Running a hero-targeted Parallel-Process Set Move Route while the hero
+- ✅ Running a hero-targeted Parallel-Process Set Move Route while the hero
   is mid-transition onto an event's tile can suppress that event's "Hero
   Touch" trigger for that step — **confirmed already correct**, ported from
   a reference implementation's actual C++ source, not independently
@@ -25519,7 +25527,7 @@ not yet verified:
   the fix.
 
 **Variables & Switches**
-- Switches/variables cap at 5000 each (configurable up to that hard max),
+- ✅ Switches/variables cap at 5000 each (configurable up to that hard max),
   all start OFF/0. Variables are **integer-only, truncating** on
   division/modulo (no fractional values ever) — the standard workaround
   for `×1.5` etc. is `×15÷10` in that order, since multiplying first can
@@ -25580,7 +25588,7 @@ not yet verified:
   `scripts/rpg2k/logic_check.rb` check. (A batch **random-assign** rolling
   independently per variable, not once for the whole group, used to be a
   real gap here — now fixed, see below.)
-- The built-in random-number operand is a genuine non-seeded RNG (two New
+- ✅ The built-in random-number operand is a genuine non-seeded RNG (two New
   Games produce different sequences) and accepts negative ranges. **The
   negative-range half is confirmed already correct**: `Game::Interpreter
   #random_operand` (`mruby-rpg2k/mrblib/interpreter.rb`) computes
@@ -26157,7 +26165,7 @@ not yet verified:
   persistent binding of any kind.
 
 **Screen effects (Flash / Shake / Tone / Erase Screen / Weather)**
-- Screen Flash and Character Flash: only one of each active at a time
+- ✅ Screen Flash and Character Flash: only one of each active at a time
   (second supersedes, doesn't stack, doesn't queue); both are capped to
   1/30s display while a Battle Animation is playing, because the
   animation continuously re-asserts its own per-frame flash state for its
