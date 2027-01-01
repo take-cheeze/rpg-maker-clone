@@ -42,6 +42,7 @@ LOG_PATH = opts["--log"]
 REQUIRED = opts["--require-labels"].to_s.split(",")
 abort "expected --require-labels A,B" if opts["--require-labels"] && REQUIRED.empty?
 sdk = args.shift
+sdk = ENV['RENPY_SDK'] if (sdk.nil? || !File.directory?(sdk)) && ENV['RENPY_SDK'] && !ENV['RENPY_SDK'].to_s.empty?
 if sdk.nil? || !File.directory?(sdk)
   abort "missing project directory" unless REQUIRED.empty?
   puts "skipped: no SDK#{sdk.nil? ? '' : " at #{sdk}"}"
