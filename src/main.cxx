@@ -1,10 +1,13 @@
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <regex>
 #include <string>
 #include <vector>
@@ -674,23 +677,57 @@ fs::path reg2path(std::string r) {
   return r;
 }
 
-// Used for both RPG2000 and RPG2003 projects (see the dispatch in main()
-// below) under the shared assumption that both editions register their RTP
-// under this one legacy key. That holds for a 2000 RTP install, but the
-// genuine RPG2003 RTP installer (scripts/rtp/2003_install.bash, extracted and
-// inspected directly since no real 2003 project/RTP was available when this
-// function was first wired up) actually writes its own separate
-// Software\Enterbrain\RPG2003\RuntimePackagePath key, pointing at its own
-// install directory -- never this one. So a 2003 project whose *only*
-// installed RTP is the 2003 one still resolves to an empty/wrong path here.
-// Fixing this properly needs the project's own edition (RPG2000 vs RPG2003),
-// which -- unlike the cheap directory-shape checks is_xp_game/is_rpgvx_game
-// use below -- only LCF::Database#rpg2003? can currently answer (chunk 30's
-// presence in RPG_RT.ldb), and that lives in the mruby-lcf gem, not yet
-// loaded at the point RTP_DIR is resolved. Left unresolved rather than
-// guessed at.
-fs::path rtp_path() {
+// Whether an LCF file carries a given root chunk id. The root record is a
+// sequence of BER length-prefixed chunks (id, length, payload) after a
+// BER-prefixed header, so this scans ids without parsing any payload --
+// exactly the check LCF::Database#rpg2003? makes for chunk 30, done here
+// because RTP_DIR is resolved before the mruby-lcf gem loads.
+bool lcf_has_chunk(const fs::path& path, std::uint32_t wanted) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in)
+    return false;
+  auto read_ber = [&]() -> std::optional<std::uint64_t> {
+    std::uint64_t ret = 0;
+    for (;;) {
+      int b = in.get();
+      if (b == std::char_traits<char>::eof())
+        return std::nullopt;
+      ret = (ret << 7) | static_cast<std::uint64_t>(b & 0x7f);
+      if ((b & 0x80) == 0)
+        return ret;
+    }
+  };
+  const auto header_len = read_ber();
+  if (!header_len)
+    return false;
+  in.seekg(static_cast<std::streamoff>(*header_len), std::ios::cur);
+  for (;;) {
+    const auto id = read_ber();
+    if (!id || *id == 0)
+      return false;
+    const auto len = read_ber();
+    if (!len)
+      return false;
+    if (*id == wanted)
+      return true;
+    in.seekg(static_cast<std::streamoff>(*len), std::ios::cur);
+  }
+}
+
+// The RTP a 2000/2003 project asks for, from its own edition's registry
+// key. The genuine RPG2003 RTP installer writes its own separate
+// Software\Enterbrain\RPG2003\RuntimePackagePath key (scripts/rtp/
+// 2003_install.bash), never the 2000 one -- so a 2003 project whose only
+// installed RTP is the 2003 one used to resolve to an empty/wrong path.
+// The edition is the database's chunk 30 (see lcf_has_chunk).
+fs::path rtp_path(const fs::path& game_dir) {
   inicpp::IniManager ini = get_reg("user.reg");
+  if (lcf_has_chunk(game_dir / "RPG_RT.ldb", 30)) {
+    // The 2003 installer writes the value all-caps (RUNTIMEPACKAGEPATH),
+    // unlike the 2000 key's RuntimePackagePath.
+    return reg2path(
+        ini["Software\\\\Enterbrain\\\\RPG2003"]["\"RUNTIMEPACKAGEPATH\""]);
+  }
   return reg2path(
       ini["Software\\\\ASCII\\\\RPG2000"]["\"RuntimePackagePath\""]);
 }
@@ -1986,19 +2023,21 @@ int main(int argc, char** argv) {
   // so pick by project type: RPG Maker XP resolves
   // Software\Enterbrain\RGSS\RTP (whose tree is rooted at Graphics/ and Audio/,
   // matching the "Graphics/Titles/..." paths XP data stores), VX and VX Ace the
-  // same shape under RGSS2 / RGSS3, and RPG2000
-  // Software\ASCII\RPG2000\RuntimePackagePath. Only the RPG2000 key was wired
-  // up before, so an XP project could never find its RTP art and every asset
-  // fell back to a placeholder (found while bringing up
-  // scripts/compare/rpgxp-wine.bash, which needs both runtimes to draw the same
-  // pictures to be worth anything) -- and a VX project still resolved the
-  // RPG2000 path, which can never hold its assets.
+  // same shape under RGSS2 / RGSS3, and RPG2000/2003 under their own
+  // Software\ASCII\RPG2000 / Software\Enterbrain\RPG2003
+  // RuntimePackagePath keys, picked by the database's chunk 30 (see
+  // rtp_path). Only the RPG2000 key was wired up before, so an XP project
+  // could never find its RTP art and every asset fell back to a placeholder
+  // (found while bringing up scripts/compare/rpgxp-wine.bash, which needs
+  // both runtimes to draw the same pictures to be worth anything) -- and a
+  // VX project still resolved the RPG2000 path, which can never hold its
+  // assets.
   const fs::path game_dir = FLAGS_game_dir;
   const std::string rtp_dir =
       full_package_flag(game_dir) ? std::string()
       : is_xp_game(game_dir)      ? xp_rtp_path(game_dir).string()
       : is_rpgvx_game(game_dir)   ? vx_rtp_path(game_dir).string()
-                                  : rtp_path().string();
+                                  : rtp_path(game_dir).string();
   mrb_const_set(M, mrb_obj_value(M->object_class), mrb_intern_lit(M, "RTP_DIR"),
                 mrb_str_new_cstr(M, rtp_dir.c_str()));
 #endif
