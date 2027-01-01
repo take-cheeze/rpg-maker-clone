@@ -13558,8 +13558,8 @@ The work below is roughly ordered by the critical path to a walkable game
   (`Scene::SaveLoad` in `:load` mode) is deliberately left unfaded here,
   since that mode is shared with the in-map Open Load Menu event and
   giving the title-only entry its own fade needs a flag threaded through
-  `SaveLoad.new`, left as a separate, well-scoped follow-up. Shutdown gets
-  no BGM call either way. Covered by three new `scripts/rpg2k/scene_check.rb`
+  `SaveLoad.new` -- done: `from_title: true` on the title's Continue push
+  fades the BGM on confirm; the in-map Open Load Menu push leaves it off.
   checks (New Game fades over 800ms, not a hard stop; the headless
   auto-continue path fades the same way before resuming; opening the
   interactive Continue picker itself does not fade), the first two
