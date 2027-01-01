@@ -14,7 +14,7 @@ set -eu -o pipefail
 cd "$(dirname "$0")/../.."
 
 SERVER_NUM="${1:-126}"
-GAME="${2:-data/wolfrpg-sample-3.724/WOLF_RPG_Editor3}"
+GAME="${2:-${WOLF_BED:-data/wolfrpg-sample-3.724/WOLF_RPG_Editor3}}"
 ENGINE="${ENGINE:-./build/rpg_maker_clone}"
 TIMEOUT_MS="${WOLF_TIMEOUT_MS:-10000}"
 

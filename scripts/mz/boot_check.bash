@@ -96,7 +96,7 @@ set -eu -o pipefail
 cd "$(dirname "$0")/../.."
 
 SERVER_NUM="${1:-111}"
-GAME="${2:-data/mz-sample}"
+GAME="${2:-${MZ_BED:-data/mz-sample}}"
 ENGINE="${ENGINE:-./build/rpg_maker_clone}"
 MODE="${MZ_MODE:-play}"
 TROOP="${MZ_TROOP:-1}"
