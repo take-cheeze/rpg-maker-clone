@@ -22991,6 +22991,29 @@ check 'Scene::SaveLoad: an occupied slot shows the leader, level and HP -- no go
                                               'reference capture, unlike this screen\'s old layout'
 end
 
+# Confirming a load fades the title BGM only when the picker was opened
+# from the title (from_title: true); the in-map Open Load Menu pushes the
+# same :load scene without it and must not fade.
+check 'Scene::SaveLoad: confirming a load from the title fades the BGM (800ms)' do
+  parent = fake_parent(fake_db)
+  parent.save_states[1] = menu_state
+  scene = RPG2k::Scene::SaveLoad.new(parent, nil, :load, from_title: true)
+  RGSS::Audio.reset_bgm
+  scene.send(:confirm_selection)
+  eq [[800]], RGSS::Audio.bgm_fade_calls, 'title Continue fades before resuming'
+  eq [1], parent.continue_calls, 'slot 1 resumed'
+end
+
+check 'Scene::SaveLoad: confirming an in-map Open Load Menu load does not fade' do
+  parent = fake_parent(fake_db)
+  parent.save_states[1] = menu_state
+  scene = RPG2k::Scene::SaveLoad.new(parent, nil, :load)
+  RGSS::Audio.reset_bgm
+  scene.send(:confirm_selection)
+  eq [], RGSS::Audio.bgm_fade_calls, 'no fade off the title path'
+  eq [1], parent.continue_calls, 'slot 1 still resumed'
+end
+
 # Measured on genuine RPG_RT under wine (cycle #242): the level and HP fields
 # are four separate runs at fixed contents columns (LV x=0, level x=12, HP
 # x=42, HP value x=54 -- see the cycle #242 check below for the swatches and

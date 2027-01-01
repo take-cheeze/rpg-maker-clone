@@ -1,0 +1,1 @@
+- The title screen's interactive Continue now fades the title BGM over 800ms on confirm, like New Game and the headless `--rpg2k_continue` path; the in-map Open Load Menu picker does not fade.

@@ -184,25 +184,22 @@ class RPG2k
             # scripts/compare/nepheshel-wine.bash (watching stderr for the
             # [RPG2k-MAP] marker only #continue_game emits) needs.
             #
-            # The headless auto-select path fades here too, ported from a
-            # reference implementation's own savegame-load logic, which
-            # skips the fade only when loading directly onto the map, NOT
-            # independently confirmed against genuine RPG_RT under wine --
-            # true from the title, the only case this shortcut ever takes.
-            # The interactive `Scene::SaveLoad` push is deliberately left
-            # alone: that scene's own `:load` mode is shared with the
-            # RPG2003 in-map "Open Load Menu" event
-            # (`Scene::Map#perform_event_load`), which per that reference
-            # implementation's own map-load guard must NOT fade -- giving
-            # the title-only path its own fade needs a flag threaded through
-            # `SaveLoad.new`, left as a separate, well-scoped follow-up
-            # rather than folded in here.
+            # Both Continue paths fade the BGM over 800ms before resuming,
+            # ported from a reference implementation's own savegame-load
+            # logic, which skips the fade only when loading directly onto
+            # the map, NOT independently confirmed against genuine RPG_RT
+            # under wine -- true from the title, the only case either path
+            # here ever takes. The interactive `Scene::SaveLoad` push
+            # carries `from_title: true` so its own confirm fades too;
+            # the in-map "Open Load Menu" event
+            # (`Scene::Map#perform_event_load`) pushes the same scene
+            # without it and must not fade.
             play_system_se(SFX_DECISION)
             if auto
               Audio.bgm_fade(800)
               parent.continue_game
             else
-              parent.push(Scene::SaveLoad.new(parent, nil, :load))
+              parent.push(Scene::SaveLoad.new(parent, nil, :load, from_title: true))
             end
           when 2  # Shutdown
             # No confirmation dialog -- ported from a reference

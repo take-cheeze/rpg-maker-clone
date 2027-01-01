@@ -197,10 +197,14 @@ class RPG2k
       STAT_LABEL_COLOR = 1
       DISABLED_COLOR = 3
 
-      def initialize parent, state, mode
+      def initialize parent, state, mode, from_title: false
         super parent
         @game_state = state
         @mode = mode # :save or :load
+        # Only the title screen's Continue fades the title BGM on load:
+        # the in-map Open Load Menu (5001) shares this :load mode but must
+        # not (see #confirm_selection).
+        @from_title = from_title
         @skin = make_windowskin
         # One Preview (or nil for an empty slot) and title timestamp per slot,
         # read once so scrolling the list never re-touches disk.
@@ -390,6 +394,12 @@ class RPG2k
           # selection key on a title screen Continue with no save at all
           # (Scene::Title#update).
           if @slots[@index]
+            # Title Continue fades the BGM over 800ms before resuming,
+            # matching New Game and the headless --rpg2k_continue path
+            # (ported from a reference implementation, not independently
+            # confirmed against genuine RPG_RT under wine); an in-map
+            # Open Load Menu load must not fade, hence @from_title.
+            Audio.bgm_fade(800) if @from_title
             play_system_se(SFX_DECISION)
             parent.continue_game(slot)
           else
