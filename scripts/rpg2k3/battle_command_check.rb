@@ -51,6 +51,8 @@ def fail(msg)
 end
 
 dir = ARGV.first
+env_bed = ENV['RPG2K3_BED']
+dir = env_bed if (dir.nil? || dir.empty?) && env_bed && !env_bed.to_s.empty?
 dir ||= begin
   candidates = Dir.glob(File.join(File.expand_path('../../data', __dir__), '**', 'RPG_RT.ldb'))
                 .map { |f| File.dirname(f) }
