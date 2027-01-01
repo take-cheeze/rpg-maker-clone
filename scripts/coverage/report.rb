@@ -73,6 +73,7 @@ CHECKS = [
   { name: 'nscr-testbed',      command: %w[scripts/nscr/testbed_check.rb] },
   { name: 'rpg2k-logic',        command: %w[scripts/rpg2k/logic_check.rb] },
   { name: 'rpg2k-scene',        command: %w[scripts/rpg2k/scene_check.rb] },
+  { name: 'rpg2k-save-load',    command: %w[scripts/rpg2k/save_load_check.rb] },
   { name: 'rpg2k-render',       command: %w[scripts/rpg2k/render_check.rb] },
   { name: 'rpg2k-nofloat',      command: %w[scripts/rpg2k/nofloat_wiring_check.rb] },
   { name: 'rpg2k-nofloat-tint', command: %w[scripts/rpg2k/lsd_nofloat_tint_check.rb] },
