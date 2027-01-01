@@ -203,6 +203,8 @@ class Checker
 end
 
 dirs = ARGV.dup
+env_bed = ENV['WOLF_BED']
+dirs << env_bed if env_bed && !env_bed.to_s.empty?
 if dirs.empty?
   data_dir = File.expand_path('../../data', __dir__)
   if Dir.exist?(data_dir)

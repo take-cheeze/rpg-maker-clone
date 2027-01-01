@@ -241,6 +241,8 @@ def discover(root)
 end
 
 args = ARGV.dup
+env_bed = ENV['MV_BED']
+args << env_bed if env_bed && !env_bed.to_s.empty?
 projects =
   if args.empty?
     discover(File.expand_path("../../data", __dir__))

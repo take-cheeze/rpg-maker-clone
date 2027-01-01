@@ -162,7 +162,10 @@ class Checker
   end
 end
 
-dirs = ARGV.empty? ? Dir.glob('data/*/').select { |d| U2u::Project.project?(d) } : ARGV
+dirs = ARGV.dup
+env_bed = ENV['RPGU2U_BED']
+dirs << env_bed if env_bed && !env_bed.to_s.empty?
+dirs = Dir.glob('data/*/').select { |d| U2u::Project.project?(d) } if dirs.empty?
 if dirs.empty?
   warn "testbed_check.rb: no U2U projects found (pass a project dir)"
   exit 1

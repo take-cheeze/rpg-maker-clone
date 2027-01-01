@@ -276,6 +276,8 @@ def discover_games(root)
 end
 
 games = ARGV.dup
+env_bed = ENV['LCF_BED']
+games << env_bed if env_bed && !env_bed.to_s.empty?
 games = discover_games(File.expand_path('../../data', __dir__)) if games.empty?
 
 if games.empty?
