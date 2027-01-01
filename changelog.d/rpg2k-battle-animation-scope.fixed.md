@@ -1,0 +1,1 @@
+- Battle animations whose `battle_anime` row has `scope` 1 ("all") now play over every living enemy instead of only the single targeted one.

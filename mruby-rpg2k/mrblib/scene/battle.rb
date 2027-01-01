@@ -2775,10 +2775,21 @@ class RPG2k
       def start_battle_animation(entry)
         id = battle_animation_id(entry)
         return false unless id && id > 0
-        tx, ty, height = battle_animation_pixel(entry)
-        target = @map_scene.anim_target(tx, ty, height: height, index: entry[:target_index],
-                                  flash_target: nil)
-        anim = @map_scene.build_animation(id, [target], true)
+        # The animation row's own scope (chunk 19 field 9): 1 plays over
+        # every target on the hit side, not just the one the action
+        # landed on -- the same whole-side target set Show Battle
+        # Animation's negative-target form builds. An ally target has no
+        # on-screen sprite (target_index nil), so it collapses to the
+        # screen-centre fallback, as whole_side_anim_targets handles.
+        anim_row = @map_scene.animation_row(id)
+        if anim_row && LCF.field?(anim_row, :scope) && anim_row[:scope].to_i == 1
+          targets = whole_side_anim_targets(entry[:target_index].nil?)
+        else
+          tx, ty, height = battle_animation_pixel(entry)
+          targets = [@map_scene.anim_target(tx, ty, height: height, index: entry[:target_index],
+                                      flash_target: nil)]
+        end
+        anim = @map_scene.build_animation(id, targets, true)
         return false unless anim
         @map_scene.map_animation = anim
         @map_scene.fire_animation_flashes(anim) # frame 0 flashes, as the map path does
