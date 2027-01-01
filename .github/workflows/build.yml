@@ -883,6 +883,10 @@ jobs:
           - name: NScripter interpreter check
             run: ruby scripts/nscr/interpreter_check.rb
 
+          # The NScripter script/archive loader over the committed boot fixture.
+          - name: NScripter testbed check
+            run: ruby scripts/nscr/testbed_check.rb
+
           # Over the committed Ren'Py sample bed.
           - name: Ren'Py test-bed check
             run: ruby scripts/renpy/testbed_check.rb data/renpy-sample
