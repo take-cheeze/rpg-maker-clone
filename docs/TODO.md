@@ -10294,9 +10294,17 @@ The work below is roughly ordered by the critical path to a walkable game
   fit) — where this engine closes the window and unrolls a fresh one, a visible
   blink between every adjacent pair of messages; matching it needs the
   interpreter's own `message_followup` lookahead extended to report a following
-  Show Message, which is outside this cycle's file. Also left open: whether an
-  Input Number following a Show Text merges without a confirm the way a Show
-  Choices does (not measured; it still waits for one here). Eight new
+  Show Message, which is outside this cycle's file. ✅ **Follow-up:
+  Input Number following a Show Text now merges without a confirm too,
+  wine-confirmed on kk1.12** — a spliced autostart (Show Message "HEAD" +
+  Input Number, prepended to Map0001's own autostart page, field 51
+  recomputed) showed the text and both digit cells together with nothing
+  pressed since the previous message closed, and the first confirm then
+  submitted the entry and advanced to the next command. `#drive_text_message`
+  now resumes the `:number` follow-up the same way it already did for
+  `:choice`; both `scripts/rpg2k/scene_check.rb` merged-Input-Number checks
+  were updated to pin the no-confirm behaviour and confirmed to fail against
+  the pre-fix code. Eight new
   `scripts/rpg2k/scene_check.rb` checks pin every fixed figure, each confirmed
   to fail against the pre-fix code. No EasyRPG source was consulted.
 - ✅ Common events — auto-start common events run once on the map, and parallel

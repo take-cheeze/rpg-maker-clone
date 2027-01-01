@@ -11539,25 +11539,27 @@ class RPG2k
           apply_pending_choice_lines if confirm
           return
         end
-        # A Show Choices that directly follows this Show Text needs no keypress
-        # of its own: RPG_RT drops the options straight into the same window
-        # the moment the text has finished typing. Measured under wine (cycle
-        # #257) -- a spliced autostart of Show Message "HEAD" + a two-option
-        # Show Choices showed the text and both options together, cursor up,
-        # with nothing pressed since the previous message closed. Resume the
-        # interpreter so its Show Choices runs now; #append_choice_lines then
-        # either merges the options under the text or parks them above.
-        # Input Number is left waiting for its confirm -- not measured.
-        if interp.message_followup == :choice && !msg.followup_resumed
+        # A Show Choices or Input Number that directly follows this Show Text
+        # needs no keypress of its own: RPG_RT drops the options / digit cells
+        # straight into the same window the moment the text has finished
+        # typing. Measured under wine (cycle #257 for Show Choices; Input
+        # Number confirmed the same way on kk1.12 -- a spliced autostart of
+        # Show Message "HEAD" + Input Number showed the text and both digit
+        # cells together with nothing pressed since the previous message
+        # closed, and the first confirm then submitted the entry). Resume the
+        # interpreter so the follow-up runs now; #append_choice_lines then
+        # either merges the options under the text or parks them above, and
+        # #open_number_input embeds the digit cells the same way.
+        if (interp.message_followup == :choice || interp.message_followup == :number) && !msg.followup_resumed
           msg.followup_resumed = true
-          msg.awaiting_followup = :choice
+          msg.awaiting_followup = interp.message_followup
           interp.resume
           return
         end
-        # Already resumed for that merge: the interpreter's own Show Choices is
-        # what answers next (this frame or the one after), so a confirm landing
-        # in the gap must not resume it a second time and step straight past
-        # the choices.
+        # Already resumed for that merge: the interpreter's own Show Choices /
+        # Input Number is what answers next (this frame or the one after), so a
+        # confirm landing in the gap must not resume it a second time and step
+        # straight past the follow-up.
         return if msg.followup_resumed
         # `\^` closes the finished window on its own; otherwise wait for a button.
         if reveal.auto_close? || confirm
