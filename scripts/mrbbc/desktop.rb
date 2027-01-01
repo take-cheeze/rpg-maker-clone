@@ -225,6 +225,7 @@ qbe_target = ENV['XP_TOOLS_QBE_TARGET'].to_s
 compiler = File.join(tools_out, 'mrbc_rb')
 qbe_cmd = File.join(work, 'pathb-cg')
 # pathb-cg emits the host's objects unless given the target: the split and the tools' build both run it through this
+qbe_pic = !qbe_target.empty? && Shellwords.join(CC).include?('-fPIC')
 qbe_for_target = qbe_target.empty? ? qbe_cmd : File.join(work, 'qbe-target')
 unless qbe_target.empty?
   File.write(qbe_for_target, "#!/bin/sh\nexec #{Shellwords.escape(qbe_cmd)} -t #{Shellwords.escape(qbe_target)} \"$@\"\n")
@@ -539,6 +540,7 @@ world_objects = worlds.map do |prefix, dir|
     if split_qbe
       split_cmd = [RbConfig.ruby, split_qbe_script, "--cg=#{qbe_for_target}",
                    File.join(dir, 'world.ir'), pieces]
+      split_cmd.insert(2, '--cg-flags=-U -z -f -B -p') if qbe_pic
     else
       split_cmd = [RbConfig.ruby, split_c_script, "--cc=#{Shellwords.join(compile)}",
                    File.join(dir, 'world.ir'), pieces]
