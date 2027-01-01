@@ -156,6 +156,8 @@ def discover_saves(root)
 end
 
 saves = ARGV.dup
+env_bed = ENV['LCF_SAVE_BED']
+saves << env_bed if env_bed && !env_bed.to_s.empty?
 saves = discover_saves(File.expand_path('../../data', __dir__)) if saves.empty?
 
 if saves.empty?
