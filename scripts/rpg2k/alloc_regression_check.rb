@@ -52,7 +52,7 @@ SERVER_NUM = ENV['SERVER_NUM'] || '122'
 TIMEOUT_MS = (ENV['RPG2K_ALLOC_TIMEOUT_MS'] || '25000').to_i
 
 report_only = ARGV.delete('--report') ? true : false
-game_dir = ARGV[0] || 'data/Nepheshel206beta/Nepheshel206Rbeta'
+game_dir = ARGV[0] || ENV['RPG2K_ALLOC_BED'] || 'data/Nepheshel206beta/Nepheshel206Rbeta'
 
 # Ceilings in allocations/second, ~1.1-1.15x the steady-state rate this scene
 # actually measures on Nepheshel's scripted opening with every fix above
