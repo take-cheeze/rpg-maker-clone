@@ -5232,17 +5232,19 @@ check 'a Show Text keeps its window open when an Input Number follows directly' 
   scene.update # no input: text keeps revealing
   RGSS::Input.triggered = [RGSS::Input::C]
   scene.update # completes the reveal
-  RGSS::Input.triggered = [RGSS::Input::C]
-  scene.update # would dismiss a lone message -- but Input Number follows directly
   RGSS::Input.reset
 
+  # Wine-confirmed on kk1.12: once the reveal completes, the digit cells
+  # appear with no further keypress -- the first confirm after that
+  # submits the entry, it does not open the widget. So poll with no input:
+  # the widget must open on its own.
   ni = nil
   8.times do
     scene.update
     ni = scene.instance_variable_get(:@number_input)
     break if ni
   end
-  ok ni, 'the number-entry widget opened'
+  ok ni, 'the number-entry widget opened with no confirm press'
   ok ni[:embedded], 'it was embedded in the still-open message window, not a new one'
   ok scene.instance_variable_get(:@message), 'the message window was not closed for it'
   ok scene.instance_variable_get(:@message).window.equal?(win),
@@ -7074,9 +7076,7 @@ check "a Map Event Parallel Process's own Show Text + Input Number merges into t
 
   RGSS::Input.triggered = [RGSS::Input::C]
   scene.update # complete the (short) reveal
-  RGSS::Input.triggered = [RGSS::Input::C]
-  scene.update # advance past the finished text into the Input Number follow-up
-  RGSS::Input.reset # the still-held C from the dismiss above must not confirm the widget too
+  RGSS::Input.reset # no confirm press: the Input Number follow-up auto-opens, wine-confirmed
 
   ni = nil
   6.times do
