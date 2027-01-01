@@ -1175,7 +1175,20 @@ class RPG2k
     end
 
     scene = @scenes.last
-    return unless scene.is_a?(Scene::Map)
+    unless scene.is_a?(Scene::Map)
+      # A defeat leaves the Map scene for the Game Over screen, so the
+      # battle-nil report below never fires for a lost fight -- report it
+      # here instead, once a fight has actually started.
+      return unless @btl_play_started
+
+      @btl_play_done = true
+      RGSS::Input.release(RGSS::Input::C)
+      $stderr.puts "[RPG2k-BTLPLAY] hp_before=#{@btl_play_hp0} " \
+                   "hp_after=#{@btl_play_hp} alive=#{@btl_play_alive} " \
+                   "damaged=#{@btl_play_damaged ? true : false} ended=true " \
+                   "last_phase=#{@btl_play_last_phase.inspect} (left the map)"
+      return
+    end
 
     battle = scene.respond_to?(:active_battle) ? scene.active_battle : nil
 

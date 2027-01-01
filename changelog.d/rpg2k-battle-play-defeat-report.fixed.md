@@ -1,0 +1,1 @@
+- `--rpg2k_battle_play` now reports `[RPG2k-BTLPLAY] ... ended=true (left the map)` when a played fight is lost: a defeat leaves `Scene::Map` for the Game Over screen, so the battle-nil report never fired and a losing run printed no summary at all.
