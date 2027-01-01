@@ -4412,16 +4412,15 @@ module Game
     # RPG_RT honoured it, the second Shake Screen -- and the Erase Screen
     # right behind it -- would have run immediately, landing the blackout
     # ~2-3s earlier than observed, a gap far larger than any run-to-run
-    # input-timing jitter. Only this one binary and
-    # this one maker=2000 project were tested (Nepheshel has no maker=2003
-    # database available, and the sibling `Nepheshel206Nbeta` binary /
-    # Song-of-the-Sea's genuine RPG2003 `RPG_RT.exe` were not exercised this
-    # cycle -- see docs/TODO.md's cycle #199 entry), so this does not by
-    # itself distinguish "the mode gate reads the project's own maker
-    # edition" (this codebase's design) from "this specific binary never
-    # implements the strobe extension regardless of project format" -- both
-    # predict the identical null result actually observed here. Left open,
-    # honestly, rather than overclaimed.
+    # input-timing jitter.
+    #
+    # The positive (2003) half is now confirmed too: an autostart on
+    # kk1.12's map 1 -- Shake Screen [10,10,30,1,1] (wait set, mode
+    # Begin) then Teleport to map 2 -- teleported within 2s of the New
+    # Game decision key, while the identical probe with mode 0 was still
+    # on the black map 1 at 2s (the 3.0s wait gating it). Begin is
+    # non-blocking on a genuine RPG2003 project, so the mode gate reads
+    # the project's own maker edition as implemented here.
     def do_shake_screen(cmd)
       mode = @state.party.rpg2003? && cmd.param_count > 4 ? cmd.param(4) : 0
       case mode
