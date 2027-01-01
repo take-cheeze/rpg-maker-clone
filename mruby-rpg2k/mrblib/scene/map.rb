@@ -12339,7 +12339,8 @@ class RPG2k
       # cross-object call -- only reaches a public method.
       public :play_battle_bgm, :play_victory_bgm, :restore_pre_battle_bgm,
              :backdrop_for_terrain_id, :map_properties, :perform_game_over,
-             :build_animation, :anim_target, :fire_animation_flashes, :load_face_bitmap
+             :build_animation, :anim_target, :fire_animation_flashes, :load_face_bitmap,
+             :animation_row
       public :terrain_backdrop, :drive_map_animation,
              :frames_from_tenths, :step_map_animation, :close_battle, :current_map_tone
 

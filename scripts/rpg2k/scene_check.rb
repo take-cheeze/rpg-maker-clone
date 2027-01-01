@@ -19828,6 +19828,21 @@ check 'a skill that names an animation plays it over the targeted enemy' do
       [ma[:targets][0][:tx], ma[:targets][0][:ty]], 'centred on the enemy sprite'
 end
 
+# An animation row with scope 1 ("all") plays over every living enemy,
+# not just the one the action landed on.
+check 'a battle animation with scope 1 plays over all living enemies' do
+  scene, ui = battle_at_command
+  entry = { attacker: 'Hero', target: 'Slime', damage: 7, skill: 'Fire',
+            skill_id: 8, target_index: 0, target_ally: false }
+  # The fixture animation (id 8) has no scope field; force scope 1.
+  row = scene.instance_variable_get(:@db)[:battle_anime][8]
+  row[:scope] = 1
+  ok scene.instance_variable_get(:@battle).send(:start_battle_animation, entry), 'an animation started'
+  ma = scene.instance_variable_get(:@map_animation)
+  eq ui.enemy_sprites.size, ma[:targets].size, 'one target per enemy sprite'
+  eq (0...ui.enemy_sprites.size).to_a, ma[:targets].map { |t| t[:index] }, 'every enemy index is a target'
+end
+
 # flash_scope 1 ("target") -- previously dropped outright, since
 # #fire_animation_flashes only ever handled flash_scope 2 (the whole screen).
 # yado.tk / the LCF schema's own flash_scope enum (0 none / 1 target / 2

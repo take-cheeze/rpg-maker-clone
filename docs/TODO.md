@@ -2290,17 +2290,16 @@ The work below is roughly ordered by the critical path to a walkable game
   reading is inferred from the struct's own shape and this codebase's own
   established `#play_animation_se` convention, not independently confirmed
   against genuine RPG_RT. Left open for a future cycle: `battle_anime`'s own
-  *top-level* `scope` (0 single/1 all), `large` (2003, 0: 480x480/1:
-  640x640) and `grid` fields (chunk 19 fields 9/3/11) are similarly decoded
-  by the schema but never read anywhere in `mruby-rpg2k` (confirmed by the
-  same grep method as above, done this cycle) — genuinely set by real
-  test-bed data (`scope` 1 on roughly half of Nepheshel/mtf-meido-action's
-  battle animations, not a rare edge case), but their exact runtime effect
-  on rendering/positioning is not established from the schema's own
-  transcribed comment alone, so implementing a concrete behavior for them
-  now would be guessing a formula the same way `terrain.grid_location`
-  (cycle #211's own note above) already declined to do — left as a genuine,
-  documented lead rather than an implemented guess.
+  *top-level* `scope` (0 single/1 all) is now read: a scope-1
+  animation plays over every living enemy (or the ally screen-centre
+  fallback), via the whole-side target set Show Battle Animation already
+  built. `large` (2003, 0: 480x480/1: 640x640) and `grid` fields (chunk
+  19 fields 3/11) are similarly decoded by the schema but never read
+  anywhere in `mruby-rpg2k` -- genuinely set by real test-bed data, but
+  their exact runtime effect on rendering/positioning is not established
+  from the schema's own transcribed comment alone, so implementing a
+  concrete behavior for them now would be guessing a formula -- left as
+  a genuine, documented lead rather than an implemented guess.
 
   ✅ **Follow-up (cycle #225, 2026-08-28): `System#show_title` (the "Show
   title screen" checkbox) is now honoured — a project with it unchecked
