@@ -1,0 +1,1 @@
+- Shake Screen's RPG2003-only param4 mode (1 = Begin, 2 = End) is now wine-confirmed against a genuine 2003 project: a Begin shake with the wait flag set does not block the next command, matching the existing edition gate.

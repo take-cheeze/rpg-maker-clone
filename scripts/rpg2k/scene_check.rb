@@ -7214,6 +7214,26 @@ check 'Shake Screen with a wait holds the interpreter and renders with an offset
   ok st.switches[1], 'the interpreter resumed after the shake'
 end
 
+# Wine-confirmed on kk1.12 (RPG2003): a Shake Screen with param4=1
+# (Begin) runs the next command immediately despite the wait flag, while
+# the same probe with param4=0 was still gated at 2s (see
+# interpreter.rb's do_shake_screen citation).
+check 'Shake Screen Begin (param4=1) on an RPG2003 project does not hold' do
+  ic = Game::Interpreter::Cmd
+  auto = page(trigger: 3)
+  auto.event_commands = [
+    ECmd.new(ic::SHAKE_SCREEN, [6, 5, 30, 1, 1]), # 3.0s, wait, Begin
+    ECmd.new(ic::CONTROL_SWITCHES, [0, 1, 1, 0]),
+  ]
+  one_shot_auto(auto, 9015)
+  scene = new_scene({ 1 => event(2, 2, auto) }, player: [5, 5], rpg2003: true)
+  st = scene.instance_variable_get(:@state)
+
+  3.times { scene.update }
+  ok st.screen.shaking?, 'the Begin strobe is running'
+  ok st.switches[1], 'the command after Begin runs immediately'
+end
+
 check 'Flash Screen with a wait holds the interpreter until the flash fades' do
   ic = Game::Interpreter::Cmd
   auto = page(trigger: 3)

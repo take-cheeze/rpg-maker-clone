@@ -23235,13 +23235,14 @@ not yet verified:
   mishandling input delivery during some internal blocked state) rather
   than two independent findings. Never reached the `:begin` (param4=1)
   fixture, since a baseline that cannot itself resolve cleanly cannot
-  supply a trustworthy comparison point. **Left open, still:** the
-  positive-case question itself (whether param4 is genuinely read from a
-  real RPG2003 project) remains exactly as unsettled as before this
-  follow-up — what's new is narrowing *why* it stayed unsettled, and
-  linking it to the Wait-command finding rather than treating each as its
-  own mystery. A future cycle could retry with a non-message final command
-  (skipping whatever Show-Message-after-a-stall interaction the two
+  supply a trustworthy comparison point. **Settled:** an autostart on
+  kk1.12's map 1 (Shake Screen [10,10,30,1,1] then Teleport to map 2)
+  teleported within 2s of the New Game decision key under genuine
+  `RPG_RT.EXE`, while the identical probe with mode 0 was still on the
+  black map 1 at 2s -- Begin is non-blocking on a real RPG2003 project,
+  so the mode gate reads the project's maker edition. Pinned by a new
+  `scene_check` (Begin does not hold on an RPG2003 project). No code
+  change.
   crashes share) or investigate the stall itself directly before returning
   to Shake Screen specifically. No code change.
 - ✅ **A troop battle-event page's Show Battle Animation now honours RPG2003's
