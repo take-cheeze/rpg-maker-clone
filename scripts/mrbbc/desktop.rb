@@ -224,6 +224,12 @@ tools_out = ENV.fetch('RPGMAKER_XP_TOOLS', File.join(out, 'xp-tools'))
 qbe_target = ENV['XP_TOOLS_QBE_TARGET'].to_s
 compiler = File.join(tools_out, 'mrbc_rb')
 qbe_cmd = File.join(work, 'pathb-cg')
+# pathb-cg emits the host's objects unless given the target: the split and the tools' build both run it through this
+qbe_for_target = qbe_target.empty? ? qbe_cmd : File.join(work, 'qbe-target')
+unless qbe_target.empty?
+  File.write(qbe_for_target, "#!/bin/sh\nexec #{Shellwords.escape(qbe_cmd)} -t #{Shellwords.escape(qbe_target)} \"$@\"\n")
+  File.chmod(0o755, qbe_for_target)
+end
 pathb_cg_thread = unless WASM
                     Thread.new do
                       cg_srcs = Dir[File.join(NFCXX, 'tools/{pathb-cg,qbe-as}/*.cpp')].sort
@@ -531,7 +537,7 @@ world_objects = worlds.map do |prefix, dir|
   if split_world && dir == work
     FileUtils.rm_rf(pieces)
     if split_qbe
-      split_cmd = [RbConfig.ruby, split_qbe_script, "--cg=#{qbe_cmd}",
+      split_cmd = [RbConfig.ruby, split_qbe_script, "--cg=#{qbe_for_target}",
                    File.join(dir, 'world.ir'), pieces]
     else
       split_cmd = [RbConfig.ruby, split_c_script, "--cc=#{Shellwords.join(compile)}",
@@ -568,14 +574,8 @@ xp_tools_thread = unless WASM
                                  File.join(NFCXX, 'scripts/pathb-qbe-emit.rb')] + [lower]
                     if !File.executable?(compiler) || inputs.any? { |f| File.mtime(f) > File.mtime(compiler) }
                       Thread.new do
-                        qbe = qbe_cmd
-                        unless qbe_target.empty?
-                          # build.rb runs the generator with no target option
-                          qbe = File.join(work, 'qbe-target')
-                          File.write(qbe, "#!/bin/sh\nexec #{Shellwords.escape(qbe_cmd)} -t #{Shellwords.escape(qbe_target)} \"$@\"\n")
-                          File.chmod(0o755, qbe)
-                        end
-                        env = { 'QBE' => qbe, 'BC2CPP_MRBBC_LOWER' => lower }
+                        # build.rb runs the generator with no target option
+                        env = { 'QBE' => qbe_for_target, 'BC2CPP_MRBBC_LOWER' => lower }
                         env['MRBBC_HOST_BACKEND'] = 'posix' if posix_io
                         if CC.size > 1
                           # build.rb runs CC as one word

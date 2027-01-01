@@ -1,0 +1,1 @@
+- **Android build:** the engine's compiled Ruby world is split into pieces whose code generator now gets the cross target, so the arm64 link no longer fails on x86-64 objects.
