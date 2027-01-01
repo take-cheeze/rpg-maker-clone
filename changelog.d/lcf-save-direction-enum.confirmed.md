@@ -1,0 +1,1 @@
+- The raw `0=up/1=right/2=down/3=left` enum for the save direction fields (chunks 104/105-107, fields 21/22) is now wine-confirmed against genuine `RPG_RT.EXE` on kk1.12 (cycle #174's Nepheshel probe was inconclusive on a demo/placeholder leader); `Game::CharSet::DIR_ROW` stands as written.

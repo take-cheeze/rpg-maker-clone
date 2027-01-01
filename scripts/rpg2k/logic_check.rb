@@ -11270,6 +11270,13 @@ check 'Change Actor Title sets the title; an empty string clears it' do
   eq '', st.party.actor_by_id(2).title
 end
 
+# SAVE_MOVABLE/SAVE_PARTY_LOCATION direction fields 21/22 use the raw
+# 0=up/1=right/2=down/3=left enum (wine-confirmed against genuine
+# RPG_RT.EXE on kk1.12; see schema.rb's own field-22 comment).
+check 'CharSet::DIR_ROW encodes numpad directions to the raw save enum' do
+  eq({ 8 => 0, 6 => 1, 2 => 2, 4 => 3 }, Game::CharSet::DIR_ROW)
+end
+
 check 'Change Sprite Association swaps the CharSet and flags a graphic change' do
   st = party_state
   it = Game::Interpreter.new(st)
