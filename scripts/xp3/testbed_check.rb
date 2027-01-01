@@ -307,11 +307,72 @@ Dir.mktmpdir('xp3-check') do |dir|
              enc_err && enc_err.flag, KrkrXp3::INDEX_FLAG_ENCRYPTED)
 end
 
+# --- optional real XP3 beds (ARGV dirs/files; no decryption, no network) ----
+# Lenient probe: open every .xp3 found under each argument, list entries and
+# try to read each entry's bytes. Encrypted/unsupported archives and entries
+# are reported (counted) but do not abort the sweep; only unexpected crashes
+# become failures. No keys are guessed and no bytes are decrypted.
+extra_beds = ARGV.dup
+extra_archives = 0
+extra_entries = 0
+extra_read = 0
+extra_unsupported = 0
+extra_beds.each do |raw|
+  dir = File.expand_path(raw)
+  unless File.exist?(dir)
+    errors << "bed path missing: #{dir}"
+    warn "  FAIL bed path missing: #{dir}"
+    next
+  end
+  files = if File.directory?(dir)
+            Dir.glob(File.join(dir, '**', '*.xp3')).sort
+          else
+            [dir]
+          end
+  if files.empty?
+    warn "  skip #{dir}: no .xp3 files"
+    next
+  end
+  puts "== #{dir}"
+  files.each do |xp3|
+    begin
+      archive = KrkrXp3::Archive.new(xp3)
+      extra_archives += 1
+      archive.entries.each do |entry|
+        extra_entries += 1
+        begin
+          bytes = archive.read_entry(entry)
+          extra_read += 1
+          # if it looks like a .ks scenario, cp932-decode as a smoke check
+          if entry.name.downcase.end_with?('.ks')
+            KrkrXp3.cp932_to_utf8(bytes)
+          end
+        rescue KrkrXp3::Unsupported => e
+          extra_unsupported += 1
+          warn "  note: #{File.basename(xp3)}:#{entry.name}: #{e.class}: #{e.message}"
+        rescue StandardError => e
+          extra_unsupported += 1
+          errors << "#{xp3}:#{entry.name}: #{e.class}: #{e.message}"
+          warn "  FAIL #{xp3}:#{entry.name}: #{e.class}: #{e.message}"
+        end
+      end
+      puts "  ok: #{File.basename(xp3)}: #{archive.entries.size} entries"
+    rescue KrkrXp3::Unsupported => e
+      extra_unsupported += 1
+      warn "  note: #{File.basename(xp3)}: unsupported: #{e.class}: #{e.message}"
+    rescue StandardError => e
+      errors << "#{xp3}: #{e.class}: #{e.message}"
+      warn "  FAIL #{xp3}: #{e.class}: #{e.message}"
+    end
+  end
+end
+
 if errors.empty?
-  puts 'ok: XP3 archive + cp932 decode (2 entries; XP3\\r\\n magic, ' \
+  extra = extra_archives > 0 ? "; real beds: #{extra_archives} xp3, #{extra_entries} entries, #{extra_read} read, #{extra_unsupported} unsupported" : ""
+  puts 'ok: XP3 archive + cp932 decode (2 entries; XP3\r\n magic, ' \
        'File/info/segm chunks, zlib index+segment, multi-segment concat, ' \
        'UTF-16LE+cp932 names, cp932 scenario; bad-magic/truncated/encrypted ' \
-       'reported)'
+       "reported#{extra})"
   exit 0
 else
   warn "FAIL: #{errors.size} XP3 archive/encoding check(s) failed"
