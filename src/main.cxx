@@ -580,7 +580,7 @@ DEFINE_string(
     awa_tts_model,
     "",
     "Path to an awa-tts voice model (.k2fn/.a5v2/.a5hf/.a26, see 3rd/awa-tts). "
-    "When set, enables the portable awa-tts backend for RGSS::Tts. "
+    "Overrides the built-in embedded default voice. "
     "Build-time opt-out: -DRPGMAKER_AWA_TTS=OFF.");
 DEFINE_string(
     awa_g2p_model,
@@ -2008,12 +2008,12 @@ int main(int argc, char** argv) {
                   FLAGS_zundamon_tts_pitch, FLAGS_zundamon_tts_intonation,
                   FLAGS_zundamon_tts_volume);
 
-  // awa-tts backend (portable, small). Enabled when a voice model is given.
+  // awa-tts backend (portable, small). Uses the embedded default model unless
+  // a model path is given; --awa_tts_model overrides the embedded voice.
 #if defined(RPGMAKER_AWA_TTS)
-  if (!FLAGS_awa_tts_model.empty())
-    rgss_awa_tts_init(
-        FLAGS_awa_tts_model.c_str(),
-        FLAGS_awa_g2p_model.empty() ? nullptr : FLAGS_awa_g2p_model.c_str());
+  rgss_awa_tts_init(
+      FLAGS_awa_tts_model.empty() ? nullptr : FLAGS_awa_tts_model.c_str(),
+      FLAGS_awa_g2p_model.empty() ? nullptr : FLAGS_awa_g2p_model.c_str());
 #endif
 
   // kome-tts backend (optional, external binary). Enabled when a binary path is

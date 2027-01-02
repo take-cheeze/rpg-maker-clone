@@ -1,8 +1,10 @@
 // awa-tts backend for RGSS::Tts.
 //
 // Uses sizumita/awa-tts (Apache-2.0, 3rd/awa-tts) as a tiny on-device
-// synthesizer. The model is loaded from files at runtime; missing models make
-// the backend unavailable (RGSS::Tts.available? returns false).
+// synthesizer. A default voice model is embedded (awa-voice-2kb.k2fn) so TTS
+// works out of the box; --awa_tts_model overrides it with a file path, and
+// --awa_tts_model=off disables it. Missing/invalid models make the backend
+// unavailable (RGSS::Tts.available? returns false).
 //
 // Playback uses SDL_mixer when available (desktop / emscripten / android). On
 // builds without SDL_mixer the engine can still be loaded but no playback
@@ -31,6 +33,13 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+#if defined(__has_include)
+#if __has_include("awa_tts_embedded_model.hxx")
+#include "awa_tts_embedded_model.hxx"
+#define AWA_TTS_HAS_EMBEDDED_MODEL 1
+#endif
+#endif
 
 namespace {
 
@@ -186,8 +195,8 @@ extern "C" void rgss_awa_tts_init(const char* voice_model_path,
     return;
   g_init_attempted = true;
   g_voice_model_path = voice_model_path ? voice_model_path : "";
-  if (g_voice_model_path.empty()) {
-    LOG(INFO) << "Tts(awa): no voice model path configured";
+  if (g_voice_model_path == "off" || g_voice_model_path == "none") {
+    LOG(INFO) << "Tts(awa): disabled by --awa_tts_model=" << g_voice_model_path;
     return;
   }
 #if !defined(AWA_TTS_HAS_SDL_MIXER)
@@ -195,9 +204,28 @@ extern "C" void rgss_awa_tts_init(const char* voice_model_path,
   return;
 #else
   std::vector<uint8_t> model;
-  if (!read_file(g_voice_model_path, model)) {
-    LOG(WARNING) << "Tts(awa): could not read voice model: "
-                 << g_voice_model_path;
+  const uint8_t* model_data = nullptr;
+  int model_len = 0;
+  const char* model_source = nullptr;
+  if (!g_voice_model_path.empty()) {
+    if (!read_file(g_voice_model_path, model)) {
+      LOG(WARNING) << "Tts(awa): could not read voice model: "
+                   << g_voice_model_path;
+      return;
+    }
+    model_data = model.data();
+    model_len = (int)model.size();
+    model_source = g_voice_model_path.c_str();
+  }
+#if defined(AWA_TTS_HAS_EMBEDDED_MODEL)
+  if (!model_data) {
+    model_data = rgss_awa_voice_2kb_k2fn;
+    model_len = (int)rgss_awa_voice_2kb_k2fn_len;
+    model_source = "embedded:awa-voice-2kb.k2fn";
+  }
+#endif
+  if (!model_data || model_len <= 0) {
+    LOG(INFO) << "Tts(awa): no voice model configured";
     return;
   }
   g_engine = awa_engine_create();
@@ -205,16 +233,15 @@ extern "C" void rgss_awa_tts_init(const char* voice_model_path,
     LOG(WARNING) << "Tts(awa): engine create failed";
     return;
   }
-  if (!awa_engine_load(g_engine, model.data(), (int)model.size())) {
-    LOG(WARNING) << "Tts(awa): failed to load model: " << g_voice_model_path;
+  if (!awa_engine_load(g_engine, model_data, model_len)) {
+    LOG(WARNING) << "Tts(awa): failed to load model: " << model_source;
     awa_engine_destroy(g_engine);
     g_engine = nullptr;
     return;
   }
   g_available = true;
   rgss_tts_install_backend(&kBackend);
-  LOG(INFO) << "Tts(awa): voice model loaded from '" << g_voice_model_path
-            << "'";
+  LOG(INFO) << "Tts(awa): voice model loaded from '" << model_source << "'";
 #endif
 }
 
