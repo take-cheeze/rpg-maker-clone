@@ -435,12 +435,6 @@ option(
   ON)
 if(RPGMAKER_AWA_TTS)
   list(APPEND RPG_SOURCES src/awa_tts_backend.cxx src/awa_tts_link.cxx)
-  # awa-tts uses C++20 (consteval/UDLs).
-  set_source_files_properties(
-    src/awa_tts_link.cxx
-    PROPERTIES CXX_STANDARD 20
-               CXX_STANDARD_REQUIRED ON
-               CXX_EXTENSIONS OFF)
 endif()
 
 option(
