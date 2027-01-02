@@ -434,7 +434,8 @@ option(
   "Enable the awa-tts backend (portable TTS). Opt out with -DRPGMAKER_AWA_TTS=OFF."
   ON)
 if(RPGMAKER_AWA_TTS)
-  list(APPEND RPG_SOURCES src/awa_tts_backend.cxx src/awa_tts_link.cxx)
+  list(APPEND RPG_SOURCES src/awa_tts_backend.cxx src/awa_tts_link.cxx
+       src/awa_tts_hot_link.cxx)
 endif()
 
 option(
