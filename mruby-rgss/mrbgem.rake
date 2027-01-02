@@ -69,11 +69,9 @@ MRuby::Gem::Specification.new('mruby-rgss') do |spec|
 
   objs << objfile("#{build_dir}/shinonome")
 
-  # RGSS::Tts (src/tts.cxx) forwards to a backend only the desktop
-  # "host" build's executable can install (src/voicevox_tts.cxx). Elsewhere it
-  # is a permanent no-op, so src/tts_off.cxx (an empty rgss_tts_define, so
-  # lib.cxx stays untouched) takes its place:
-  # no object, no registration, no RGSS::Tts constant.
+  # RGSS::Tts (src/tts.cxx) forwards to an installed backend (VOICEVOX / awa-tts).
+  # Enabled on all builds by default; set RGSS_NO_TTS=1 to opt out and compile
+  # the empty stand-in (no object, no registration, no RGSS::Tts constant).
   objs.delete(objfile("#{build_dir}/src/#{RgssTtsConfig.backend_possible?(build.name) ? 'tts_off' : 'tts'}"))
 
   # The wio build defaults both this

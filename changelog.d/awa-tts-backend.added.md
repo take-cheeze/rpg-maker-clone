@@ -1,0 +1,1 @@
+- TTS: add an optional awa-tts backend (`--awa_tts_model`, build opt-out `-DRPGMAKER_AWA_TTS=OFF`) and make `RGSS::Tts` available on all builds by default (`RGSS_NO_TTS=1` opts out).

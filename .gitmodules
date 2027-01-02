@@ -44,3 +44,6 @@
 [submodule "3rd/opendt"]
 	path = 3rd/opendt
 	url = https://github.com/MaxSignal/OpenDT.git
+[submodule "3rd/awa-tts"]
+	path = 3rd/awa-tts
+	url = https://github.com/sizumita/awa-tts.git
