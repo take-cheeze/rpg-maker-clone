@@ -575,6 +575,24 @@ DEFINE_double(zundamon_tts_volume,
               1.0,
               "--zundamon_tts loudness, independent of the SE/BGM volumes "
               "Play SE/Play BGM set. VOICEVOX's own neutral value is 1.0.");
+
+DEFINE_string(
+    awa_tts_model,
+    "",
+    "Path to an awa-tts voice model (.k2fn/.a5v2/.a5hf/.a26, see 3rd/awa-tts). "
+    "When set, enables the portable awa-tts backend for RGSS::Tts. "
+    "Build-time opt-out: -DRPGMAKER_AWA_TTS=OFF.");
+DEFINE_string(
+    awa_g2p_model,
+    "",
+    "Optional awa-tts G2P model (.ag2u) for kanji-to-reading conversion. "
+    "Used with --awa_tts_model.");
+
+DEFINE_string(
+    kome_tts_bin,
+    "",
+    "Path to a kome-tts binary (satoru-net/kome-tts). When set and built "
+    "with -DRPGMAKER_KOME_TTS=ON, enables the kome-tts RGSS::Tts backend.");
 DEFINE_bool(sixel,
             false,
             "Render to the terminal using the sixel protocol instead of "
@@ -989,6 +1007,22 @@ extern "C" void rgss_tts_init(int style_id,
                               double intonation_scale,
                               double volume_scale);
 extern "C" void rgss_tts_shutdown(void);
+
+// awa-tts backend (src/awa_tts_backend.cxx): a small portable synthesizer
+// (sizumita/awa-tts). Loads a voice model from disk and plays via SDL_mixer.
+// Opt-out at build time with -DRPGMAKER_AWA_TTS=OFF.
+#if defined(RPGMAKER_AWA_TTS)
+extern "C" void rgss_awa_tts_init(const char* voice_model_path,
+                                  const char* g2p_model_path);
+extern "C" void rgss_awa_tts_shutdown(void);
+#endif
+
+// kome-tts backend (src/kome_tts_backend.cxx): optional external-binary TTS.
+// Opt-in at build time with -DRPGMAKER_KOME_TTS=ON.
+#if defined(RPGMAKER_KOME_TTS)
+extern "C" void rgss_kome_tts_init(const char* bin_path);
+extern "C" void rgss_kome_tts_shutdown(void);
+#endif
 
 // Deferred per-maker gem init:
 // mrb_open() would otherwise define every class and method mruby-rpg2k,
@@ -1974,6 +2008,21 @@ int main(int argc, char** argv) {
                   FLAGS_zundamon_tts_pitch, FLAGS_zundamon_tts_intonation,
                   FLAGS_zundamon_tts_volume);
 
+  // awa-tts backend (portable, small). Enabled when a voice model is given.
+#if defined(RPGMAKER_AWA_TTS)
+  if (!FLAGS_awa_tts_model.empty())
+    rgss_awa_tts_init(
+        FLAGS_awa_tts_model.c_str(),
+        FLAGS_awa_g2p_model.empty() ? nullptr : FLAGS_awa_g2p_model.c_str());
+#endif
+
+  // kome-tts backend (optional, external binary). Enabled when a binary path is
+  // given.
+#if defined(RPGMAKER_KOME_TTS)
+  if (!FLAGS_kome_tts_bin.empty())
+    rgss_kome_tts_init(FLAGS_kome_tts_bin.c_str());
+#endif
+
   // Before any game runs, so the first window drawn already has its font.
   init_default_font(launch_dir);
 
@@ -2309,6 +2358,12 @@ int main(int argc, char** argv) {
   // through the real reporting path and reads the report back itself.
   if (FLAGS_error_dump_probe) {
     const int rc = error_dump_run_probe(M);
+#if defined(RPGMAKER_KOME_TTS)
+    rgss_kome_tts_shutdown();
+#endif
+#if defined(RPGMAKER_AWA_TTS)
+    rgss_awa_tts_shutdown();
+#endif
     rgss_tts_shutdown();
     rgss_audio_shutdown();
     gflags::ShutDownCommandLineFlags();
@@ -2325,6 +2380,12 @@ int main(int argc, char** argv) {
     const mrb_value ok =
         mrb_funcall(M, mrb_obj_value(mrb_module_get(M, "RGSS")), probe, 0);
     CHECK_NO_EXC(M);
+#if defined(RPGMAKER_KOME_TTS)
+    rgss_kome_tts_shutdown();
+#endif
+#if defined(RPGMAKER_AWA_TTS)
+    rgss_awa_tts_shutdown();
+#endif
     rgss_tts_shutdown();
     rgss_audio_shutdown();
     gflags::ShutDownCommandLineFlags();
@@ -2467,6 +2528,12 @@ int main(int argc, char** argv) {
       },
       &run_value, &run_error);
   if (run != MRBBC_RUN_OK) {
+#if defined(RPGMAKER_KOME_TTS)
+    rgss_kome_tts_shutdown();
+#endif
+#if defined(RPGMAKER_AWA_TTS)
+    rgss_awa_tts_shutdown();
+#endif
     rgss_tts_shutdown();
     rgss_audio_shutdown();
     gflags::ShutDownCommandLineFlags();
@@ -2484,12 +2551,21 @@ int main(int argc, char** argv) {
     int status = EXIT_SUCCESS;
     if (pending_exit(M, &status)) {
       M->exc = nullptr;
+#if defined(RPGMAKER_AWA_TTS)
+      rgss_awa_tts_shutdown();
+#endif
       rgss_tts_shutdown();
       rgss_audio_shutdown();
       gflags::ShutDownCommandLineFlags();
       return status;
     }
     error_dump_report(M, "the running game");
+#if defined(RPGMAKER_KOME_TTS)
+    rgss_kome_tts_shutdown();
+#endif
+#if defined(RPGMAKER_AWA_TTS)
+    rgss_awa_tts_shutdown();
+#endif
     rgss_tts_shutdown();
     rgss_audio_shutdown();
     gflags::ShutDownCommandLineFlags();

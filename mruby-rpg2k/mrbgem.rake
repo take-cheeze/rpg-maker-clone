@@ -36,10 +36,9 @@ MRuby::Gem::Specification.new('mruby-rpg2k') do |spec|
     end
   end
 
-  # Zundamon narration (Scene::Map#speak_message) calls RGSS::Tts,
-  # which only the desktop "host" build can back. Every other build ships the
-  # empty stand-in instead (appended last: Scene::Map is defined by then), so
-  # no Ruby there names RGSS::Tts. This runs before every other rbfiles filter.
+  # Message-window narration (Scene::Map#speak_message) calls RGSS::Tts.
+  # Available on all builds by default; set RGSS_NO_TTS=1 to opt out (swaps in
+  # the empty stand-in so no Ruby names RGSS::Tts).
   unless RgssTtsConfig.backend_possible?(build.name)
     tts_rb = "#{dir}/mrblib/scene/map_tts.rb"
     spec.rbfiles -= [tts_rb]

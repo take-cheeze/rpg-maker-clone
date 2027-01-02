@@ -1,29 +1,22 @@
 # frozen_string_literal: true
 
-# Which builds can ever have a RGSS::Tts backend.
+# Which builds have RGSS::Tts registered.
 #
-# The only backend is src/voicevox_tts.cxx: VOICEVOX CORE dlopen()'d on a
-# Linux/macOS desktop executable that already links SDL_mixer (the root
-# CMakeLists.txt executable for a native build). That executable links the
-# mruby "host" build. Every other build -- wio, maix, psp, emscripten, android --
-# has no such executable (the cross builds link their own libmruby, not
-# src/voicevox_tts.cxx), so RGSS::Tts could only ever be a no-op there.
-#
-# "host" is also the build `rake test` (mrbtest) runs and the bootstrap
-# mrbc-only build inside a cross build; both keep RGSS::Tts, the first so the
-# native tests (mruby-rgss/test/native_direct.rb) still cover it.
+# The module is available on every build by default so scripts can call it
+# uniformly; the actual speech backend is installed by the executable (desktop:
+# VOICEVOX or awa-tts, other envs: awa-tts where the platform audio backend can
+# play PCM). Set RGSS_NO_TTS=1 to opt out and compile the empty stand-in
+# instead (no RGSS::Tts constant, no native method, no backend table).
 module RgssTtsConfig
-  # The mruby Rakefile build names with a possible backend.
-  BACKEND_BUILDS = %w[host].freeze
-
-  # Source swapped for the limited builds (repo-relative).
+  # Source swapped for the limited/no-tts builds (repo-relative).
   RPG2K_TTS_RB = 'mruby-rpg2k/mrblib/scene/map_tts.rb'
   RPG2K_TTS_OFF_RB = 'mruby-rpg2k/mrblib_limited/map_tts_off.rb'
-  # mruby-rgss compiles tts.cxx for the builds with a backend, tts_off.cxx for the others.
+  # mruby-rgss compiles tts.cxx for builds with RGSS::Tts, tts_off.cxx for opt-out.
   RGSS_TTS_CXX = 'mruby-rgss/src/tts.cxx'
   RGSS_TTS_OFF_CXX = 'mruby-rgss/src/tts_off.cxx'
 
   def self.backend_possible?(build_name)
-    BACKEND_BUILDS.include?(build_name.to_s)
+    return false if %w[1 true yes].include?(ENV.fetch('RGSS_NO_TTS', '').downcase)
+    true
   end
 end
