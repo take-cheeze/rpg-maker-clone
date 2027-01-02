@@ -340,7 +340,63 @@ class Tyrano
     requestFullscreen: function () { return Promise.resolve(); },
     select: function () {}, setSelectionRange: function () {},
     animate: function () { return { finished: Promise.resolve(), cancel: function () {}, finish: function () {}, play: function () {}, pause: function () {}, addEventListener: function () {} }; },
-    getContext: function () { return null; },
+    getContext: function (type) {
+      if (type !== '2d' || this.localName !== 'canvas') return null;
+      if (this.__ctx2d) return this.__ctx2d;
+      if (typeof g.__mv_canvasCreate !== 'function') return null;
+      var self = this;
+      if (!this.__h) {
+        var w = parseInt(this._attrs.width, 10) || 300;
+        var h = parseInt(this._attrs.height, 10) || 150;
+        this.__h = g.__mv_canvasCreate(w, h);
+        hide(this, '__canvasW', w);
+        hide(this, '__canvasH', h);
+      }
+      function ensureSize() {
+        var w = parseInt(self._attrs.width, 10) || self.__canvasW || 300;
+        var h = parseInt(self._attrs.height, 10) || self.__canvasH || 150;
+        if (self.__canvasW !== w || self.__canvasH !== h) {
+          if (typeof g.__mv_canvasResize === 'function') g.__mv_canvasResize(self.__h, w, h);
+          hide(self, '__canvasW', w); hide(self, '__canvasH', h);
+        }
+        return { w: w, h: h };
+      }
+      function srcHandle(img) {
+        if (!img) return 0;
+        if (img.__h) return img.__h;
+        if (img._canvas && img._canvas.__h) return img._canvas.__h;
+        return 0;
+      }
+      this.__ctx2d = {
+        canvas: self,
+        drawImage: function (img) {
+          ensureSize();
+          var h = srcHandle(img);
+          if (!h) return;
+          var iw = img.naturalWidth || img.width || (g.__mv_canvasWidth ? g.__mv_canvasWidth(h) : 0) || 0;
+          var ih = img.naturalHeight || img.height || (g.__mv_canvasHeight ? g.__mv_canvasHeight(h) : 0) || 0;
+          var sx = 0, sy = 0, sw = iw, sh = ih, dx, dy, dw, dh;
+          if (arguments.length <= 3) { dx = arguments[1]|0; dy = arguments[2]|0; dw = iw; dh = ih; }
+          else if (arguments.length <= 5) { dx = arguments[1]|0; dy = arguments[2]|0; dw = arguments[3]|0; dh = arguments[4]|0; }
+          else { sx = arguments[1]; sy = arguments[2]; sw = arguments[3]; sh = arguments[4]; dx = arguments[5]; dy = arguments[6]; dw = arguments[7]; dh = arguments[8]; }
+          if (typeof g.__mv_canvasDrawImage === 'function') {
+            g.__mv_canvasDrawImage(self.__h, h, sx, sy, sw, sh, dx, dy, dw, dh, 255, 1,0,0,1,0,0, 0);
+          }
+        },
+        clearRect: function (x, y, w, h) {
+          ensureSize();
+          if (typeof g.__mv_canvasClearRect === 'function') g.__mv_canvasClearRect(self.__h, x|0, y|0, w|0, h|0);
+        },
+        getImageData: function (x, y, w, h) {
+          ensureSize();
+          w = w|0; h = h|0;
+          var data = new Uint8ClampedArray(w * h * 4);
+          if (typeof g.__mv_canvasGetData === 'function') g.__mv_canvasGetData(self.__h, x|0, y|0, w, h, data);
+          return { width: w, height: h, data: data };
+        }
+      };
+      return this.__ctx2d;
+    },
     attachShadow: function () { return makeFragment(); }
   });
   function size(vertical, edge) { return function () { return Math.round(L.size(this, vertical, edge)); }; }
@@ -381,8 +437,28 @@ class Tyrano
     min: reflect('min'), max: reflect('max'), step: reflect('step'),
     scrollTop: [function () { L.rect(this); return this.__top || 0; }, function (v) { hide(this, '__top', Math.max(0, parseFloat(v) || 0)); touch(); fire(this, 'scroll'); }],
     scrollLeft: [function () { return this.__left || 0; }, function (v) { hide(this, '__left', Math.max(0, parseFloat(v) || 0)); touch(); }],
-    width: [function () { return this.localName === 'img' ? (this.isConnected && L.size(this, false, 'content')) || parseInt(this._attrs.width, 10) || this.naturalWidth || 0 : undefined; }, function (v) { setAttr(this, 'width', v); }],
-    height: [function () { return this.localName === 'img' ? (this.isConnected && L.size(this, true, 'content')) || parseInt(this._attrs.height, 10) || this.naturalHeight || 0 : undefined; }, function (v) { setAttr(this, 'height', v); }],
+    width: [function () {
+      if (this.localName === 'img') return (this.isConnected && L.size(this, false, 'content')) || parseInt(this._attrs.width, 10) || this.naturalWidth || 0;
+      if (this.localName === 'canvas') return parseInt(this._attrs.width, 10) || this.__canvasW || 300;
+      return undefined;
+    }, function (v) {
+      setAttr(this, 'width', v);
+      if (this.localName === 'canvas' && this.__h && typeof g.__mv_canvasResize === 'function') {
+        var w = parseInt(v, 10) || 0; var h = parseInt(this._attrs.height, 10) || this.__canvasH || 150;
+        g.__mv_canvasResize(this.__h, w, h); hide(this, '__canvasW', w); hide(this, '__canvasH', h);
+      }
+    }],
+    height: [function () {
+      if (this.localName === 'img') return (this.isConnected && L.size(this, true, 'content')) || parseInt(this._attrs.height, 10) || this.naturalHeight || 0;
+      if (this.localName === 'canvas') return parseInt(this._attrs.height, 10) || this.__canvasH || 150;
+      return undefined;
+    }, function (v) {
+      setAttr(this, 'height', v);
+      if (this.localName === 'canvas' && this.__h && typeof g.__mv_canvasResize === 'function') {
+        var h = parseInt(v, 10) || 0; var w = parseInt(this._attrs.width, 10) || this.__canvasW || 300;
+        g.__mv_canvasResize(this.__h, w, h); hide(this, '__canvasW', w); hide(this, '__canvasH', h);
+      }
+    }],
     classList: function () { return this.__classes || hide(this, '__classes', new ClassList(this)); },
     dataset: function () {
       var el = this;
@@ -435,6 +511,15 @@ class Tyrano
       el.nodeType = 1; el.nodeName = 'CANVAS'; el.parentNode = null; el.childNodes = list([]);
       delete el.style;
       Object.defineProperty(el, 'style', Object.getOwnPropertyDescriptor(Element.prototype, 'style'));
+      // The native host canvas may expose a 2D/WebGL context; keep it when it
+      // works. Fall back to the DOM-side 2D shim (used by Tyrano plugins for
+      // offscreen hit tests) when the host element has no usable 2D context.
+      var _hostGetContext = typeof el.getContext === 'function' ? el.getContext.bind(el) : null;
+      el.getContext = function (type) {
+        var ctx = _hostGetContext ? _hostGetContext(type) : null;
+        if (ctx) return ctx;
+        return Element.prototype.getContext.call(this, type);
+      };
     } else el = make(Element.prototype, 1, tag.toUpperCase());
     el.localName = tag;
     try { el.tagName = tag.toUpperCase(); } catch (e) {}
