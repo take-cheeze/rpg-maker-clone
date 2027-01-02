@@ -7,6 +7,19 @@ v99_entry:
 	.align	2
 	.long	0x41393956		/* "V99A": v99_boot.cxx checks it at offset 4 */
 1:
+	/* The loader's callee-saved registers and return address go on its own stack (40 bytes) and come back when
+	 * the game has ended; r4 keeps that frame's address across the engine's run. */
+	subi	r14, r14, 40
+	st.w	r4, (r14, 0)
+	st.w	r5, (r14, 4)
+	st.w	r6, (r14, 8)
+	st.w	r7, (r14, 12)
+	st.w	r8, (r14, 16)
+	st.w	r9, (r14, 20)
+	st.w	r10, (r14, 24)
+	st.w	r11, (r14, 28)
+	st.w	r15, (r14, 32)
+	mov	r4, r14
 	lrw	r14, __stack_top
 	lrw	r2, __bss_start
 	lrw	r3, __bss_end
@@ -16,8 +29,19 @@ v99_entry:
 	st.w	r1, (r2, 0)
 	addi	r2, 4
 	br	2b
-3:	jbsr	v99_engine_main		/* does not return */
-4:	br	4b
+3:	jbsr	v99_engine_main		/* returns when the game has ended: back to the loader's list */
+	mov	r14, r4
+	ld.w	r4, (r14, 0)
+	ld.w	r5, (r14, 4)
+	ld.w	r6, (r14, 8)
+	ld.w	r7, (r14, 12)
+	ld.w	r8, (r14, 16)
+	ld.w	r9, (r14, 20)
+	ld.w	r10, (r14, 24)
+	ld.w	r11, (r14, 28)
+	ld.w	r15, (r14, 32)
+	addi	r14, r14, 40
+	rts
 
 /* A CPU exception. A first misaligned access (vector 1) is retried with PSR.MM set and its PC noted. Anything else
  * resumes in v99_engine_crashed() on a fresh stack, as an ordinary task with interrupts on, so it can draw. */

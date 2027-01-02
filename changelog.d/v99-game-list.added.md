@@ -1,0 +1,1 @@
+- **V99 game list**: with `/v99/games.txt` on the card, the loader lists the game folders named in it under `/rpg2k` and returns to the list whenever a game ends.

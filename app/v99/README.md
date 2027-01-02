@@ -14,6 +14,11 @@ The stock loader takes at most 1 MB of image. For anything larger, pack `v99_boo
 programs linked with `v99_app.ld` (such as `v99_app_test.bin` as `app.bin`) in the card's `/v99` folder; a menu lists
 them.
 
+**Game list.** To keep several games on the card, write their folder names under `/rpg2k` in `/v99/games.txt`, one per
+line (`#` starts a comment). The loader lists those folders that hold an `RPG_RT.ldb`; pick one with the D-pad and A.
+When the game ends (Shutdown), the list comes back. With the list, the loader goes straight to it and the other programs
+in `/v99` are not offered. Without `games.txt`, the engine plays `/rpg2k` itself, as before.
+
 Back up the card first. Copy the result over `YogaGameData/gamecode/code_CHESS.bin.dfxz` and start Chess; restore the
 backup to get the game back.
 

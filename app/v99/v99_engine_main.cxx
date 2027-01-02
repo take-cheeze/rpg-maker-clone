@@ -1,6 +1,9 @@
 // /v99/engine.bin: the closed-world RPG2000/2003 engine on the V99, playing the
-// game in the card's /rpg2k folder. Each boot step is on screen before it runs,
-// so a hang names itself; errors also go to /v99/engine.log.
+// game in the card's /rpg2k folder, or the folder the loader's game list picked
+// (/v99/game.txt). Returns to the loader when the game ends. Each boot step is
+// on screen before it runs, so a hang names itself; errors also go to
+// /v99/engine.log.
+#include "v99_games.hxx"
 #include "v99_lcd.hxx"
 #include "wio.hxx"
 
@@ -38,6 +41,7 @@ int mrbbc_pool_native_free(void* p);
 void mrbbc_entry_RPG2k_initialize(mrb_value*, mrb_value*, mrb_value*);
 void mrbbc_entry_RPG2k_main_loop(mrb_value*, mrb_value*, mrb_value*);
 void __register_frame_info(const void*, void*);
+void __deregister_frame_info(const void*);
 extern char __eh_frame_start[], __end__[], __heap_end[], __stack_top[];
 extern void (*__init_array_start[])(), (*__init_array_end[])();
 void v99_engine_fault();
@@ -55,7 +59,9 @@ namespace {
 
 constexpr uint16_t kWhite = 0xffff, kRed = 0xf800, kYellow = 0xffe0,
                    kGrey = 0x8410, kGreen = 0x07e0;
-const char kRoot[] = "/rpg2k";
+// The game folder: /rpg2k itself, or the folder the loader's game list picked
+// (/v99/game.txt, see read_handoff).
+char g_root[kGameName + 8] = "/rpg2k";
 
 // -- log: the last stderr/stdout lines, kept for the stop screen and the card
 // --
@@ -355,7 +361,7 @@ void new_game() {
   mrb_state* M = g_mrb;
   wio_display_attach(M);
   const int boot_ai = mrb_gc_arena_save(M);
-  set_const(M, MRB_SYM(GAME_DIR), mrb_str_new_cstr(M, kRoot));
+  set_const(M, MRB_SYM(GAME_DIR), mrb_str_new_cstr(M, g_root));
   set_const(M, MRB_SYM(RTP_DIR), mrb_str_new_cstr(M, ""));
   set_const(M, MRB_SYM(TEST_PLAY), mrb_false_value());
   set_const(M, MRB_SYM(NO_RENDER_WAIT), mrb_false_value());
@@ -406,8 +412,30 @@ void wait_release() {
     __real__Z9v99_delaym(10);
 }
 
+// The loader's game list writes the folder it picked to /v99/game.txt. Without
+// that file (the program menu started the engine), or with an empty one, the
+// card's root is played.
+void read_handoff() {
+  const int fd = open("/v99/game.txt", O_RDONLY);
+  if (fd < 0)
+    return;
+  char text[kGameName + 8];
+  const ssize_t n = read(fd, text, sizeof(text));
+  close(fd);
+  if (n < 0) {
+    logf("[V99] /v99/game.txt unreadable, playing %s", g_root);
+    return;
+  }
+  GameName picked[kMaxGames];
+  if (parse_games(text, static_cast<size_t>(n), picked) == 0)
+    return;
+  std::snprintf(g_root, sizeof(g_root), "/rpg2k/%s", picked[0].text);
+  logf("[V99] game folder %s", g_root);
+}
+
 void v99_prof_report_call(uint32_t);
-[[noreturn]] void run() {
+// Returns when the game has ended, so the loader can show its list again.
+void run() {
   clear_screen();
   say(kWhite, "RPG2K ON V99");
   char text[64];
@@ -435,12 +463,16 @@ void v99_prof_report_call(uint32_t);
          static_cast<unsigned>(vbr));
   }
 
-  step("CARD: /rpg2k/RPG_RT.ldb");
-  const int fd = open("/rpg2k/RPG_RT.ldb", O_RDONLY);
+  read_handoff();
+  char ldb[kGameName + 32], card[kGameName + 40];
+  std::snprintf(ldb, sizeof(ldb), "%s/RPG_RT.ldb", g_root);
+  std::snprintf(card, sizeof(card), "CARD: %s", ldb);
+  step(card);
+  const int fd = open(ldb, O_RDONLY);
   if (fd < 0)
     stop("NO GAME",
-         "Put the game folder's contents in /rpg2k on the card (RPG_RT.ldb, "
-         "RPG_RT.lmt, Title, ...).");
+         "Put the game folder's contents in the game folder on the card "
+         "(RPG_RT.ldb, RPG_RT.lmt, Title, ...).");
   close(fd);
 
   step("DISPLAY");
@@ -473,8 +505,14 @@ void v99_prof_report_call(uint32_t);
   uint32_t frames = 0, saved = v99_millis();
   for (;;) {
     const int status = frame();
-    if (status == MRBBC_RUN_EXIT)
-      stop("THE GAME HAS ENDED", "Shutdown was chosen.");
+    if (status == MRBBC_RUN_EXIT) {
+      // The game chose Shutdown. Its frame registration goes too: the next
+      // entry registers it again.
+      logf("[V99] the game ended: back to the game list");
+      log_save();
+      __deregister_frame_info(__eh_frame_start);
+      return;
+    }
     check_exc("THE GAME STOPPED");
     ++frames;
     v99_prof_report_call(frames);
