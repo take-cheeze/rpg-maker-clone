@@ -1,0 +1,1 @@
+- **Game menu** on start-up: run from a terminal with no `--game_dir` (and a current directory that is not a game), the binary lists the game folders under the current directory (or `--games_dir`) and returns to that list whenever a game ends. `q` quits.

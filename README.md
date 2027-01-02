@@ -15,6 +15,14 @@
   launches the game with. `HideTitle` skips the title picture and centres the
   command window, matching RPG_RT
 
+### Game menu
+- Starting the binary from a terminal without `--game_dir` lists the game
+  folders in the current directory (or in `--games_dir=DIR`) and asks which to
+  run. Type the number and Enter; `q` quits
+- A game that ends (including End Game / Shutdown) returns to the list. Each
+  game runs as its own process with the same options
+- A current directory that is itself a game starts that game directly, as before
+
 ### Map exploration
 - "New Game" builds the initial party from the database, reads the start
   position from the map tree, loads the starting map and enters the map scene

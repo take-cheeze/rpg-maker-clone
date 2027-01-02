@@ -1,16 +1,29 @@
 
 #include <algorithm>
+#include <cerrno>
+#include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <regex>
 #include <string>
+#include <utility>
 #include <vector>
+
+// The terminal game menu forks a child per game (see run_game_menu).
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__EMSCRIPTEN__) && \
+    !defined(__ANDROID__)
+#define RPG_GAME_MENU 1
+#include <sys/wait.h>
+#include <unistd.h>
+#include <csignal>
+#endif
 
 #include <SDL2/SDL.h>
 #include <mruby.h>
@@ -56,6 +69,10 @@ DEFINE_int64(timeout_ms, -1, "timeout to exit");
 DEFINE_int64(width, 320, "width of the window");
 DEFINE_int64(height, 240, "height of the window");
 DEFINE_string(game_dir, "", "Game directory");
+DEFINE_string(games_dir,
+              "",
+              "Folder the start-up game menu lists games from when no "
+              "--game_dir is given (default: the current directory)");
 DEFINE_bool(
     test_play,
     false,
@@ -1113,6 +1130,97 @@ GameKind detect_game_kind(const fs::path& game_dir) {
   return GameKind::kUnknown;
 }
 
+#ifdef RPG_GAME_MENU
+// Game projects directly inside `root`, as (folder name, path), sorted by name.
+std::vector<std::pair<std::string, fs::path>> list_games(const fs::path& root) {
+  std::vector<std::pair<std::string, fs::path>> games;
+  std::error_code ec;
+  for (fs::directory_iterator it(root, ec), end; !ec && it != end;
+       it.increment(ec)) {
+    std::error_code dir_ec;
+    if (it->is_directory(dir_ec) &&
+        detect_game_kind(it->path()) != GameKind::kUnknown)
+      games.emplace_back(it->path().filename().string(), it->path());
+  }
+  std::sort(games.begin(), games.end());
+  return games;
+}
+
+// Runs one game as a child process: this command line plus --game_dir, so
+// every game starts from a fresh runtime. Returns once the game has ended.
+void run_game_child(int argc, char** argv, const fs::path& game) {
+  std::vector<std::string> args(argv, argv + argc);
+  args.push_back("--game_dir=" + game.string());
+  std::vector<char*> child_argv;
+  for (std::string& arg : args)
+    child_argv.push_back(arg.data());
+  child_argv.push_back(nullptr);
+
+  std::cout << "\nStarting " << game.filename().string() << "...\n"
+            << std::flush;
+  const pid_t pid = fork();
+  if (pid < 0) {
+    std::perror("fork");
+    return;
+  }
+  if (pid == 0) {
+    // The menu ignores SIGINT while a game runs, and an ignored disposition
+    // survives exec, so the game gets the default back first.
+    std::signal(SIGINT, SIG_DFL);
+    execvp(child_argv[0], child_argv.data());
+    std::perror(child_argv[0]);
+    _exit(127);
+  }
+  // Ctrl-C goes to the game and to the menu alike; the menu waits the game out.
+  void (*const previous)(int) = std::signal(SIGINT, SIG_IGN);
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  }
+  std::signal(SIGINT, previous);
+  if (WIFSIGNALED(status))
+    std::cerr << "[menu] game ended by signal " << WTERMSIG(status) << "\n";
+  else if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
+    std::cerr << "[menu] game exited with status " << WEXITSTATUS(status)
+              << "\n";
+}
+
+// The terminal game menu: lists the games under `root`, runs the one picked and
+// lists them again when it ends. `q` or end of input quits.
+int run_game_menu(int argc, char** argv, const fs::path& root) {
+  for (;;) {
+    const auto games = list_games(root);
+    if (games.empty()) {
+      std::cerr << "No games found in " << root.string() << "\n";
+      return EXIT_FAILURE;
+    }
+    std::cout << "\nGames in " << root.string() << ":\n";
+    for (size_t i = 0; i < games.size(); ++i)
+      std::cout << "  " << i + 1 << ") " << games[i].first << "\n";
+    std::cout << "  q) Quit\nSelect a game: " << std::flush;
+
+    std::string line;
+    if (!std::getline(std::cin, line))
+      return EXIT_SUCCESS;
+    const auto first = line.find_first_not_of(" \t\r");
+    const auto last = line.find_last_not_of(" \t\r");
+    line = first == std::string::npos ? std::string()
+                                      : line.substr(first, last - first + 1);
+    if (line == "q" || line == "Q")
+      return EXIT_SUCCESS;
+
+    size_t choice = 0;
+    const char* const end = line.data() + line.size();
+    const auto [ptr, parse_ec] = std::from_chars(line.data(), end, choice);
+    if (parse_ec != std::errc() || ptr != end || choice < 1 ||
+        choice > games.size()) {
+      std::cout << "Enter a number from 1 to " << games.size() << ", or q.\n";
+      continue;
+    }
+    run_game_child(argc, argv, games[choice - 1].second);
+  }
+}
+#endif
+
 // Body shims for mrb_protect_error (mruby/error.h): each just calls the
 // matching rpg_maker_init_*_gem extern declared above.
 mrb_value protect_body_shared(mrb_state* M, void*) {
@@ -1644,6 +1752,10 @@ static void android_stderr_bridge_install() {
 #endif
 
 int main(int argc, char** argv) {
+  // The menu relaunches this command line per game, so keep it as given: the
+  // gflags parse below works on a copy.
+  [[maybe_unused]] const int original_argc = argc;
+  [[maybe_unused]] char** const original_argv = argv;
 #ifdef __ANDROID__
   android_stderr_bridge_install();
 #endif
@@ -1680,6 +1792,19 @@ int main(int argc, char** argv) {
   gflags::ParseCommandLineFlags(&parse_argc, &parse_argv, true);
   argc = parse_argc;
   argv = parse_argv;
+#ifdef RPG_GAME_MENU
+  // No game named: a terminal user gets the game menu, unless the current
+  // directory is a game itself, which starts as before. Without a terminal
+  // (a script, CI) the run keeps its old behaviour.
+  if (FLAGS_game_dir.empty() && isatty(STDIN_FILENO)) {
+    std::error_code ec;
+    const fs::path cwd = fs::current_path(ec);
+    if (!FLAGS_games_dir.empty() || detect_game_kind(cwd) == GameKind::kUnknown)
+      return run_game_menu(
+          original_argc, original_argv,
+          FLAGS_games_dir.empty() ? cwd : fs::absolute(FLAGS_games_dir));
+  }
+#endif
   if (FLAGS_game_dir.empty()) {
 #ifdef __EMSCRIPTEN__
     // A game directory is baked into the virtual filesystem at /game (see the
