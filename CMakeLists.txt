@@ -436,6 +436,14 @@ option(
 if(RPGMAKER_AWA_TTS)
   list(APPEND RPG_SOURCES src/awa_tts_backend.cxx src/awa_tts_link.cxx)
 endif()
+
+option(
+  RPGMAKER_KOME_TTS
+  "Enable optional kome-tts backend (external binary, SDL_mixer). Opt out with -DRPGMAKER_KOME_TTS=OFF."
+  OFF)
+if(RPGMAKER_KOME_TTS)
+  list(APPEND RPG_SOURCES src/kome_tts_backend.cxx)
+endif()
 if(ANDROID)
   # SDLActivity (app/android) loads a JNI shared library, not a process it can
   # exec -- Android has no argv-taking process launcher for an app's own native
@@ -453,6 +461,9 @@ endif()
 target_compile_definitions(${PROJECT_NAME} PRIVATE RPG2K_SEALED_HOST)
 if(RPGMAKER_AWA_TTS)
   target_compile_definitions(${PROJECT_NAME} PRIVATE RPGMAKER_AWA_TTS)
+endif()
+if(RPGMAKER_KOME_TTS)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE RPGMAKER_KOME_TTS)
 endif()
 target_link_libraries(
   ${PROJECT_NAME}

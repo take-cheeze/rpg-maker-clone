@@ -587,6 +587,12 @@ DEFINE_string(
     "",
     "Optional awa-tts G2P model (.ag2u) for kanji-to-reading conversion. "
     "Used with --awa_tts_model.");
+
+DEFINE_string(
+    kome_tts_bin,
+    "",
+    "Path to a kome-tts binary (satoru-net/kome-tts). When set and built "
+    "with -DRPGMAKER_KOME_TTS=ON, enables the kome-tts RGSS::Tts backend.");
 DEFINE_bool(sixel,
             false,
             "Render to the terminal using the sixel protocol instead of "
@@ -1009,6 +1015,13 @@ extern "C" void rgss_tts_shutdown(void);
 extern "C" void rgss_awa_tts_init(const char* voice_model_path,
                                   const char* g2p_model_path);
 extern "C" void rgss_awa_tts_shutdown(void);
+#endif
+
+// kome-tts backend (src/kome_tts_backend.cxx): optional external-binary TTS.
+// Opt-in at build time with -DRPGMAKER_KOME_TTS=ON.
+#if defined(RPGMAKER_KOME_TTS)
+extern "C" void rgss_kome_tts_init(const char* bin_path);
+extern "C" void rgss_kome_tts_shutdown(void);
 #endif
 
 // Deferred per-maker gem init:
@@ -2003,6 +2016,13 @@ int main(int argc, char** argv) {
         FLAGS_awa_g2p_model.empty() ? nullptr : FLAGS_awa_g2p_model.c_str());
 #endif
 
+  // kome-tts backend (optional, external binary). Enabled when a binary path is
+  // given.
+#if defined(RPGMAKER_KOME_TTS)
+  if (!FLAGS_kome_tts_bin.empty())
+    rgss_kome_tts_init(FLAGS_kome_tts_bin.c_str());
+#endif
+
   // Before any game runs, so the first window drawn already has its font.
   init_default_font(launch_dir);
 
@@ -2338,6 +2358,9 @@ int main(int argc, char** argv) {
   // through the real reporting path and reads the report back itself.
   if (FLAGS_error_dump_probe) {
     const int rc = error_dump_run_probe(M);
+#if defined(RPGMAKER_KOME_TTS)
+    rgss_kome_tts_shutdown();
+#endif
 #if defined(RPGMAKER_AWA_TTS)
     rgss_awa_tts_shutdown();
 #endif
@@ -2357,6 +2380,9 @@ int main(int argc, char** argv) {
     const mrb_value ok =
         mrb_funcall(M, mrb_obj_value(mrb_module_get(M, "RGSS")), probe, 0);
     CHECK_NO_EXC(M);
+#if defined(RPGMAKER_KOME_TTS)
+    rgss_kome_tts_shutdown();
+#endif
 #if defined(RPGMAKER_AWA_TTS)
     rgss_awa_tts_shutdown();
 #endif
@@ -2502,6 +2528,9 @@ int main(int argc, char** argv) {
       },
       &run_value, &run_error);
   if (run != MRBBC_RUN_OK) {
+#if defined(RPGMAKER_KOME_TTS)
+    rgss_kome_tts_shutdown();
+#endif
 #if defined(RPGMAKER_AWA_TTS)
     rgss_awa_tts_shutdown();
 #endif
@@ -2531,6 +2560,9 @@ int main(int argc, char** argv) {
       return status;
     }
     error_dump_report(M, "the running game");
+#if defined(RPGMAKER_KOME_TTS)
+    rgss_kome_tts_shutdown();
+#endif
 #if defined(RPGMAKER_AWA_TTS)
     rgss_awa_tts_shutdown();
 #endif
