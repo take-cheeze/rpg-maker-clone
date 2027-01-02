@@ -24152,11 +24152,16 @@ not yet verified:
   this fixture's own construction (two bare Show Message commands with
   nothing else on an autostart page is untested shape) rather than
   anything about the Wait command itself, but that is not established
-  either way. **Left open for a future cycle:** whether `do_wait`'s
-  `:wait_key_enter` release path (the "falls straight through to the next
-  queued command" continuation this citation's fix added) is what
-  genuine RPG_RT does after the key press, or whether this crash is
-  telling us something real about that path.
+  either way. ✅ **Follow-up (sweep 10): settled — the release path is
+  correct; the crash was the bare-page fixture shape.** Prepending the
+  same three commands (Show Message "MSG1", `Wait [0, 1]`, Show Message
+  "MSG2") to Map0001's own 95-command autostart page (field 51
+  recomputed) under genuine RPG_RT.EXE: MSG1 typed, one Decision press
+  dismissed it, the Wait then blocked with no input, and the next
+  Decision press released it straight into MSG2 — no crash, the genuine
+  tail intact. `do_wait`'s `:wait_key_enter` fall-through continuation
+  stands; no code change. Map0001.lmu restored byte-identical
+  (md5 `df2864b6...`) after the probe.
 - ✅ **Three RPG2003-only battle-page commands — Force Flee (1006), Enable
   Combo (1007), and Call Common Event (1005) — are now correctly gated to
   that edition; on RPG2000 they used to run exactly as authored, which the
