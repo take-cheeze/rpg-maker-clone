@@ -1,23 +1,18 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# RGSS::Tts exists only where
-# a backend can: the desktop "host" build. Every limited build (wio, maix, psp,
-# emscripten, android) must carry no RGSS::Tts native registration and no Ruby
-# naming it, and the desktop build must keep both, behaving as before.
+# RGSS::Tts is available on all builds by default (backends install at runtime
+# when present). Set RGSS_NO_TTS=1 to opt out: no RGSS::Tts native registration
+# and no Ruby naming it, with the empty stand-ins compiled instead.
 #
 #   ruby scripts/tts_limited_check.rb                 # pure Ruby, no submodules
 #
 # The default run proves, from the real mrbgem.rake files and sources:
-#   1. tools/rgss_tts_config.rb: only `host` can have a backend.
-#   2. mruby-rgss/mrbgem.rake: tts.cxx is an object of the host build only, the
-#      empty tts_off.cxx of every other; lib.cxx is untouched.
-#   3. mruby-rpg2k/mrbgem.rake: the host build ships scene/map_tts.rb, every
-#      other build mrblib_limited/map_tts_off.rb, and no Ruby a limited build
-#      compiles contains `Tts`.
-#   4. Scene::Map#speak_message: where Tts exists it behaves exactly as the
-#      original method (reference copy below); in a limited build it is a
-#      private no-op that never touches RGSS::Tts, even with one defined.
+#   1. tools/rgss_tts_config.rb: default-on for all builds; RGSS_NO_TTS=1 opts out.
+#   2. mruby-rgss/mrbgem.rake: tts.cxx is the default object, tts_off.cxx only when opted out.
+#   3. mruby-rpg2k/mrbgem.rake: scene/map_tts.rb is default, map_tts_off.rb only when opted out.
+#   4. Scene::Map#speak_message: the real method behaves like the original; the opt-out
+#      stand-in is a private no-op that never touches RGSS::Tts, even with one defined.
 
 require 'open3'
 require 'ripper'
@@ -42,10 +37,28 @@ BUILDS = (['host'] + LIMITED).freeze
 
 # -- 1. the predicate -----------------------------------------------------------
 
-BUILDS.each do |b|
-  check "backend_possible?(#{b}) == #{b == 'host'}", RgssTtsConfig.backend_possible?(b) == (b == 'host')
+# Default: RGSS::Tts is available on all builds (runtime backend is optional).
+saved = ENV['RGSS_NO_TTS']
+begin
+  ENV.delete('RGSS_NO_TTS')
+  BUILDS.each do |b|
+    check "backend_possible?(#{b}) == true by default", RgssTtsConfig.backend_possible?(b) == true
+  end
+  check 'optcarrot-probe enabled by default', RgssTtsConfig.backend_possible?('optcarrot-probe') == true
+
+  # Opt-out: RGSS_NO_TTS=1 disables TTS registration/selection everywhere.
+  ENV['RGSS_NO_TTS'] = '1'
+  BUILDS.each do |b|
+    check "backend_possible?(#{b}) == false when RGSS_NO_TTS=1", RgssTtsConfig.backend_possible?(b) == false
+  end
+  check 'optcarrot-probe disabled when RGSS_NO_TTS=1', !RgssTtsConfig.backend_possible?('optcarrot-probe')
+ensure
+  if saved.nil?
+    ENV.delete('RGSS_NO_TTS')
+  else
+    ENV['RGSS_NO_TTS'] = saved
+  end
 end
-check 'optcarrot-probe has no backend', !RgssTtsConfig.backend_possible?('optcarrot-probe')
 
 # -- 2/3. the real mrbgem.rake files, evaluated against a recording spec ----------
 
@@ -106,23 +119,44 @@ def probe(gem_name, build_name)
   spec
 end
 
-BUILDS.each do |b|
-  host = b == 'host'
-  rgss = probe('mruby-rgss', b)
-  check "mruby-rgss #{b}: tts.cxx is #{host ? '' : 'not '}an object", rgss.objs.any? { |o| o.end_with?('/src/tts.o') } == host
-  check "mruby-rgss #{b}: tts_off.cxx is #{host ? 'not ' : ''}an object", rgss.objs.any? { |o| o.end_with?('/src/tts_off.o') } == !host
+saved = ENV['RGSS_NO_TTS']
+begin
+  [{flag: nil, enabled: true}, {flag: '1', enabled: false}].each do |cfg|
+    if cfg[:flag].nil?
+      ENV.delete('RGSS_NO_TTS')
+    else
+      ENV['RGSS_NO_TTS'] = cfg[:flag]
+    end
+    enabled = cfg[:enabled]
+    BUILDS.each do |b|
+      rgss = probe('mruby-rgss', b)
+      check "mruby-rgss #{b} (RGSS_NO_TTS=#{cfg[:flag].inspect}): tts.cxx is #{enabled ? '' : 'not '}an object",
+            rgss.objs.any? { |o| o.end_with?('/src/tts.o') } == enabled
+      check "mruby-rgss #{b} (RGSS_NO_TTS=#{cfg[:flag].inspect}): tts_off.cxx is #{enabled ? 'not ' : ''}an object",
+            rgss.objs.any? { |o| o.end_with?('/src/tts_off.o') } == !enabled
 
-  rpg2k = probe('mruby-rpg2k', b)
-  names = rpg2k.rbfiles.map { |f| f.delete_prefix("#{File.join(ROOT, 'mruby-rpg2k')}/") }
-  check "mruby-rpg2k #{b}: map_tts.rb is #{host ? '' : 'not '}shipped", names.include?('mrblib/scene/map_tts.rb') == host
-  check "mruby-rpg2k #{b}: map_tts_off.rb is #{host ? 'not ' : ''}shipped", names.include?('mrblib_limited/map_tts_off.rb') == !host
-  check "mruby-rpg2k #{b}: the stand-in loads after map.rb",
-        host || names.index('mrblib_limited/map_tts_off.rb') > names.index('mrblib/scene/map.rb')
+      rpg2k = probe('mruby-rpg2k', b)
+      names = rpg2k.rbfiles.map { |f| f.delete_prefix("#{File.join(ROOT, 'mruby-rpg2k')}/") }
+      check "mruby-rpg2k #{b} (RGSS_NO_TTS=#{cfg[:flag].inspect}): map_tts.rb is #{enabled ? '' : 'not '}shipped",
+            names.include?('mrblib/scene/map_tts.rb') == enabled
+      check "mruby-rpg2k #{b} (RGSS_NO_TTS=#{cfg[:flag].inspect}): map_tts_off.rb is #{enabled ? 'not ' : ''}shipped",
+            names.include?('mrblib_limited/map_tts_off.rb') == !enabled
+      check "mruby-rpg2k #{b} (RGSS_NO_TTS=#{cfg[:flag].inspect}): the stand-in loads after map.rb",
+            enabled || names.index('mrblib_limited/map_tts_off.rb') > names.index('mrblib/scene/map.rb')
 
-  ruby_files = rpg2k.rbfiles + rgss.rbfiles
-  named = ruby_files.select { |f| Ripper.lex(File.read(f, encoding: 'UTF-8')).any? { |(_, type, tok, _)| type == :on_const && tok == 'Tts' } }
-                    .map { |f| File.basename(f) }
-  check "#{b}: Ruby code naming the Tts constant is #{host ? 'exactly map_tts.rb' : 'absent'}", named == (host ? ['map_tts.rb'] : [])
+      ruby_files = rpg2k.rbfiles + rgss.rbfiles
+      named = ruby_files.select { |f| Ripper.lex(File.read(f, encoding: 'UTF-8')).any? { |(_, type, tok, _)| type == :on_const && tok == 'Tts' } }
+                        .map { |f| File.basename(f) }
+      check "#{b} (RGSS_NO_TTS=#{cfg[:flag].inspect}): Ruby code naming the Tts constant is #{enabled ? 'exactly map_tts.rb' : 'absent'}",
+            named == (enabled ? ['map_tts.rb'] : [])
+    end
+  end
+ensure
+  if saved.nil?
+    ENV.delete('RGSS_NO_TTS')
+  else
+    ENV['RGSS_NO_TTS'] = saved
+  end
 end
 
 # lib.cxx must stay byte-identical in this respect: it calls rgss_tts_define
@@ -134,6 +168,8 @@ tts_cxx = File.read(File.join(ROOT, RgssTtsConfig::RGSS_TTS_CXX), encoding: 'UTF
 check 'lib.cxx calls rgss_tts_define once, unconditionally', lib_src.scan('rgss_tts_define(M, m);').size == 1 && !lib_src.include?('RGSS_NO_TTS')
 check 'tts_off.cxx defines rgss_tts_define and registers nothing',
       off_cxx.include?('void rgss_tts_define(mrb_state* M, RClass* rgss)') && off_cxx !~ /mrb_define|define_module|"Tts"/
+check 'tts_off.cxx provides rgss_tts_install_backend stub',
+      off_cxx.include?('rgss_tts_install_backend(const RgssTtsBackend* backend)')
 check 'tts.cxx is the one that registers RGSS::Tts', tts_cxx.include?('mrb_define_module_under(M, rgss, "Tts")')
 
 # -- 4. speak_message ---------------------------------------------------------------
